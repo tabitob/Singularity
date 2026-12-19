@@ -31,7 +31,9 @@ name: armed-matrix-hosted
       - 'include/**'
       - 'main.c'
       - 'Makefile'
-      - 'ci/**'
+      - 'ci/*.sh'
+      - 'ci/cells*.txt'
+      - 'ci/agentic/**'
       - 'lab/**'
   pull_request:
     types: [labeled, synchronize]
