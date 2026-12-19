@@ -1325,6 +1325,17 @@ static int hook_packet_seq_show_kp(struct pt_regs *regs)
     if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
         (unsigned long)v < PAGE_SIZE)
         return 0;
+    /* One-shot verdict probe (see hook_netlink_seq_show_kp). */
+    {
+        static bool nch_pkt_verdict_printed;
+        struct sock *sk2 = hlist_entry((struct hlist_node *)v,
+                                       struct sock, sk_node);
+        if (!READ_ONCE(nch_pkt_verdict_printed)) {
+            WRITE_ONCE(nch_pkt_verdict_printed, true);
+            pr_err("nch: packet kprobe verdict (v %px sk %px hide %d)\n",
+                   v, sk2, packet_sock_hidden(sk2) ? 1 : 0);
+        }
+    }
     return packet_sock_hidden(hlist_entry((struct hlist_node *)v,
                                           struct sock, sk_node))
         ? NCH_HIDE_ZERO : 0;
@@ -1343,6 +1354,15 @@ static int hook_raw_seq_show_kp(struct pt_regs *regs)
     if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
         (unsigned long)v < PAGE_SIZE)
         return 0;
+    /* One-shot verdict probe (see hook_netlink_seq_show_kp). */
+    {
+        static bool nch_raw_verdict_printed;
+        if (!READ_ONCE(nch_raw_verdict_printed)) {
+            WRITE_ONCE(nch_raw_verdict_printed, true);
+            pr_err("nch: raw kprobe verdict (v %px sk %px hide %d)\n",
+                   v, sk, packet_sock_hidden(sk) ? 1 : 0);
+        }
+    }
     return packet_sock_hidden(sk) ? NCH_HIDE_ZERO : 0;
 }
 /* KP-P3 kprobe backend: ping_v4/v6_seq_show(seq, v) — v in si (arg 2),
@@ -1375,6 +1395,18 @@ static int hook_netlink_seq_show_kp(struct pt_regs *regs)
     if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
         (unsigned long)v < PAGE_SIZE)
         return 0;
+    /* One-shot verdict probe: the alive line above only proves the
+     * FIRST call (the seq start token, guarded out). Print the first
+     * REAL row's verdict so the next run separates 'site fires but the
+     * inode verdict misses' from 'site never fires past the token'. */
+    {
+        static bool nch_nlk_verdict_printed;
+        if (!READ_ONCE(nch_nlk_verdict_printed)) {
+            WRITE_ONCE(nch_nlk_verdict_printed, true);
+            pr_err("nch: netlink kprobe verdict (v %px sk %px hide %d)\n",
+                   v, sk, packet_sock_hidden(sk) ? 1 : 0);
+        }
+    }
     return packet_sock_hidden(sk) ? NCH_HIDE_ZERO : 0;
 }
 

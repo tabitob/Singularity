@@ -519,6 +519,21 @@ static notrace int hook_locks_show_kp(struct pt_regs *regs)
                    ? nch_hidden_ino_hit_verified(file_inode(nch_fl_file(fl)))
                    : -1);
     }
+    /* One-shot verdict probe: the alive line prints the FIRST call's
+     * fields, which may be an unrelated control lock. Also print the
+     * first lock whose owner IS in the hidden table (or the first
+     * non-hidden one after the hidden test's flock) so the next run
+     * separates 'owner verdict misses a hidden pid' from 'the hidden
+     * lock never reached the handler'. */
+    {
+        static bool nch_lck_verdict_printed;
+        if (!READ_ONCE(nch_lck_verdict_printed) && fl) {
+            WRITE_ONCE(nch_lck_verdict_printed, true);
+            pr_err("nch: locks kprobe verdict (owner %d hidden %d)\n",
+                   (int)nch_fl_pid(fl),
+                   nch_lock_owner_hidden(fl) ? 1 : 0);
+        }
+    }
 
     if (fl && nch_fl_file(fl)) {
         struct inode *inode = file_inode(nch_fl_file(fl));

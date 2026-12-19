@@ -176,18 +176,20 @@ static int nch_rl_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
     if (copied <= 0)
         return 0;               /* fault: fail-open */
     buf[copied] = '\0';
-    /* One-shot sample probe: C13e leaks on 4.4 with the sys_readlinkat
-     * kretprobe alive (entry filled buffer+bufsiz, ret 28 seen). Print
-     * the first copied target and the verdict so the next run separates
-     * 'filter missed this path' from 'this readlink never reached the
-     * probe'. Diagnostic only — remove once C13e is green everywhere. */
-    {
-        static bool nch_rl_sample_printed;
-        if (!READ_ONCE(nch_rl_sample_printed)) {
-            WRITE_ONCE(nch_rl_sample_printed, true);
-            pr_err("nch: readlink ret sample (%s) hide %d\n", buf,
-                   should_hide_path_kern(buf) ? 1 : 0);
-        }
+    /* Hide-hit probe (replaces the one-shot sample): C13e leaks on 4.4
+     * with the kretprobe alive and the filter verdict on a normal path
+     * already proven (sample "…/devices/virtual/dmi/id hide 0"). Print
+     * EVERY should_hide_path_kern hit (max 3) — if C13e still leaks
+     * while these lines appear, the regs->ax write in the 4.4 kretprobe
+     * trampoline is not reaching the caller and the suppression needs a
+     * different mechanism. */
+    if (should_hide_path_kern(buf)) {
+        static atomic_t nch_rl_hits = ATOMIC_INIT(0);
+        int hits = atomic_inc_return(&nch_rl_hits);
+
+        if (hits <= 3)
+            pr_err("nch: readlink hide hit %d (%s) -> ax -ENOENT\n",
+                   hits, buf);
     }
     if (should_hide_path_kern(buf) || is_hidden_socket_link(buf))
         /* regs_set_return_value() absent on 3.10/4.4 — write x86_64's

@@ -22,6 +22,7 @@
 #include <linux/module.h>
 #include <linux/kprobes.h>
 #include <linux/kallsyms.h>
+#include "../../include/selfdefense.h"
 
 /* <5.7: kallsyms_lookup_name is still exported — direct resolve_sym.
  * (>=5.7 builds use ftrace_helper.c's kprobe-trick version and never
@@ -290,6 +291,13 @@ static int nch_install_pre(struct ftrace_hook *hook)
     hook->kp.addr = (kprobe_opcode_t *)hook->address;
     /* NOTE: nch_kp_pre resolves the hook via nch_ctxs[] side table (by
      * kp pointer match), NOT by symbol_name — so this change is safe. */
+    /* Feed the kprobes-list read filter (clear_taint_dmesg.c
+     * kprobes_line_has_hook -> sd_is_hooked_symbol): the snaps table is
+     * filled by the ftrace installer only, so on the kprobe tier every
+     * hooked symbol leaked through /sys/kernel/debug/kprobes/list
+     * (battery C31, 3.10/4.4: locks_show). Same name registration the
+     * ftrace flavor does in ftrace_helper.c. */
+    sd_protect_addr_named((unsigned long)hook->address, hook->name);
     return register_kprobe(&hook->kp);
 }
 
