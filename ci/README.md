@@ -11,7 +11,7 @@ Five workflows, three gates plus two agentic pipelines:
 | `agentic-probe-run.yml` (debug tool) | `ubuntu-24.04` hosted | manual dispatch only | runs one base64 probe script inside an armed hosted VM |
 
 Status notes:
-- **Self-hosted pool is currently offline** (no runners registered): `matrix-armed.yml` stays queued until a runner with the labels above reconnects. The hosted matrix is the active multi-kernel path.
+- **Self-hosted pool is currently offline** (no runners registered): `matrix-armed.yml` has no `push` trigger for exactly this reason — a push run would sit queued forever with only its prepare job visible. It runs on weekly cron, manual dispatch, or the `ci/armed` PR label. The hosted matrix is the active multi-kernel gate on every push.
 - Workflow-file-only pushes do not trigger the matrices (path filter excludes `.github/`); the next push touching kernel/ci/lab code does.
 
 ## Free GitHub-hosted VM gate (start here)
