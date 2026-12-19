@@ -1613,10 +1613,11 @@ libc = ctypes.CDLL(None, use_errno=True)
 # born after prctl are recorded by the fork handler and their sockets
 # land in the hidden inode table too, which makes the control socket
 # unreadable as well (matrix hosted@1cc9b22 cell 1: CTL_LINK ERR2).
+a, b = socket.socketpair()  # pre-fork: the pair must span the fork
 pid = os.fork()
 if pid == 0:
     libc.prctl(15, ctypes.c_char_p(b"c28helper"), 0, 0, 0)
-    a, ctl = socket.socketpair(), socket.socket()
+    ctl = socket.socket()
     ctl.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     ctl.bind(("127.0.0.1", 19999)); ctl.listen(1)
     msg, anc, flag, addr = a.recvmsg(64, socket.CMSG_SPACE(4))
@@ -1824,7 +1825,7 @@ if pid == 0:
                          stderr=subprocess.PIPE,
                          universal_newlines=True).stdout
     mine = [l for l in out.splitlines()
-            if str(os.stat("/proc/self/fd/%d" % cp.fileno()).st_ino) in l]
+            if str(os.stat("/proc/self/fd/%d" % cp.fileno()).st_ino) in l.split()]
     print("CTL", len(mine))
     sys.stdout.flush(); os._exit(0)
 # hidden parent: comm matches the hidden pattern list
@@ -1835,14 +1836,14 @@ try:
 except (PermissionError, OSError):
     print("NONL")
     sys.exit(0)
+os.waitpid(pid, 0)  # child's CTL line is out first, then HID: fixed order
 out = subprocess.run(["cat", "/proc/net/netlink"], stdout=subprocess.PIPE,
                      stderr=subprocess.PIPE,
                      universal_newlines=True).stdout
 par = [l for l in out.splitlines()
-       if str(os.stat("/proc/self/fd/%d" % hp.fileno()).st_ino) in l]
+       if str(os.stat("/proc/self/fd/%d" % hp.fileno()).st_ino) in l.split()]
 print("HID", len(par))
 sys.stdout.flush()
-os.waitpid(pid, 0)
 hp.close()
 PYNL
 ) 2>/dev/null
@@ -1886,7 +1887,7 @@ if pid == 0:
                          stderr=subprocess.PIPE,
                          universal_newlines=True).stdout
     mine = [l for l in out.splitlines()
-            if str(os.stat("/proc/self/fd/%d" % cp.fileno()).st_ino) in l]
+            if str(os.stat("/proc/self/fd/%d" % cp.fileno()).st_ino) in l.split()]
     print("CTL", len(mine))
     sys.stdout.flush(); os._exit(0)
 # hidden parent: comm matches the hidden pattern list
@@ -1898,14 +1899,14 @@ try:
 except (PermissionError, OSError):
     print("NOICMP")
     sys.exit(0)
+os.waitpid(pid, 0)  # child's CTL line is out first, then HID: fixed order
 out = subprocess.run(["cat", "/proc/net/icmp"], stdout=subprocess.PIPE,
                      stderr=subprocess.PIPE,
                      universal_newlines=True).stdout
 par = [l for l in out.splitlines()
-       if str(os.stat("/proc/self/fd/%d" % hp.fileno()).st_ino) in l]
+       if str(os.stat("/proc/self/fd/%d" % hp.fileno()).st_ino) in l.split()]
 print("HID", len(par))
 sys.stdout.flush()
-os.waitpid(pid, 0)
 hp.close()
 PYICMP
 ) 2>/dev/null
@@ -1947,7 +1948,7 @@ if pid == 0:
                          stderr=subprocess.PIPE,
                          universal_newlines=True).stdout
     mine = [l for l in out.splitlines()
-            if str(os.stat("/proc/self/fd/%d" % cp.fileno()).st_ino) in l]
+            if str(os.stat("/proc/self/fd/%d" % cp.fileno()).st_ino) in l.split()]
     print("CTL", len(mine))
     sys.stdout.flush(); os._exit(0)
 # hidden parent: comm matches the hidden pattern list
@@ -1957,14 +1958,14 @@ try:
 except (PermissionError, OSError):
     print("NORAW")
     sys.exit(0)
+os.waitpid(pid, 0)  # child's CTL line is out first, then HID: fixed order
 out = subprocess.run(["cat", "/proc/net/raw"], stdout=subprocess.PIPE,
                      stderr=subprocess.PIPE,
                      universal_newlines=True).stdout
 par = [l for l in out.splitlines()
-       if str(os.stat("/proc/self/fd/%d" % hp.fileno()).st_ino) in l]
+       if str(os.stat("/proc/self/fd/%d" % hp.fileno()).st_ino) in l.split()]
 print("HID", len(par))
 sys.stdout.flush()
-os.waitpid(pid, 0)
 hp.close()
 PYRAW
 ) 2>/dev/null
@@ -2006,7 +2007,7 @@ if pid == 0:
                          stderr=subprocess.PIPE,
                          universal_newlines=True).stdout
     mine = [l for l in out.splitlines()
-            if str(os.stat("/proc/self/fd/%d" % cp.fileno()).st_ino) in l]
+            if str(os.stat("/proc/self/fd/%d" % cp.fileno()).st_ino) in l.split()]
     print("CTL", len(mine))
     sys.stdout.flush(); os._exit(0)
 # hidden parent: comm matches the hidden pattern list
@@ -2016,14 +2017,16 @@ try:
 except (PermissionError, OSError):
     print("NOAF")
     sys.exit(0)
+os.waitpid(pid, 0)  # child's CTL line is out first, then HID: fixed order
 out = subprocess.run(["cat", "/proc/net/packet"], stdout=subprocess.PIPE,
                      stderr=subprocess.PIPE,
                      universal_newlines=True).stdout
 par = [l for l in out.splitlines()
-       if str(os.stat("/proc/self/fd/%d" % hp.fileno()).st_ino) in l]
+       if str(os.stat("/proc/self/fd/%d" % hp.fileno()).st_ino) in l.split()]
 print("HID", len(par))
+for l in par:
+    print("HIDROW", l)  # diagnosis: real leak vs stale-table false positive
 sys.stdout.flush()
-os.waitpid(pid, 0)
 hp.close()
 PYPKT
 ) 2>/dev/null
@@ -2087,7 +2090,7 @@ libc = ctypes.CDLL(None, use_errno=True)
 r, w = os.pipe()
 pid = os.fork()
 if pid == 0:
-    os.close(w)
+    os.close(r)
     libc.prctl(15, ctypes.c_char_p(b"c30helper"), 0, 0, 0)
     gpid = os.fork()
     if gpid == 0:
@@ -2096,13 +2099,13 @@ if pid == 0:
         fcntl.flock(fc, fcntl.LOCK_EX)
         time.sleep(8)  # hold the lock while the parent reads /proc/locks
         os._exit(0)
-    os.write(r, str(gpid).encode())
+    os.write(w, str(gpid).encode())
     os._exit(0)  # middle exits: grandchild re-parents to init
-os.close(r)
+os.close(w)
 libc.prctl(15, ctypes.c_char_p(b"net_core_helper"), 0, 0, 0)
 fh = open("/tmp/c30_hidden", "w")
 fcntl.flock(fh, fcntl.LOCK_EX)
-gpid = int(os.read(w, 32).decode() or 0)
+gpid = int(os.read(r, 32).decode() or 0)
 time.sleep(2)  # give the grandchild time to take the lock
 out = subprocess.run(["cat", "/proc/locks"], stdout=subprocess.PIPE,
                      stderr=subprocess.PIPE,
