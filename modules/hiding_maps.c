@@ -86,6 +86,13 @@ static int hook_show_map_vma_kp(struct pt_regs *regs)
     struct file *f;
     char *buf;
     char *p;
+    /* One-shot liveness probe: C13d still leaks on 4.4 with the kprobe
+     * registered and nothing skipped. Print once on the first mapped
+     * file seen: 'maps kprobe alive (path ...)' proves the probe fires
+     * and the filter decision missed; silence means the site never
+     * fires (inlined/unused symbol) despite resolving. */
+    static bool nch_maps_alive_printed;
+    static DEFINE_SPINLOCK(nch_maps_alive_lock);
 
     if (!vma)
         return 0;
@@ -97,6 +104,16 @@ static int hook_show_map_vma_kp(struct pt_regs *regs)
     p = d_path(&f->f_path, buf, NCH_MAPS_PATH_BUF);
     if (IS_ERR(p))
         return 0;               /* fail-open: let the line print */
+    if (!READ_ONCE(nch_maps_alive_printed)) {
+        unsigned long flags;
+
+        spin_lock_irqsave(&nch_maps_alive_lock, flags);
+        if (!nch_maps_alive_printed) {
+            nch_maps_alive_printed = true;
+            pr_err("nch: maps kprobe alive (path %s)\n", p);
+        }
+        spin_unlock_irqrestore(&nch_maps_alive_lock, flags);
+    }
     return should_hide_path_kern(p) ? NCH_HIDE_ZERO : 0;
 }
 

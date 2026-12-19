@@ -139,6 +139,17 @@ static int nch_rl_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
     long ret = (long)regs->ax;
     char *buf;
     long copied;
+    /* One-shot liveness probe: C13e/C28 still leak on 4.4 with the
+     * kretprobe registered and nothing skipped. Print once on the first
+     * successful readlink return: 'readlink kretprobe alive' proves the
+     * probe fires and the filter logic missed; silence means the probe
+     * never fires despite registering. */
+    static bool nch_rl_alive_printed;
+    if (!READ_ONCE(nch_rl_alive_printed)) {
+        WRITE_ONCE(nch_rl_alive_printed, true);
+        pr_err("nch: readlink kretprobe alive (ret %ld buf %px siz %d)\n",
+               ret, d->buffer, d->bufsiz);
+    }
 
     if (ret <= 0 || !d->buffer || d->bufsiz <= 0)
         return 0;
