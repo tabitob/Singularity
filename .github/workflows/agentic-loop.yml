@@ -113,7 +113,11 @@ jobs:
           if command -v gh >/dev/null 2>&1 && gh pr list --head "${branch}" --state open --json number --jq '.[0].number' >/dev/null 2>&1; then
             num=$(gh pr list --head "${branch}" --state open --json number --jq '.[0].number')
             gh pr ready "$num" || true
-            gh pr merge "$num" --merge || echo "research PR #$num merge failed; leaving open for manual triage"
+            # --auto: merge the moment required checks pass instead of leaving
+            # the PR open for manual triage (older runs closed superseded PRs
+            # unmerged, which looked like an approval bottleneck).
+            gh pr merge "$num" --merge --auto --delete-branch \
+                || echo "research PR #$num auto-merge failed; leaving open for manual triage"
           fi
           # Supersede older open research PRs: only the latest research output matters.
           if command -v gh >/dev/null 2>&1; then
@@ -276,7 +280,7 @@ jobs:
             fi
             echo "autoland PR #$num ($head_ref):" $files
             gh pr ready "$num" || true
-            gh pr merge "$num" --merge || echo "merge failed for PR #$num"
+            gh pr merge "$num" --merge --auto --delete-branch || echo "merge failed for PR #$num"
           done
       - name: Upload adversarial artifacts
         if: always()
