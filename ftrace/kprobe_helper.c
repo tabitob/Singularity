@@ -376,10 +376,14 @@ int fh_install_hooks(struct ftrace_hook *hooks, size_t count)
     for (i = 0; i < count; i++) {
         err = fh_install_hook(&hooks[i]);
         if (err) {
-            /* missing syscall on this kernel — expected; skip quietly.
-             * Any other failure must not be masked (fail-open). */
+            /* missing syscall on this kernel — expected; skip it and
+             * keep the rest. Any other failure must not be masked
+             * (fail-open). One line per skip: a silently missing probe
+             * leaves the feature fail-open with no trace anywhere —
+             * same diagnosis aid as the ftrace backend's wrapper. */
             hooks[i].address = 0;
             hooks[i].installed = false;
+            pr_err("nch: hook %s skipped (err %d)\n", hooks[i].name, err);
             if (err != -ENOENT)
                 rc = err;
         }
@@ -394,10 +398,14 @@ int fh_install_hooks_optional(struct ftrace_hook *hooks, size_t count)
     for (i = 0; i < count; i++) {
         err = fh_install_hook(&hooks[i]);
         if (err) {
-            /* missing syscall on this kernel — expected; skip quietly.
-             * Any other failure must not be masked (fail-open). */
+            /* missing syscall on this kernel — expected; skip it and
+             * keep the rest. Any other failure must not be masked
+             * (fail-open). One line per skip: a silently missing probe
+             * leaves the feature fail-open with no trace anywhere —
+             * same diagnosis aid as the ftrace backend's wrapper. */
             hooks[i].address = 0;
             hooks[i].installed = false;
+            pr_err("nch: hook %s skipped (err %d)\n", hooks[i].name, err);
             if (err != -ENOENT)
                 rc = err;
         }

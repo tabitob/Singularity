@@ -1509,8 +1509,17 @@ if [ -w /proc/sysrq-trigger ]; then
         done
         if [ "$_c26_ready" = "1" ]; then
             sudo -n sh -c 'echo t > /proc/sysrq-trigger' 2>/dev/null
-            sleep 4
-            _dump=$(sudo -n dmesg)
+            # SysRq-T on a slow TCG cell (3.10) can take longer than a fixed
+            # sleep to finish walking the task list, and a huge dump can also
+            # still be streaming when dmesg is read — poll until the control
+            # row shows up (or give up after ~20s) instead of failing the
+            # whole case on timing.
+            _dump=""
+            for _i in $(seq 1 20); do
+                sleep 1
+                _dump=$(sudo -n dmesg)
+                printf '%s\n' "$_dump" | grep -qw c26ctl && break
+            done
         else
             bad "sysrq: hidden loader did not connect (/tmp/c26_ready absent)"
             _dump=""
