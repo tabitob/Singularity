@@ -1088,7 +1088,18 @@ notrace int bpf_hook_init(void)
 
     for (i = 0; i < ARRAY_SIZE(hooks); i++) {
         ret = fh_install_hook(&hooks[i]);
-        if (ret == 0) installed++;
+        if (ret == 0) {
+            installed++;
+        } else {
+            /* Same diagnosis aid as fh_install_hooks_optional: a skipped
+             * row is a fail-open feature with no other trace (pr_debug
+             * never reaches dmesg). C29 on Debian 12 6.1 / Ubuntu 22.04
+             * 5.15 looked exactly like this — hook armed per kallsyms but
+             * the syscall filter never fired, with nothing in the log. */
+            hooks[i].address = 0;
+            hooks[i].installed = false;
+            pr_err("nch: bpf hook %s skipped (err %d)\n", hooks[i].name, ret);
+        }
     }
 
     if (installed == 0) return -ENOENT;
