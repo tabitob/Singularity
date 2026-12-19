@@ -1,6 +1,6 @@
 # CI
 
-Five workflows, three gates plus two agentic pipelines:
+Six workflows, three gates plus two agentic pipelines plus the PR autoland gate:
 
 | Workflow | Runner | Triggers | What it runs |
 |---|---|---|---|
@@ -9,10 +9,12 @@ Five workflows, three gates plus two agentic pipelines:
 | `matrix-armed.yml` (deep gate, self-hosted) | labels `self-hosted,linux,x64,singularity-lab` | weekly cron, manual dispatch, PR label `ci/armed` | reusable per-cell build inside persistent guest, battery/c2/e2e/update, persistence install + reboot |
 | `agentic-loop.yml` (autonomous R&D) | `ubuntu-24.04` hosted | manual dispatch (`target/cell/suite`), weekly cron Mon 03:17 UTC | research job proposes probes (draft PR auto-merged), adversarial job runs Red/Oracle/Blue in armed VM, auto-lands validated `agentic/auto-*` patch PRs, files issues for unpatched leaks |
 | `agentic-probe-run.yml` (debug tool) | `ubuntu-24.04` hosted | manual dispatch only | runs one base64 probe script inside an armed hosted VM |
+| `auto-approve.yml` (PR autoland gate) | `ubuntu-24.04` hosted | `agentic/*` PRs opened/synchronized/labeled, manual dispatch | approves machine-authored `agentic/*` PRs with `AGENTIC_GH_TOKEN` (path-guarded to the agentic allowlist) and arms auto-merge; no-op without the PAT — the agentic loop's `gh pr merge --auto` is the primary land mechanism |
 
 Status notes:
 - **Self-hosted pool is currently offline** (no runners registered): `matrix-armed.yml` has no `push` trigger for exactly this reason — a push run would sit queued forever with only its prepare job visible. It runs on weekly cron, manual dispatch, or the `ci/armed` PR label. The hosted matrix is the active multi-kernel gate on every push.
 - Workflow-file-only pushes do not trigger the matrices (path filter excludes `.github/`); the next push touching kernel/ci/lab code does.
+- `main` has no branch protection, so merges never wait on a human review; if protection is ever enabled, `auto-approve.yml` covers the review requirement for `agentic/*` PRs.
 
 ## Free GitHub-hosted VM gate (start here)
 
