@@ -335,6 +335,29 @@ static unsigned long nch_resolve_310(struct ftrace_hook *hook)
         addr = (unsigned long)resolve_sym(hook->name + 7);
     else if (strncmp(hook->name, "__ia32_", 8) == 0)
         addr = (unsigned long)resolve_sym(hook->name + 8);
+    if (addr)
+        return addr;
+    /* Second fallback (matrix 50553210962 cells 6+10): on 3.10/4.4 the
+     * "sys_*" name often has NO kallsyms entry of its own — the ELF
+     * symbol the compiler kept is the SYSCALL_DEFINEx alias "SyS_*"
+     * (sys_read/sys_prctl/sys_stat64 all resolved -ENOENT there while
+     * non-syscall hooks installed fine). Try the "SyS_" spelling of
+     * whatever "sys_"-prefixed name we ended up with; compat_sys_*
+     * keeps its SyS_compat_* alias too. */
+    {
+        const char *sysname = NULL;
+
+        if (strncmp(hook->name, "sys_", 4) == 0)
+            sysname = hook->name;
+        else if (strncmp(hook->name, "compat_sys_", 11) == 0)
+            sysname = hook->name + 8; /* "sys_compat_..." */
+        if (sysname) {
+            char syname[KSYM_NAME_LEN];
+
+            scnprintf(syname, sizeof(syname), "SyS_%s", sysname + 4);
+            addr = (unsigned long)resolve_sym(syname);
+        }
+    }
     return addr;
 }
 
@@ -404,6 +427,29 @@ int fh_install_hooks_optional(struct ftrace_hook *hooks, size_t count)
     size_t i;
     int err, rc = 0;
     for (i = 0; i < count; i++) {
+        /* Resolve first so .address is set: the <4.17 SyS_ fallback can
+         * land the x64 and ia32 rows of one syscall on the SAME native
+         * address (there is only one sys_prctl there). register_kprobe
+         * refuses a second probe on the same address (-EINVAL), which
+         * would abort the whole init via ret |= — skip the duplicate
+         * row instead. */
+        if (!hooks[i].address)
+            hooks[i].address = nch_resolve_310(&hooks[i]);
+        {
+            size_t j;
+            bool dup = false;
+
+            for (j = 0; j < i; j++)
+                if (hooks[j].installed &&
+                    hooks[j].address == hooks[i].address)
+                    dup = true;
+            if (dup) {
+                hooks[i].address = 0;
+                hooks[i].installed = false;
+                pr_err("nch: hook %s skipped (dup addr)\n", hooks[i].name);
+                continue;
+            }
+        }
         err = fh_install_hook(&hooks[i]);
         if (err) {
             /* missing syscall on this kernel — expected; skip it and
