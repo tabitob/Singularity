@@ -28,6 +28,7 @@ name: armed-matrix-hosted
     branches: [main]
     paths:
       - 'modules/**'
+      - 'ftrace/**'
       - 'include/**'
       - 'main.c'
       - 'Makefile'
