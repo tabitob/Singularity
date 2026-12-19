@@ -117,8 +117,36 @@ static int hook_show_map_vma_kp(struct pt_regs *regs)
     return should_hide_path_kern(p) ? NCH_HIDE_ZERO : 0;
 }
 
+/* Fallback site for kernels where show_map_vma is inlined into its
+ * single remaining caller (Ubuntu 4.4: the kallsyms symbol resolves but
+ * the kprobe never fires — matrix 7a0c2b2 cell 10 printed no 'maps
+ * kprobe alive' line while C13d leaked). show_map is the seq .show
+ * callback: its address is taken by seq_operations, so it cannot be
+ * inlined; args are the same (m=di, vma=si). When BOTH sites fire the
+ * show_map_vma suppress already stopped the line, so the second
+ * decision is a harmless no-op. */
+static int hook_show_map_kp(struct pt_regs *regs)
+{
+    struct vm_area_struct *vma = (struct vm_area_struct *)regs->si;
+    struct file *f;
+    char *buf;
+    char *p;
+
+    if (!vma)
+        return 0;
+    f = vma->vm_file;
+    if (!f || !f->f_path.dentry)
+        return 0;
+    buf = this_cpu_ptr(nch_maps_pcpu_buf);
+    p = d_path(&f->f_path, buf, NCH_MAPS_PATH_BUF);
+    if (IS_ERR(p))
+        return 0;               /* fail-open: let the line print */
+    return should_hide_path_kern(p) ? NCH_HIDE_ZERO : 0;
+}
+
 static struct ftrace_hook hooks[] = {
     HOOK("show_map_vma", hook_show_map_vma_kp, NULL),
+    HOOK("show_map", hook_show_map_kp, NULL),
 };
 #endif
 
