@@ -22,7 +22,7 @@
 #include <linux/module.h>
 #include <linux/kprobes.h>
 #include <linux/kallsyms.h>
-#include "../../include/selfdefense.h"
+#include "../include/selfdefense.h"
 
 /* <5.7: kallsyms_lookup_name is still exported — direct resolve_sym.
  * (>=5.7 builds use ftrace_helper.c's kprobe-trick version and never
