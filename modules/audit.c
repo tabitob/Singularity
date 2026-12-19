@@ -48,6 +48,18 @@ notrace void add_hidden_socket_inode(unsigned long ino)
     spin_unlock_irqrestore(&hidden_inode_lock, flags);
 }
 
+notrace int hidden_socket_inode_count(void)
+{
+    unsigned long flags;
+    int n;
+
+    spin_lock_irqsave(&hidden_inode_lock, flags);
+    n = hidden_inode_count;
+    spin_unlock_irqrestore(&hidden_inode_lock, flags);
+    return n;
+}
+EXPORT_SYMBOL(hidden_socket_inode_count);
+
 notrace bool is_inode_hidden(unsigned long ino)
 {
     unsigned long flags;

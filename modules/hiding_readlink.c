@@ -33,6 +33,20 @@ static notrace bool is_hidden_socket_link(const char *buf)
      * socket:[..] miss (readlink of a socket fd is rare) so an
      * SCM_RIGHTS-passed fd cannot leak through a fresh inode. */
     nch_scan_hidden_process_sockets();
+    /* One-shot miss probe: C28 leaks on 3.10/4.4 even with the
+     * sys_readlinkat kretprobe alive. Print the inode, the post-rescan
+     * verdict and the table size so the next run separates 'rescan
+     * found nothing' from 'rescan found it but the table lookup still
+     * misses'. */
+    {
+        static bool nch_sl_miss_printed;
+        if (!READ_ONCE(nch_sl_miss_printed)) {
+            WRITE_ONCE(nch_sl_miss_printed, true);
+            pr_err("nch: socklink miss (ino %lu hit %d count %d)\n",
+                   ino, is_inode_hidden(ino),
+                   hidden_socket_inode_count());
+        }
+    }
     return is_inode_hidden(ino);
 }
 

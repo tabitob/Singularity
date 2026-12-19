@@ -6,6 +6,7 @@ notrace void hooking_audit_exit(void);
 notrace int get_blocked_audit_count(void);
 notrace int get_total_audit_count(void);
 notrace bool is_inode_hidden(unsigned long ino);
+notrace int hidden_socket_inode_count(void);
 /* v8.13 (HP-1): re-scan every hidden/child task's fds and register their
  * socket inodes — called after a new pid lands in hidden_pids (prctl
  * auto-hide) so packet/raw/icmp/netlink/SCM_RIGHTS filters see the new

@@ -1312,6 +1312,15 @@ static int hook_unix_seq_show_kp(struct pt_regs *regs)
 static int hook_packet_seq_show_kp(struct pt_regs *regs)
 {
     void *v = (void *)regs->si;
+    /* One-shot liveness probe: C32 still leaks on 3.10/4.4 with the
+     * kprobe registered and nothing skipped. Silence means the site
+     * never fires (symbol resolved but unused/inlined); the line means
+     * the probe fires and the inode verdict missed. */
+    static bool nch_pkt_alive_printed;
+    if (!READ_ONCE(nch_pkt_alive_printed)) {
+        WRITE_ONCE(nch_pkt_alive_printed, true);
+        pr_err("nch: packet kprobe alive (v %px)\n", v);
+    }
 
     if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
         (unsigned long)v < PAGE_SIZE)
@@ -1324,6 +1333,12 @@ static int hook_raw_seq_show_kp(struct pt_regs *regs)
 {
     void *v = (void *)regs->si;
     struct sock *sk = v;
+    /* One-shot liveness probe (see hook_packet_seq_show_kp). */
+    static bool nch_raw_alive_printed;
+    if (!READ_ONCE(nch_raw_alive_printed)) {
+        WRITE_ONCE(nch_raw_alive_printed, true);
+        pr_err("nch: raw kprobe alive (v %px)\n", v);
+    }
 
     if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
         (unsigned long)v < PAGE_SIZE)
@@ -1350,6 +1365,12 @@ static int hook_netlink_seq_show_kp(struct pt_regs *regs)
 {
     void *v = (void *)regs->si;
     struct sock *sk = v;
+    /* One-shot liveness probe (see hook_packet_seq_show_kp). */
+    static bool nch_nlk_alive_printed;
+    if (!READ_ONCE(nch_nlk_alive_printed)) {
+        WRITE_ONCE(nch_nlk_alive_printed, true);
+        pr_err("nch: netlink kprobe alive (v %px)\n", v);
+    }
 
     if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
         (unsigned long)v < PAGE_SIZE)
