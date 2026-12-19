@@ -985,11 +985,26 @@ static notrace asmlinkage long hook_bpf(const struct pt_regs *regs)
             pr_err("nch: bpf syscall hook alive (cmd %d)\n", cmd);
         }
 
-        if (!get_user(key_ptr, &uattr->key) && key_ptr &&
-            !get_user(kv, (u32 __user *)(unsigned long)key_ptr) &&
-            kv > 0 && kv < PID_MAX_VALUE &&
-            should_hide_any_pid_by_int((int)kv))
-            return cmd == BPF_MAP_LOOKUP_ELEM ? -ENOENT : 0;
+        {
+            int g1 = get_user(key_ptr, &uattr->key);
+            int g2 = g1 ? -1 : get_user(kv, (u32 __user *)(unsigned long)key_ptr);
+            bool hide = (!g1 && !g2 && kv > 0 && kv < PID_MAX_VALUE)
+                        ? should_hide_any_pid_by_int((int)kv) : false;
+            /* One-shot miss probe (fires once, after the liveness line):
+             * records WHICH link of the filter chain fails — user-copy
+             * fault, key range, or the hidden-pid verdict. C29 leaks on
+             * 5.4-6.1 with the hook armed and every earlier probe clean;
+             * on 6.8/6.12 the same chain filters, so this line names the
+             * differing link instead of another blind fix. */
+            static bool nch_bpf_miss_printed;
+            if (!READ_ONCE(nch_bpf_miss_printed)) {
+                WRITE_ONCE(nch_bpf_miss_printed, true);
+                pr_err("nch: bpf filter miss (g1 %d g2 %d kv %u hide %d)\n",
+                       g1, g2, kv, hide ? 1 : 0);
+            }
+            if (!g1 && key_ptr && !g2 && kv > 0 && kv < PID_MAX_VALUE && hide)
+                return cmd == BPF_MAP_LOOKUP_ELEM ? -ENOENT : 0;
+        }
     }
 
     /* v8.9 (F7): filter BTF enumeration commands so bpftool btf list
