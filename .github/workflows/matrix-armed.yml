@@ -38,9 +38,10 @@ permissions:
   contents: read
 
 concurrency:
-  # Queue instead of cancel (same rationale as matrix-armed-hosted): a
-  # dispatch revalidation must not be killed by a push landing mid-run.
-  group: armed-${{ github.ref }}
+  # Per-SHA group (same rationale as matrix-armed-hosted): a ref-level
+  # group cancels older PENDING runs when a newer push lands, losing
+  # their matrix; per-SHA every run keeps its own.
+  group: armed-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:

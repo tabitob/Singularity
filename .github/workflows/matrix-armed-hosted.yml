@@ -42,11 +42,12 @@ permissions:
   contents: read
 
 concurrency:
-  # Queue instead of cancel: a workflow_dispatch revalidation must not be
-  # killed by a push that lands mid-run (matrix5 push-run 50463314713 was
-  # cancelled by the manual dispatch of the same SHA). Runs are ~15 min,
-  # so a short queue is cheaper than losing a full matrix.
-  group: armed-hosted-${{ github.ref }}
+  # Per-SHA group: a ref-level group keeps only the NEWEST queued run and
+  # cancels older PENDING ones (GitHub concurrency semantics — run
+  # 50530416077 was cancelled pre-job when the next push landed 2 minutes
+  # later), so rapid diag pushes lose their matrix. Per-SHA every push
+  # keeps its own full matrix; runs overlap instead of queueing.
+  group: armed-hosted-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
