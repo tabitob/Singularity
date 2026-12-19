@@ -35,6 +35,10 @@ name: armed-matrix-hosted
       - 'ci/cells*.txt'
       - 'ci/agentic/**'
       - 'lab/**'
+      # The battery script itself is under test here: a test-only change
+      # (e.g. the C29 ctypes buffer fix) must still run the matrix that
+      # exercises it, or a broken test ships unverified.
+      - 'test/**'
   pull_request:
     types: [labeled, synchronize]
 
