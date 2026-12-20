@@ -48,7 +48,29 @@ Done since the v9.19 plan (each commit in git history):
 Open (tracked, not blockers):
 - [ ] AGENTIC_GH_TOKEN / AGENTIC_HELDOUT_TARBALL_B64 secrets unset —
       set only if branch protection is ever enabled.
-- [ ] kernel P2: existence check follows dangling final symlink.
+- [x] kernel P2 RESOLVED round 17 (no code change): traced every consumer of
+      nch_path_exists (8 open-family sites + nch_create_blocked). A dangling
+      final symlink makes the existence check false, so O_CREAT proceeds —
+      but the kernel then creates the symlink's TARGET, whose name is judged
+      by the same rules: a hidden-pattern target is creatable by design
+      (battery C6c asserts new hidden-pattern create is allowed), a plain
+      target is an ordinary file. No hidden artifact, no errno oracle (the
+      oracle family on a dangling link errors ENOENT from the VFS itself).
+      The gate's actual purpose — block O_TRUNC/clobber of an EXISTING
+      hidden file through an alias — still works because an existing target
+      resolves through LOOKUP_FOLLOW (canon branch in should_hide_path_at
+      and unlink_path_is_protected_at both hit). <4.17 tier unaffected:
+      nch_open_should_deny fails open on O_CREAT by documented design.
+      O_EXCL sub-case checked (advisory raised it): O_CREAT|O_EXCL on an
+      EXISTING hidden name is denied ENOENT by the same gate (indistin-
+      guishable from absent — correct hiding); on a MISSING hidden name it
+      creates, same as plain O_CREAT; the only EEXIST the kernel can
+      return through the gate is on a hidden-named DANGLING SYMLINK, which
+      only an attacker who planted that symlink themselves can observe —
+      no module-state leak. Denying O_EXCL outright (the suggested gate)
+      would instead create a NEW oracle (O_CREAT creates a missing hidden
+      name, O_CREAT|O_EXCL would not — the comparison itself reveals the
+      pattern list), so the gate stays as is.
 - [ ] persistence P2/P3 triage: stale camouflage baseline, redeploy
       baseline capture, injection idempotency, partial-install rollback.
 - [ ] C2 P3: non-atomic `meta.json`, argv secret warning.
@@ -75,6 +97,22 @@ Open (tracked, not blockers):
   50590568790 (7/8 cells green; cell 10 4.4 hit a guest-reboot ssh
   timeout in the update phase — infra flake, redispatch 50593061609
   green: 60/0 battery, c2 ALL_PASS, update-armed PASS).
+
+- Round 17 (2026-12-20): kernel P2 triaged to closure with no code change.
+  The recorded concern ("existence check follows dangling final symlink;
+  dangling final symlink may bypass the create gate") was walked case by
+  case against the current gate (modules/open.c nch_path_exists consumers):
+  a dangling final symlink only ever lets an O_CREAT proceed to create the
+  symlink's TARGET, whose name is judged by the same hide rules as a direct
+  create (hidden-pattern target create = allowed by design, C6c; plain
+  target = ordinary file). The clobber-protection the gate exists for still
+  holds through an alias because an EXISTING target resolves via
+  LOOKUP_FOLLOW in both should_hide_path_at's canonical branch and
+  unlink_path_is_protected_at. No hidden artifact, no errno oracle, no
+  <4.17 regression (kprobe tier fails open on O_CREAT by documented design
+  and never had the existence check). Closed as no-reachable-bypass;
+  TODO open item ticked. Evidence: static trace this round, no VM run
+  needed (no behavior change).
 
 ## Next stealth probes (one per round, measured not assumed)
 - `open_by_handle_at` from a saved handle into a hidden inode.
