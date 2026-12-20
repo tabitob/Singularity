@@ -28,7 +28,7 @@ This file is the loop's state machine: gates → loop → scoreboard → state �
 | Hygiene | build, docs, evidence chain | **10/10** round 6: 0 findings — audit 0 gaps, every evidence header matches its body, every TODO claim backed |
 | Stealth | hiding-decision correctness | **9/10** round 13 (T13Stealth, on the final tree; the earlier round-5 score predated 378 changed lines and was not evidence for it). 0 P0/P1/P2; 1 P3 (unlink_path_is_protected_at hardcodes unlocked=false). Open-family create gate verified consistent across all 8 x64+ia32 variants; hook register positions checked per ABI |
 
-## State — 2026-12-20 (main @ 870a8f1 round 21: tcp sl renumbering fix; host build green, matrix pending push)
+## State — 2026-12-20 (main @ 52311b3 round 21: tcp sl renumbering on BOTH backends; matrix rerun in flight)
 The v9.19 queue below is DONE: every item landed as reviewed commits and the
 armed-matrix-hosted battery runs green on all 8 hosted cells (3.10..6.12).
 Latest evidence: run 50590568790 (dd2171f) 7/8 success + cell-10 redispatch
@@ -240,8 +240,17 @@ Open (tracked, not blockers):
   ping_v4_format_sock / raw_sock_seq_show take bucket) — gaps are normal
   on unpatched systems, so no equivalent change there and no oracle
   introduced. battery C13 now asserts sl contiguity while a hidden entry
-  exists. Residual: the readdir offset ordering probe (below) is the
-  related-but-distinct directory-listing case and stays open.
+  exists. Fix-forward 52311b3: the first matrix run (50600858474) caught
+  the fix as C13 'sl gap detected' on 3.10 (gap 2) and 4.4 (gap 1) —
+  those cells run the <4.17 kprobe backend (NCH_HIDE_ZERO → nch_skip_zero
+  gadget skips the original entirely), which had no renumbering. The
+  pre_handler now decrements st->num itself: regs->di = seq,
+  seq->private = tcp_iter_state (3.10 tcp_ipv4.c:2245 / 4.4:1833 both
+  read seq->private as tcp_iter_state), decrement before the skip.
+  5.4/5.10/5.15/6.1/6.8/6.12 cells passed C13 contiguity on the first
+  run — the ftrace-side fix is proven. Residual: the readdir offset
+  ordering probe (below) is the related-but-distinct directory-listing
+  case and stays open.
 - `/proc/net/tcp` readdir offset ordering after a hidden entry is skipped.
 - BTF/taint/dmesg quiet after repeated load-unload.
 - Uninstall residue on the disarm path.
