@@ -28,7 +28,7 @@ This file is the loop's state machine: gates → loop → scoreboard → state �
 | Hygiene | build, docs, evidence chain | **10/10** round 6: 0 findings — audit 0 gaps, every evidence header matches its body, every TODO claim backed |
 | Stealth | hiding-decision correctness | **9/10** round 13 (T13Stealth, on the final tree; the earlier round-5 score predated 378 changed lines and was not evidence for it). 0 P0/P1/P2; 1 P3 (unlink_path_is_protected_at hardcodes unlocked=false). Open-family create gate verified consistent across all 8 x64+ia32 variants; hook register positions checked per ABI |
 
-## State — 2026-12-20 (main @ ab4aa2c round 23: battery cleanup audit — recorded-pid kills only, hold-file bounded loader)
+## State — 2026-12-20 (main @ round 24: C38 armed-rmmod-denied + C39 observer 3-cycle stability battery checks, matrix green)
 The v9.19 queue below is DONE: every item landed as reviewed commits and the
 armed-matrix-hosted battery runs green on all 8 hosted cells (3.10..6.12).
 Latest evidence: run 50602786664 (4630549) all 8 cells green — CHECK_COUNT
@@ -301,8 +301,26 @@ Open (tracked, not blockers):
   green in 5m10s: TCG timing flake, not a regression. No module hook
   touches clone/fork/getppid (510 HOOK() rows audited), so the assert has
   no module-side mechanism.
-- BTF/taint/dmesg quiet after repeated load-unload.
 - Uninstall residue on the disarm path.
+- [x] BTF/taint/dmesg quiet after repeated load-unload — CLOSED round 24
+  (927120c + fix 565676e): two battery checks added before RESULTS. C38
+  pins the unload-proofness contract: `rmmod net_core_helper` on an armed
+  cell must fail (the module hides itself from find_module while armed —
+  module_hide_current list_del's itself and sanitizes name/kallsyms, so
+  delete_module gets ENOENT), the cell must still be armed after the
+  denial (readdir oracle: a directory holding plain + jira_hidden must
+  hide the latter — a fresh hidden-named file cannot discriminate because
+  creating a hidden name is gated too, so the file never exists and -e
+  cannot tell hidden from absent; matrix 50614909912 caught exactly that
+  on all 8 cells), the dmesg delta must hold no Oops/WARN/lockdep, and
+  taint must be unchanged. C39 cycles the observer module 3x: per-cycle
+  insmod/rmmod rc asserted (C22 never asserted rmmod success), dmesg
+  quiet including BTF error lines, and taint compared against a pre-cycle
+  baseline — loading an out-of-tree unsigned module honestly sets
+  TAINT_OOT/TAINT_UNSIGNED (RHEL7 3.10: 12288; verified in kernel.h enum),
+  so "cycling adds no new taint" is the stability property, not taint==0.
+  /sys/kernel/btf/observer must be gone after the cycles. Matrix
+  50616296486 green on all 9 jobs (15m59s); ci 50616296553 green.
 - [x] Battery cleanup vs hidden pids — CLOSED round 23 (ab4aa2c): hidden
   pids are un-killable from userspace by design — getdents hides the
   /proc entry, the kill hook returns -ESRCH, and the hidden /proc/net row
