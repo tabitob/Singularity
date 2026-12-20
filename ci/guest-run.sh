@@ -188,6 +188,11 @@ case "$PHASE" in
         [ -s net_core_helper.ko ] && [ -s dist/blob.bin ] && [ -s dist/stager ] || {
             echo "build completed without expected artifacts" >&2; exit 1;
         }
+        # sysprobe (ia32 probes: write32, fanotify32) must exist for the
+        # battery's C20-ia32 and C6c-ia32 cells — without it those cells
+        # skip vacuously. Static -no-pie so int 0x80 pointers stay < 4 GiB.
+        log_run sysprobe make test/sysprobe
+        [ -s test/sysprobe ] || { echo "sysprobe build failed" >&2; exit 1; }
         if ! make -C test/matrix/6.8 KDIR="/lib/modules/$(uname -r)/build" \
                 >"${ART}/observer.log" 2>&1; then
             echo "WARNING: observer build failed (see ${ART}/observer.log); battery C22 will fail" >&2
