@@ -1291,10 +1291,25 @@ def cnt(name):
 # installed by ensure_services (E2E asserts it still exists after battery).
 for p in (PLAIN, HID):
     subprocess.run([AC, "-W", p], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+# matrix run 50555526578 cell 6.8: auditctl -w silently no-ops when the
+# kernel audit subsystem is still disabled (auditd's audit_set_enabled
+# raced systemd's "Started auditd" — service unit is up, netlink rules
+# are not accepted yet). Force-enable and verify the watch took hold
+# before generating the events, and re-arm once if the control record
+# never lands: a vacuous "auditd/log not working" fail costs a whole
+# matrix cell, and the failure mode is a boot race, not a module bug.
+subprocess.run([AC, "-e", "1"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+def arm():
+    subprocess.run([AC, "-w", PLAIN, "-p", "wa"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    subprocess.run([AC, "-w", HID, "-p", "wa"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    rules = subprocess.run([AC, "-l"], stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.decode("utf-8", "replace")
+    return PLAIN in rules
 open(PLAIN, "w").write("x")
 open(HID, "w").write("x")
-subprocess.run([AC, "-w", PLAIN, "-p", "wa"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-subprocess.run([AC, "-w", HID, "-p", "wa"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+armed = arm()
+if not armed:
+    time.sleep(2)
+    armed = arm()
 # control: a normal process writes the plain file
 open(PLAIN, "a").write("y")
 # hidden: child renames its comm to ".cache_*" (the loader signature) then
@@ -1317,6 +1332,16 @@ for _ in range(15):
     c_ctl = cnt(PLAIN)
     if c_ctl >= 1:
         break
+if c_ctl < 1:
+    # One re-arm retry: re-add the watches, rewrite the control file,
+    # poll again. auditd may have dropped the rule on its startup race.
+    arm()
+    open(PLAIN, "a").write("y")
+    for _ in range(10):
+        time.sleep(1)
+        c_ctl = cnt(PLAIN)
+        if c_ctl >= 1:
+            break
 c_hid = cnt(HID)
 for p in (PLAIN, HID):
     subprocess.run([AC, "-W", p], stdout=subprocess.PIPE, stderr=subprocess.PIPE)

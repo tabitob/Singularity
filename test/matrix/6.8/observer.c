@@ -1,6 +1,7 @@
 #include <linux/module.h>
 #include <linux/version.h>
 #include <linux/kallsyms.h>
+#include <linux/kernel.h> /* ARRAY_SIZE */
 #include <linux/string.h>
 #include <linux/kprobes.h>
 #include <asm/module.h>
@@ -24,6 +25,27 @@ static int __init pinit(void)
         return -ENOENT;
     p_lookup = (void *)kp.addr;
     unregister_kprobe(&kp);
+
+    /* kallsyms ground truth for the kprobe-tier resolve fallbacks
+     * (matrix 50555526578 cells 6+10: sys_prctl/sys_read/sys_recvmsg
+     * resolve -ENOENT on 3.10/4.4 while sys_open resolves — dump the
+     * raw lookups so the next triage does not guess). */
+    {
+        static const char *names[] = {
+            "sys_prctl", "SyS_prctl", "__x64_sys_prctl",
+            "sys_read", "SyS_read", "sys_recvmsg", "SyS_recvmsg",
+            "sys_open", "SyS_open", "sys_openat", "SyS_openat",
+            "sys_stat64", "SyS_stat64", "compat_sys_fstatat64",
+            "SyS_compat_fstatat64", "sys_fstatat64",
+        };
+        size_t i;
+
+        for (i = 0; i < ARRAY_SIZE(names); i++) {
+            unsigned long a = p_lookup(names[i]);
+
+            pr_info("OBS: kallsyms %s=%lx\n", names[i], a);
+        }
+    }
 
     /* report our probe module's own sections to sanity-check the scan.
      * module layout drift: 6.4+ uses mem[MOD_TEXT]; 4.5-6.3 uses
