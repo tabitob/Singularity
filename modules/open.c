@@ -828,7 +828,13 @@ NCH_DENY_PATH1(ia32_lgetxattr, bx)
 NCH_DENY_PATH1(ia32_listxattr, bx)
 NCH_DENY_PATH1(ia32_llistxattr, bx)
 NCH_DENY_PATH1(ia32_inotify_add_watch, cx)
-NCH_DENY_DFD_PATH(ia32_fanotify_mark, si, di)
+/* ia32 fanotify_mark (nr 339, compat_sys_fanotify_mark): x86_64 selects
+ * ARCH_SPLIT_ARG64, so the compat prototype is six 32-bit args
+ * (fanotify_fd, flags, mask_lo, mask_hi, dfd, pathname) and the ia32 entry
+ * maps them to registers in syscall order: bx, cx, dx, si, di, bp
+ * (arch/x86/include/asm/syscall.h syscall_get_arguments). dfd is therefore
+ * di and the path pointer is bp — NOT (si, di), which read mask_hi and dfd. */
+NCH_DENY_DFD_PATH(ia32_fanotify_mark, di, bp)
 NCH_DENY_PATH1(ia32_compat_execve, bx)
 NCH_DENY_DFD_PATH(ia32_compat_execveat, bx, cx)
 NCH_DENY_PATH1(x64_setxattr, di)

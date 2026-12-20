@@ -480,6 +480,74 @@ fi
 rm -f /tmp/jira_c6c_hidden /tmp/c6c_link
 
 rm -rf /tmp/jira_c6c_new 2>/dev/null || true
+# C6c-ia32: the ia32 fanotify_mark hook must deny with the SPLIT_ARG64
+# register order (dfd=edi, pathname=ebp — syscall_get_arguments order
+# bx,cx,dx,si,di,bp). sysprobe fanotify32 issues ia32 nr 339 with a
+# caller-provided group fd (the kernel rejects mask=0 with EINVAL before
+# any hook logic, so the cell opens a real group first). Unarmed the call
+# must SUCCEED (rc 0) on a plain existing path; armed the hook must deny
+# with ENOENT on a hidden-named path. Requires >=4.17 (the ia32 filter
+# hooks are ftrace-based there; older kernels use the kprobe backend).
+# Local version guard: older/KVER_NUM are defined later (C15); the ia32
+# fanotify hook only registers on the >=4.17 ftrace backend, so on 3.10/4.4
+# (kprobe backend) the armed assertion would be meaningless — skip there.
+_f32_kver=$(uname -r | cut -d. -f1-2)
+if [ "$(printf '%s\n4.17\n' "$_f32_kver" | sort -V | head -1)" = "4.17" ]; then
+    if [ -x "$NCH_DIR/test/sysprobe" ]; then
+        _sp="$NCH_DIR/test/sysprobe"
+        _f32="/tmp/jira_f32_plain_$_NCH_NS"
+        _f32h="/tmp/jira_f32_hidden_$_NCH_NS"
+        : > "$_f32"; : > "$_f32h"
+        # Unarmed control (pre-flight says unarmed): the same ia32 call on a
+        # plain existing path must SUCCEED (rc 0) — this is what catches a
+        # wrong register mapping, which would fault on the path pointer
+        # (EFAULT) or read dfd from mask_hi (EBADF) instead of denying.
+        if [ "$_pre_armed" != "1" ]; then
+            _u=$(sudo -n python3 - <<PYU
+import ctypes, os
+l = ctypes.CDLL(None, use_errno=True)
+fd = l.syscall(300, 0, 0)          # fanotify_init(FAN_CLASS_NOTIF=0, 0)
+os.set_inheritable(fd, True)
+import subprocess
+r = subprocess.run(["$_sp", "fanotify32", "$_f32", str(fd)],
+                   capture_output=True, text=True, close_fds=False)
+print(r.stdout.strip())
+PYU
+)
+            [ "$_u" = "0" ] \
+                && ok "C6c-ia32 unarmed fanotify_mark plain path succeeds (rc=$_u)" \
+                || bad "C6c-ia32 unarmed fanotify_mark rc=$_u (want 0)"
+        fi
+        # Armed phase (pre-flight says armed from initrd): the hidden-named
+        # path must be denied with ENOENT by the hook — proof that the
+        # SPLIT_ARG64 mapping (dfd=edi, pathname=ebp) reaches the deny
+        # logic. On an unarmed run the same call returns 0 (verified on the
+        # dev host), so gate the assertion on the pre-flight verdict.
+        if [ "$_pre_armed" = "1" ]; then
+            _a=$(sudo -n python3 - <<PYA
+import ctypes, os
+l = ctypes.CDLL(None, use_errno=True)
+fd = l.syscall(300, 0, 0)
+os.set_inheritable(fd, True)
+import subprocess
+r = subprocess.run(["$_sp", "fanotify32", "$_f32h", str(fd)],
+                   capture_output=True, text=True, close_fds=False)
+print(r.stdout.strip())
+PYA
+)
+            [ "$_a" = "-2" ] \
+                && ok "C6c-ia32 armed fanotify_mark hidden path denied (ENOENT)" \
+                || bad "C6c-ia32 armed fanotify_mark rc=$_a (want -2 ENOENT)"
+        elif [ ! -e "$_f32h" ]; then
+            bad "C6c-ia32 unarmed: hidden fixture vanished before probe"
+        else
+            ok "C6c-ia32 armed assertion skipped (unarmed run, rc=0 verified in control)"
+        fi
+        rm -f "$_f32" "$_f32h"
+    else
+        bad "C6c-ia32: sysprobe missing, ia32 fanotify oracle untested"
+    fi
+fi
 # Raw syscall so the refusal is an errno assertion, not a shell exit status.
 m1=$(python3 -c 'import ctypes;l=ctypes.CDLL(None,use_errno=True);ctypes.set_errno(0);r=l.syscall(83,b"/tmp/jira_c6c_new",0o755);print(ctypes.get_errno() if r<0 else 0)')
 _c6c_made=0

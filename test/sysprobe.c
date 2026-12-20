@@ -4,6 +4,7 @@
  *   sysprobe stat64 <path>      ia32 syscall 195 -> st_size decimal
  *   sysprobe fstat64 <path>     ia32 syscall 197 (fd from a native open)
  *   sysprobe write32 <text>     ia32 syscall 4 on fd 1 -> rc (hash subst probe)
+ *   sysprobe fanotify32 <path>  ia32 syscall 339 -> rc (compat oracle probe)
  *   sysprobe getdents78 <dir>   x64 syscall 78  -> names, one per line
  *   sysprobe getdents64 <dir>   x64 syscall 217 -> names, one per line
  *
@@ -29,6 +30,25 @@ static long i32(long nr, long a, long b, long c)
     /* int 0x80 returns the 32-bit EAX zero-extended into RAX: a -ENOENT
      * comes back as 4294967294, not -2. Sign-extend the low 32 bits so
      * callers can compare against errno values. */
+    return (long)(int)r;
+}
+
+/* Six-register variant for syscalls whose ia32 prototype takes 6 args
+ * (fanotify_mark under ARCH_SPLIT_ARG64): ebx, ecx, edx, esi, edi, ebp in
+ * syscall order. bp is the 6th register arg — without it a stack-passed
+ * pointer cannot be exercised at all. */
+static long i32_6(long nr, long a, long b, long c, long d, long e, long f)
+{
+    long r;
+    /* rbp is the frame pointer: GCC with an input-only "bp" constraint
+     * never materialises the load (verified: no rbp write before int $0x80
+     * in the -O2 binary). Write it explicitly and list it clobbered. */
+    __asm__ volatile("movq %7, %%rbp\n\t"
+                     "int $0x80"
+                     : "=a"(r)
+                     : "a"(nr), "b"(a), "c"(b), "d"(c),
+                       "S"(d), "D"(e), "r"(f)
+                     : "rbp", "memory");
     return (long)(int)r;
 }
 
@@ -89,7 +109,7 @@ int main(int argc, char **argv)
 {
     if (argc < 3) {
         fprintf(stderr,
-                "usage: %s oldstat|stat64|fstat64|getdents78|getdents64|write32 <arg>\n",
+                "usage: %s oldstat|stat64|fstat64|getdents78|getdents64|fanotify32|write32 <arg>\n",
                 argv[0]);
         return 2;
     }
@@ -141,6 +161,25 @@ int main(int argc, char **argv)
         }
         dump_dirents(fd, strcmp(argv[1], "getdents64") == 0);
         close(fd);
+        return 0;
+    }
+    if (strcmp(argv[1], "fanotify32") == 0) {
+        /* ia32 fanotify_mark (nr 339): exercises __ia32_compat_sys_fanotify_mark
+         * with the SPLIT_ARG64 register order — x86_64 selects
+         * ARCH_SPLIT_ARG64, so the compat prototype is six 32-bit args
+         * (fanotify_fd, flags, mask_lo, mask_hi, dfd, pathname) mapped to
+         * bx, cx, dx, si, di, bp by the ia32 entry. The hook reads
+         * dfd=di, path=bp; a wrong mapping reads mask_hi/dfd and the probe
+         * would pass through unsubstituted (rc 0 or -1 EINVAL instead of
+         * -ENOENT for a hidden path). The caller must open a fanotify group
+         * itself and pass its fd as argv[3] (mask 1 = FAN_MARK_ADD with
+         * nonzero mask, otherwise the kernel rejects with EINVAL before any
+         * hook logic). The path must be a low-4GB buffer (i32_path).
+         * Prints the raw return value sign-extended (like oldstat). */
+        long rc;
+        snprintf(i32_path, sizeof(i32_path), "%s", argv[2]);
+        rc = i32_6(339, atoi(argv[3]), 1, 1, 0, -100, (long)i32_path);
+        printf("%ld\n", rc);
         return 0;
     }
     if (strcmp(argv[1], "write32") == 0) {
