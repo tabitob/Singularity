@@ -28,7 +28,7 @@ This file is the loop's state machine: gates → loop → scoreboard → state �
 | Hygiene | build, docs, evidence chain | **10/10** round 6: 0 findings — audit 0 gaps, every evidence header matches its body, every TODO claim backed |
 | Stealth | hiding-decision correctness | **9/10** round 13 (T13Stealth, on the final tree; the earlier round-5 score predated 378 changed lines and was not evidence for it). 0 P0/P1/P2; 1 P3 (unlink_path_is_protected_at hardcodes unlocked=false). Open-family create gate verified consistent across all 8 x64+ia32 variants; hook register positions checked per ABI |
 
-## State — 2026-12-20 (main @ round 24: C38 armed-rmmod-denied + C39 observer 3-cycle stability battery checks, matrix green)
+## State — 2026-12-20 (main @ round 25: uninstall path tested in CI + <4.17 unlock cache-lag product bug fixed in uninstall.sh; all-suite gains battery-armed; matrix green)
 The v9.19 queue below is DONE: every item landed as reviewed commits and the
 armed-matrix-hosted battery runs green on all 8 hosted cells (3.10..6.12).
 Latest evidence: run 50602786664 (4630549) all 8 cells green — CHECK_COUNT
@@ -301,7 +301,36 @@ Open (tracked, not blockers):
   green in 5m10s: TCG timing flake, not a regression. No module hook
   touches clone/fork/getppid (510 HOOK() rows audited), so the assert has
   no module-side mechanism.
-- Uninstall residue on the disarm path.
+- [x] Uninstall residue on the disarm path — CLOSED round 25 (ec479d2 +
+  64bacb6 + 79334c8). C19 (uninstall idempotency) was opt-in
+  (NCH_BATTERY_UNINSTALL=1) and never wired into CI, so the disarm path
+  shipped untested. Wiring it exposed a REAL product bug: kernels <4.17
+  read the unlock state from a cache refreshed by a 1 Hz delayed work
+  (hiding_directory.c:29-31 — the filldir kprobe path cannot probe
+  per-call), so a probe written immediately after the unlock token still
+  reads hidden. persist/uninstall.sh's acceptance probe misread that as
+  "secret mismatch" and exited 1 on a valid secret (operator-facing
+  false failure on 3.10/4.4; matrix 50621253466 jobs 156199237440 et al),
+  and its residue-scan probe would have failed closed the same way.
+  install.sh already had the retry idiom; uninstall.sh now retries both
+  probes for one refresh tick + margin, keeping the fail-closed contract.
+  battery.sh: C19 moved to the very end of the battery (after C39, before
+  RESULTS) so its state mutations (initrd strip, hook removal) can never
+  affect other checks in the same pass, and both of its unlock windows
+  poll for actual visibility before staging/asserting. Gate:
+  NCH_BATTERY_UNINSTALL env || armed=1 (initrd-armed) || FRESH_INSMOD=1
+  (fresh-insmod armed in-memory — the matrix 'all' suite runs battery only
+  as battery-before, where armed=0). ci/run-cell.sh: the all suite now
+  ends with `phase battery battery-armed` — the matrix previously never
+  ran the battery against the armed-from-initrd module, so the persisted
+  load path and C19's real initrd strip shipped unexercised on every
+  push. Evidence: dispatch 50621371450 (suite=battery, 6.8:2) —
+  battery-before 56/0 AND battery-armed 61/0, C19 green in both passes
+  (window control, refuse-without-secret, rc=0 x2, residue removed, real
+  initrd strip); closure matrix 50622920833 (79334c8) SUCCESS all 8 cells
+  with battery-armed green everywhere (44/0 on 3.10/4.4, 50/0 on
+  5.4..6.12) and `uninstall rc=0 on both runs` on every cell including
+  3.10/4.4 with the retry fix.
 - [x] BTF/taint/dmesg quiet after repeated load-unload — CLOSED round 24
   (927120c + fix 565676e): two battery checks added before RESULTS. C38
   pins the unload-proofness contract: `rmmod net_core_helper` on an armed
