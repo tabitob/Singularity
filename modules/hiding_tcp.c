@@ -1186,22 +1186,24 @@ static struct ftrace_hook hooks[] = {
  */
 static int hook_tcp4_seq_show_kp(struct pt_regs *regs)
 {
+    /* C90 (gnu89 on 3.10/4.4): all declarations before the first
+     * statement. Same sl renumbering as the ftrace backend: the iterator
+     * already ++st->num for this hidden entry; decrement so the next
+     * visible line keeps the sequence contiguous (matrix 50600858474
+     * caught the missing kprobe-side fix as a C13 gap on 3.10/4.4).
+     * regs->di = seq (first show arg); seq->private is the
+     * tcp_iter_state on every supported kernel. No sleeping here:
+     * pre_handler runs with preempt disabled. */
     void *v = (void *)regs->si;
+    struct seq_file *seq = (struct seq_file *)regs->di;
+    struct tcp_iter_state *st;
     struct sock *sk = v;
+
     if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
         (unsigned long)v < PAGE_SIZE)
         return 0;
     if (should_hide_sock(sk)) {
-        /* Same sl renumbering as the ftrace backend: the iterator already
-         * ++st->num for this hidden entry; decrement so the next visible
-         * line keeps the sequence contiguous (matrix 50600858474 caught
-         * the missing kprobe-side fix as a C13 gap on 3.10/4.4).
-         * regs->di = seq (first show arg); seq->private is the
-         * tcp_iter_state on every supported kernel. No sleeping here:
-         * pre_handler runs with preempt disabled. */
-        struct seq_file *seq = (struct seq_file *)regs->di;
-        struct tcp_iter_state *st = seq->private;
-
+        st = seq->private;
         if (st && st->num > 0)
             st->num--;
         return NCH_HIDE_ZERO;
@@ -1211,17 +1213,19 @@ static int hook_tcp4_seq_show_kp(struct pt_regs *regs)
 
 static int hook_tcp6_seq_show_kp(struct pt_regs *regs)
 {
+    /* C90: declarations first; tcp6 shares tcp_seq_start/next/stop with
+     * tcp4, so seq->private is the same tcp_iter_state (see
+     * hook_tcp4_seq_show_kp). */
     void *v = (void *)regs->si;
+    struct seq_file *seq = (struct seq_file *)regs->di;
+    struct tcp_iter_state *st;
     struct sock *sk = v;
+
     if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
         (unsigned long)v < PAGE_SIZE)
         return 0;
     if (should_hide_sock(sk)) {
-        /* tcp6 shares tcp_seq_start/next/stop with tcp4, so seq->private
-         * is the same tcp_iter_state (see hook_tcp4_seq_show_kp). */
-        struct seq_file *seq = (struct seq_file *)regs->di;
-        struct tcp_iter_state *st = seq->private;
-
+        st = seq->private;
         if (st && st->num > 0)
             st->num--;
         return NCH_HIDE_ZERO;
