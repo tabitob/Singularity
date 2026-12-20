@@ -226,10 +226,26 @@ class Handler(BaseHTTPRequestHandler):
             orig_old = os.path.join(cd, "orig.ko")
             if os.path.exists(orig_old):
                 os.unlink(orig_old)
-            with open(os.path.join(cd, "meta.json"), "w") as f:
-                json.dump({"kernel": kver, "size": len(ko),
-                           "sha256": hashlib.sha256(ko).hexdigest(),
-                           "ts": time.time()}, f)
+            # Same atomic pattern as the ciphertext: pid+random temp file,
+            # fsync, rename. A torn meta.json would only confuse operators
+            # (no code reads it), but the fix is two lines and keeps the
+            # cache dir self-consistent after a crash mid-upload.
+            meta_path = os.path.join(cd, "meta.json")
+            meta_tmp = "%s.tmp.%d.%s" % (meta_path, os.getpid(),
+                                         secrets.token_hex(8))
+            try:
+                with open(meta_tmp, "w") as f:
+                    json.dump({"kernel": kver, "size": len(ko),
+                               "sha256": hashlib.sha256(ko).hexdigest(),
+                               "ts": time.time()}, f)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(meta_tmp, meta_path)
+            finally:
+                try:
+                    os.unlink(meta_tmp)
+                except FileNotFoundError:
+                    pass
             log_op("cache-upload", {"kernel": kver, "size": len(ko)})
             return self._send(200, {"ok": True, "size": len(ko)})
 

@@ -104,7 +104,18 @@ Open (tracked, not blockers):
       truncated live image plus the intact $INITRD.new; recovery is
       update-initramfs -u (documented in the failure path) — out of scope
       for a deploy tool.
-- [ ] C2 P3: non-atomic `meta.json`, argv secret warning.
+- [x] C2 P3 RESOLVED round 19: meta.json now written with the same
+      pid+random tmp + fsync + os.replace pattern as orig.ko.enc
+      (server/dropper_server.py:229-248); verified live — upload 200,
+      meta.json valid, no tmp residue, 4 concurrent same-kernel uploads all
+      200 with no residue. Note: no code reads meta.json (only operators),
+      so the pre-fix exposure was metadata corruption only, never blob
+      integrity. argv secret warning added to server/cs_client.py:109-116
+      (--token vs CS_TOKEN, --trigger-secret vs TRIGGER_SECRET), matching
+      c2_session.py:203-205 semantics; verified: warns on argv/env
+      mismatch and on argv with no env, silent when token comes from env
+      or argv==env. dropper_server takes its token from TOKEN env only —
+      no argv exposure there.
 
 - Round 15 (2026-12-20): tracefs leak-closure round. Generalized the
   `+offset` symbol match in `line_contains_sensitive_info` (abd6162),
@@ -162,6 +173,14 @@ Open (tracked, not blockers):
   and ALL_PASS (63 checks; 60 on 3.10) per cell, incl. the 4.4 guest
   update-armed phase (UPDATE_E2E_PASS). The bc_load_hash change is
   exercised on every armed cell at init (baseline parse) — green.
+
+- Round 19 (2026-12-20): C2 P3s closed. meta.json atomic write (same
+  tmp+fsync+replace pattern as the ciphertext; live-tested single + 4-way
+  concurrent same-kernel upload, zero tmp residue) and cs_client argv
+  secret warning (parity with c2_session; live-tested all four
+  argv/env combinations). Both are server-side Python — no module change,
+  so armed-matrix does not fire; the fast ci gate covers syntax. Evidence
+  in the open-items entry above.
 
 ## Next stealth probes (one per round, measured not assumed)
 - `open_by_handle_at` from a saved handle into a hidden inode.
