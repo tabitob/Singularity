@@ -4,6 +4,12 @@
 # Build: C2_PORT=8443, CANARY_PORT=19999 (decoupled for listener bind)
 set -u
 PASS=0; FAIL=0
+# Every hidden-pattern fixture gets a per-run unique name: a stale fixture
+# from a previous battery run on the same VM (CI_SNAPSHOT=none keeps /tmp
+# across guest reboots and battery phases) turns the fresh-create gate into a
+# denial (open O_CREAT on an EXISTING hidden name is denied), which makes
+# probes vacuous or fakes hook failures. Uniqueness = pid + ns.
+_NCH_NS=$(date +%s%N)
 ok()  { echo "PASS: $1"; PASS=$((PASS+1)); }
 bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
 # A check that cannot be exercised is a failed check, not a pass and not a skip.
@@ -61,9 +67,9 @@ _pre_armed=0
 sudo -n sh -c ": > /tmp/preflight_control" 2>/dev/null
 if [ -e /tmp/preflight_control ]; then
     sudo -n rm -f /tmp/preflight_control 2>/dev/null
-    sudo -n sh -c ": > /tmp/.cache_preflight_probe" 2>/dev/null
-    [ -e /tmp/.cache_preflight_probe ] || _pre_armed=1
-    sudo -n rm -f /tmp/.cache_preflight_probe 2>/dev/null
+    sudo -n sh -c ": > /tmp/.cache_preflight_probe_$_NCH_NS" 2>/dev/null
+    [ -e "/tmp/.cache_preflight_probe_$_NCH_NS" ] || _pre_armed=1
+    sudo -n rm -f "/tmp/.cache_preflight_probe_$_NCH_NS" 2>/dev/null
 fi
 if [ "$(cat /proc/sys/kernel/tainted 2>/dev/null)" != "0" ]; then
     bad "pre-flight: kernel already tainted ($(cat /proc/sys/kernel/tainted)) — run on a clean rollback"
@@ -102,7 +108,7 @@ echo "=== C1: decode ==="
 if [ -f "$NCH_DIR/net_core_helper.ko" ]; then
     ok "artifacts exist"
 elif [ -f "$NCH_DIR/scripts/trigger.py" ]; then
-    _c1p="$NCH_DIR/.cache_c1_probe"; _c1c="$NCH_DIR/c1_control"
+    _c1p="$NCH_DIR/.cache_c1_probe_$_NCH_NS"; _c1c="$NCH_DIR/c1_control"
     sudo -n touch "$_c1p" "$_c1c" 2>/dev/null
     _c1e=$?
     if [ "$_c1e" -ne 0 ]; then
@@ -132,7 +138,7 @@ echo "=== C2: insmod ==="
 # Version-agnostic armed signal: a freshly created .cache_ probe is hidden
 # (stat ENOENT) iff the module is already loaded. This works on every kernel
 # (no io_uring dependency) and never risks a duplicate finit_module.
-_armed_probe=/tmp/.cache_armed_probe
+_armed_probe=/tmp/.cache_armed_probe_$_NCH_NS
 # The probe reports "armed" on ENOENT, so sudo/creation failure must not be
 # mistaken for an armed module: require passwordless sudo first.
 sudo -n true 2>/dev/null || bad "sudo -n unavailable — armed probe cannot be trusted"
@@ -183,10 +189,10 @@ fi
 # the module is loaded AND hiding: a hidden-pattern probe must be invisible
 # while a plain control in the same directory stays visible.
 _MACT=0
-sudo -n sh -c ": > /tmp/.cache_mact_probe" 2>/dev/null
+sudo -n sh -c ": > /tmp/.cache_mact_probe_$_NCH_NS" 2>/dev/null
 sudo -n sh -c ": > /tmp/mact_control" 2>/dev/null
-if [ -e /tmp/mact_control ] && [ ! -e /tmp/.cache_mact_probe ]; then _MACT=1; fi
-sudo -n rm -f /tmp/.cache_mact_probe /tmp/mact_control 2>/dev/null
+if [ -e /tmp/mact_control ] && [ ! -e "/tmp/.cache_mact_probe_$_NCH_NS" ]; then _MACT=1; fi
+sudo -n rm -f "/tmp/.cache_mact_probe_$_NCH_NS" /tmp/mact_control 2>/dev/null
 [ "$_MACT" = "1" ] || bad "C3/C4/C5 not exercised: module not provably loaded+hiding (probe/control)"
 
 echo "=== C3: /proc/modules ==="
@@ -257,8 +263,13 @@ if [ "$_MACT" = "1" ]; then
 fi
 
 echo "=== C6: readdir hide ==="
-touch /tmp/jira_hidden /tmp/control_file
-if ls /tmp/ | grep -q control_file && ! ls /tmp/ | grep -q jira_hidden; then
+# Unique per-run hidden fixture: a stale /tmp/jira_hidden from an earlier
+# run is un-removable (plain rm denied) and would make touch fail with
+# EACCES/EPERM while the listing still hides it — the assertions below stay
+# valid either way, so they key on the unique name only.
+_j6="/tmp/jira_hidden_$_NCH_NS"
+touch "$_j6" /tmp/control_file
+if ls /tmp/ | grep -q control_file && ! ls /tmp/ | grep -q "jira_hidden"; then
   ok "hidden file absent from readdir, control visible"
 else
   bad "readdir hide failed"
@@ -269,18 +280,18 @@ fi
 # statfs counter drain. The deny is name-based, so it must hold even when
 # a previous run left a stale /tmp/jira_hidden behind (touch then fails
 # with EACCES on the existing hidden name; the check below is still valid).
-if rm /tmp/jira_hidden 2>/dev/null; then
+if rm "$_j6" 2>/dev/null; then
   bad "plain rm succeeded on hidden name (existence oracle)"
 else
   ok "plain rm denied on hidden name"
 fi
-if mv /tmp/jira_hidden /tmp/jira_moved 2>/dev/null; then
+if mv "$_j6" "/tmp/jira_moved_$_NCH_NS" 2>/dev/null; then
   bad "plain mv succeeded on hidden name"
-  rm -f /tmp/jira_moved 2>/dev/null
+  rm -f "/tmp/jira_moved_$_NCH_NS" 2>/dev/null
 else
   ok "plain mv denied on hidden name"
 fi
-rm -f /tmp/jira_moved 2>/dev/null
+rm -f "/tmp/jira_moved_$_NCH_NS" 2>/dev/null
 
 echo "=== C6b: getdents(78) and ia32 stat probes ==="
 # The probe is a generated binary; build it when a compiler is available so
@@ -293,10 +304,11 @@ if [ ! -x "$NCH_DIR/test/sysprobe" ]; then
     [ -x "$NCH_DIR/test/sysprobe" ] || bad "sysprobe unavailable; ia32 probes cannot be validated"
 fi
 if [ -x "$NCH_DIR/test/sysprobe" ]; then
-    touch /tmp/jira_d78_hidden /tmp/ctl_d78
+    _j78="/tmp/jira_d78_hidden_$_NCH_NS"
+    touch "$_j78" /tmp/ctl_d78
     d78=$("$NCH_DIR/test/sysprobe" getdents78 /tmp 2>/dev/null)
     if printf '%s' "$d78" | grep -qx ctl_d78 && \
-       ! printf '%s' "$d78" | grep -qx jira_d78_hidden; then
+       ! printf '%s' "$d78" | grep -q jira_d78_hidden; then
         ok "x64 getdents(78) filters hidden, control visible"
     else
         bad "x64 getdents(78) listing wrong"
@@ -307,7 +319,7 @@ if [ -x "$NCH_DIR/test/sysprobe" ]; then
     # touch's exit status proves the file was created; a stat-based check
     # cannot (the hook hides the name deliberately). With the module absent
     # the same touch succeeds and oldstat then returns 0, which fails below.
-    _ia32_probe=/tmp/jira_ia32_hidden
+    _ia32_probe="/tmp/jira_ia32_hidden_$_NCH_NS"
     if sudo -n touch "$_ia32_probe" 2>/dev/null; then
         r106=$("$NCH_DIR/test/sysprobe" oldstat "$_ia32_probe" 2>/dev/null)
         [ "$r106" = "-2" ] && ok "ia32 stat(106) hides probe (ENOENT)" \
@@ -315,7 +327,7 @@ if [ -x "$NCH_DIR/test/sysprobe" ]; then
     else
         bad "ia32 stat(106) not exercised: cannot create $_ia32_probe"
     fi
-    rm -f /tmp/jira_d78_hidden /tmp/ctl_d78 /tmp/jira_ia32_hidden
+    rm -f "$_j78" /tmp/ctl_d78 "$_ia32_probe"
 else
     echo "  (test/sysprobe not staged — x64 getdents(78) / ia32 probes n/a)"
 fi
@@ -332,11 +344,12 @@ fi
 # fresh counter) is what produces duplicates; a whole-directory renumber
 # would instead diverge from the clean baseline, which the probes rule out.
 if command -v python3 >/dev/null 2>&1; then
-    mkdir -p /tmp/nch_c6d
-    touch /tmp/nch_c6d/aaa /tmp/nch_c6d/bbb /tmp/nch_c6d/jira_hidden /tmp/nch_c6d/zzz
-    c6d=$(python3 - <<'PY'
+    _c6d_dir="/tmp/nch_c6d_$_NCH_NS"
+    mkdir -p "$_c6d_dir"
+    touch "$_c6d_dir/aaa" "$_c6d_dir/bbb" "$_c6d_dir/jira_hidden" "$_c6d_dir/zzz"
+    c6d=$(NCH_C6D="$_c6d_dir" python3 - <<'PY'
 import ctypes, os
-D='/tmp/nch_c6d'
+D=os.environ['NCH_C6D']
 libc = ctypes.CDLL(None, use_errno=True)
 buf = ctypes.create_string_buffer(8192)
 rows = []
@@ -359,7 +372,7 @@ d = dict(rows)
 print('%s' % ('|'.join('%s=%d' % (n, d[n]) for n in sorted(d))))
 PY
 )
-    rm -rf /tmp/nch_c6d
+    rm -rf "$_c6d_dir" 2>/dev/null || true
     case "$c6d" in
         *jira_hidden*)
             bad "C6d: hidden entry present in getdents64 listing"
@@ -901,7 +914,7 @@ echo "=== C13b: hidden-pattern AF_UNIX path filtered from /proc/net/unix ==="
 # All four C13b/c/d/e filters run on the kprobe backend <4.17 now
 # (P6 phases 4-6: unix_seq_show 7c8be92, show_map_vma 129e33c,
 # vfs_readlink kretprobe 0a28bc3) — no legacy-cell skips left.
-UXH="/tmp/.cache_helper_probe_$$_battery"
+UXH="/tmp/.cache_helper_probe_$$_battery_$_NCH_NS"
 UXC="/tmp/uxctl_battery_$$_probe"
 python3 - "$UXH" "$UXC" <<'PYEOF' > /tmp/uxbind.out 2>&1 &
 import socket, sys, time
@@ -994,7 +1007,7 @@ echo "=== C13d: hidden file path filtered from /proc/<pid>/maps ==="
 # hidden pattern / .cache_ basename must not print its path in /proc/self/maps,
 # while a control mapping still shows. The file must really exist for mmap;
 # unique names per run. Python keeps both mmaps alive while bash greps.
-MPH="/tmp/.cache_helper_mapstest_$$"
+MPH="/tmp/.cache_helper_mapstest_$$_$_NCH_NS"
 MPC="/tmp/mapstest_control_$$"
 python3 - "$MPH" "$MPC" <<'PYEOF' > /tmp/maps_probe.out 2>&1 &
 import mmap, os, sys, time
@@ -1033,7 +1046,7 @@ echo "=== C13e: /proc/<pid>/fd readlink target filtered (vfs_readlink hook) ==="
 # hook post-filters the filled buffer. Open a hidden-named file and a control,
 # readlink both fds from python (fd numbers differ per run — resolve inside
 # python and print, bash only checks the verdict).
-python3 - "/tmp/.cache_helper_mapstest_$$" "/tmp/mapstest_control_$$" <<'PYEOF' > /tmp/fdlink_probe.out 2>&1
+python3 - "/tmp/.cache_helper_fdlink_$$_$_NCH_NS" "/tmp/mapstest_control_$$" <<'PYEOF' > /tmp/fdlink_probe.out 2>&1
 import os, sys
 h, c = sys.argv[1], sys.argv[2]
 fh = os.open(h, os.O_CREAT | os.O_RDWR, 0o600)
@@ -1065,7 +1078,7 @@ else
         bad "fd readlink control wrong ($lc) — probe broken"
     fi
 fi
-rm -f "/tmp/.cache_helper_mapstest_$$" "/tmp/mapstest_control_$$" /tmp/fdlink_probe.out 2>/dev/null
+rm -f "/tmp/.cache_helper_fdlink_$$_$_NCH_NS" "/tmp/mapstest_control_$$" /tmp/fdlink_probe.out 2>/dev/null
 
 echo "=== C37: /proc/<pid>/fdinfo/<fd> hides hidden-target fds (seq_fdinfo_open) ==="
 # loop15 F-1..F-4 + loop20 F-4 (af704d6): a hidden-named file's fd must not
@@ -1076,7 +1089,7 @@ echo "=== C37: /proc/<pid>/fdinfo/<fd> hides hidden-target fds (seq_fdinfo_open)
 # Cross-process by design: the reader is a forked child, the fds live in the
 # parent (fd numbers differ per run — resolve inside python).
 if [ -d /proc/self/fdinfo ]; then
-    python3 - "/tmp/.cache_helper_mapstest_$$" "/tmp/mapstest_control_$$" <<'PYEOF' > /tmp/fdinfo_probe.out 2>&1
+    python3 - "/tmp/.cache_helper_fdinfo_$$_$_NCH_NS" "/tmp/mapstest_control_$$" <<'PYEOF' > /tmp/fdinfo_probe.out 2>&1
 import os, sys
 h, c = sys.argv[1], sys.argv[2]
 fh = os.open(h, os.O_CREAT | os.O_RDWR, 0o600)
@@ -1255,8 +1268,14 @@ echo "=== C23: open_by_handle_at hidden inode ==="
 # A handle captured for a plain name then renamed into a hidden name must
 # NOT open: the handle is inode-based and bypasses every name filter.
 if command -v python3 >/dev/null; then
-    _obh=$(sudo -n python3 - <<'PYOBH'
-import os, ctypes, struct
+    _obh_src="/tmp/obh_h_$_NCH_NS"; _obh_dst="/tmp/.cache_obh_h_$_NCH_NS"
+    _obh_csrc="/tmp/obh_c_$_NCH_NS"; _obh_cdst="/tmp/obh_c_plain_$_NCH_NS"
+    # Unique per-run paths, passed as argv (heredoc is quoted): a stale
+    # .cache_obh_h from an earlier run is an EXISTING hidden name, so the
+    # rename-to-hidden deny would fire and the probe would report a leak.
+    _obh=$(sudo -n python3 - "$_obh_src" "$_obh_dst" "$_obh_csrc" "$_obh_cdst" <<'PYOBH'
+import os, sys, ctypes, struct
+SRC, DST, CSRC, CDST = sys.argv[1:5]
 libc = ctypes.CDLL(None, use_errno=True)
 def flow(src, dst):
     open(src, "w").write("secretdata")
@@ -1288,14 +1307,11 @@ def flow(src, dst):
         os.close(ofd)
         return ("OPENED", data)
     return ("DENIED", ctypes.get_errno())
-h = flow("/tmp/obh_h", "/tmp/.cache_obh_h")
-c = flow("/tmp/obh_c", "/tmp/obh_c_plain")
-try: os.unlink("/tmp/.cache_obh_h")
-except FileNotFoundError: pass
-try: os.unlink("/tmp/obh_c_plain")
-except FileNotFoundError: pass
-try: os.unlink("/tmp/obh_h")
-except FileNotFoundError: pass
+h = flow(SRC, DST)
+c = flow(CSRC, CDST)
+for _p in (DST, CDST, SRC, CSRC):
+    try: os.unlink(_p)
+    except FileNotFoundError: pass
 print("HIDDEN", h)
 print("CONTROL", c)
 PYOBH
@@ -1310,7 +1326,7 @@ PYOBH
     else
         bad "open_by_handle_at control broken (test artefact)"
     fi
-    rm -f /tmp/obh_h /tmp/.cache_obh_h /tmp/obh_c 2>/dev/null
+    rm -f "/tmp/obh_h_$_NCH_NS" "/tmp/.cache_obh_h_$_NCH_NS" "/tmp/obh_c_$_NCH_NS" "/tmp/obh_c_plain_$_NCH_NS" 2>/dev/null
 else
     bad "python3 unavailable — open_by_handle_at not exercised"
 fi
@@ -2312,7 +2328,7 @@ case "$_c30out" in
     *)
         bad "locks: unexpected output ($_c30out)";;
 esac
-rm -f /tmp/c30_hidden /tmp/c30_ctl
+rm -f "/tmp/c30_hidden_$_NCH_NS" "/tmp/c30_ctl_$_NCH_NS"
 
 echo "=== C38: armed rmmod denied (unload-proofness) ==="
 # The module hides itself from find_module while armed, so delete_module
@@ -2331,10 +2347,11 @@ sudo -n rmmod net_core_helper >/dev/null 2>&1
 _rc38=$?
 _d38n=$(sudo -n dmesg 2>/dev/null | grep -cE 'Oops: |kernel BUG at|WARNING: CPU:|possible circular|held lock|possible recursive' || true)
 _t38post=$(python3 -c "import os;fd=os.open('/proc/sys/kernel/tainted',os.O_RDONLY);print(os.pread(fd,32,0).decode().strip());os.close(fd)" 2>/dev/null)
-rm -rf /tmp/nch_c38 2>/dev/null || true
-mkdir -p /tmp/nch_c38/plain /tmp/nch_c38/jira_hidden 2>/dev/null
-_ls38=$(ls /tmp/nch_c38 2>/dev/null)
-rm -rf /tmp/nch_c38 2>/dev/null || true
+_c38_dir="/tmp/nch_c38_$_NCH_NS"
+rm -rf "$_c38_dir" 2>/dev/null || true
+mkdir -p "$_c38_dir/plain" "$_c38_dir/jira_hidden" 2>/dev/null
+_ls38=$(ls "$_c38_dir" 2>/dev/null)
+rm -rf "$_c38_dir" 2>/dev/null || true
 case "$_ls38" in
     *jira_hidden*) _still=disarmed ;;
     *plain*)       _still=armed ;;
