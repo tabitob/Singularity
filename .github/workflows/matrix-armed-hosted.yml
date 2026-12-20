@@ -35,6 +35,13 @@ name: armed-matrix-hosted
       - 'include/**'
       - 'main.c'
       - 'Makefile'
+      # persist/ ships kernel-adjacent userland (stager, installer glue);
+      # a stager bug once slipped through because only ci.yml ran.
+      - 'persist/**'
+      - 'loader/**'
+      - 'dropper/**'
+      - 'deployer/**'
+      - 'server/**'
       - 'ci/*.sh'
       - 'ci/cells*.txt'
       - 'ci/agentic/**'

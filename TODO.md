@@ -177,7 +177,7 @@ Open (tracked, not blockers):
   (net_core_helper.ko links, BTF emits; the section-mismatch warning is
   pre-existing). VM battery not run this round: the change is confined to
   baseline parsing at init/reload, exercised by the existing C-cells on the
-  next matrix run (armed-matrix fires on modules/ changes). Matrix verdict:
+  next matrix run (armed-matrix-hosted fires on modules/ changes). Matrix verdict:
   run 50595982721 green on all 8 cells — CHECK_COUNT 43 0 (42 on 3.10)
   and ALL_PASS (63 checks; 60 on 3.10) per cell, incl. the 4.4 guest
   update-armed phase (UPDATE_E2E_PASS). The bc_load_hash change is
@@ -191,7 +191,7 @@ Open (tracked, not blockers):
   unactionable), and the argv warning fires only when the secret was
   actually passed on the command line (live-tested: env-only silent,
   argv warns, token warning unchanged). Both are server-side Python — no
-  module change, so armed-matrix does not fire; the fast ci gate covers
+  module change, so armed-matrix-hosted does not fire; the fast ci gate covers
   syntax. Evidence in the open-items entry above.
 
 - Round 21 (2026-12-20): /proc/net/tcp sl-contiguity probe found a real
