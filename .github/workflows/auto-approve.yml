@@ -59,6 +59,10 @@ jobs:
           # Approve with the PAT (idempotent: a PAT review already submitted
           # makes this a no-op error we swallow), then arm auto-merge so the
           # PR lands the moment required checks pass.
+          # Research PRs are created as drafts; GitHub refuses to merge a
+          # draft, so mark it ready first (same as the agentic-loop's own
+          # autoland step).
+          gh pr ready "${PR}" --repo "${GITHUB_REPOSITORY}" 2>/dev/null || true
           # Approve only when a PAT exists (needed solely under branch
           # protection); with plain GITHUB_TOKEN this is a no-op error we
           # swallow. Merge directly: with no protection --auto lands the PR

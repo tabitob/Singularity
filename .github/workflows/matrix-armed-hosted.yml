@@ -1,5 +1,8 @@
 # MULTI-KERNEL GATE (hosted): full armed VM battery per supported kernel (3.10..6.12).
-# Triggers: push to main touching kernel/ci/lab code (battery), PR label ci/armed-hosted, weekly cron, manual dispatch.
+# Triggers: push to main touching kernel/ci/lab code (battery), PR label
+# ci/armed-hosted, manual dispatch. (No schedule: the weekly cron was
+# removed — hosted minutes are budgeted, and every push that matters
+# already triggers a full matrix.)
 name: armed-matrix-hosted
 
 "on":

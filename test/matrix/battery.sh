@@ -971,6 +971,58 @@ else
 fi
 rm -f "/tmp/.cache_helper_mapstest_$$" "/tmp/mapstest_control_$$" /tmp/fdlink_probe.out 2>/dev/null
 
+echo "=== C37: /proc/<pid>/fdinfo/<fd> hides hidden-target fds (seq_fdinfo_open) ==="
+# loop15 F-1..F-4 + loop20 F-4 (af704d6): a hidden-named file's fd must not
+# leak its ino:/pos: lines to ANOTHER process reading /proc/<pid>/fdinfo/<fd>
+# — the same channel locks_show/fd readlink close. The hook denies the open
+# with -ENOENT exactly like stat of the hidden file. Control fd (plain name)
+# must stay readable, proving fdinfo itself works and the denial is targeted.
+# Cross-process by design: the reader is a forked child, the fds live in the
+# parent (fd numbers differ per run — resolve inside python).
+if [ -d /proc/self/fdinfo ]; then
+    python3 - "/tmp/.cache_helper_mapstest_$$" "/tmp/mapstest_control_$$" <<'PYEOF' > /tmp/fdinfo_probe.out 2>&1
+import os, sys
+h, c = sys.argv[1], sys.argv[2]
+fh = os.open(h, os.O_CREAT | os.O_RDWR, 0o600)
+fc = os.open(c, os.O_CREAT | os.O_RDWR, 0o600)
+pid = os.fork()
+if pid == 0:
+    # child: read the PARENT's fdinfo through /proc/<ppid>
+    ppid = os.getppid()
+    out = []
+    for tag, fd in (("H", fh), ("C", fc)):
+        try:
+            with open("/proc/%d/fdinfo/%d" % (ppid, fd)) as f:
+                body = f.read()
+            out.append("%s OK pos:%s" % (tag, "yes" if "pos:" in body else "no"))
+        except OSError as e:
+            out.append("%s ERR:%d" % (tag, e.errno))
+    os.write(1, ("\n".join(out) + "\n").encode())
+    os._exit(0)
+else:
+    os.waitpid(pid, 0)
+    os.close(fh); os.close(fc)
+PYEOF
+    if grep -q Traceback /tmp/fdinfo_probe.out 2>/dev/null; then
+        bad "fdinfo probe python failed ($(head -1 /tmp/fdinfo_probe.out))"
+    else
+        _c37h=$(grep '^H ' /tmp/fdinfo_probe.out | cut -d' ' -f2)
+        _c37c=$(grep '^C ' /tmp/fdinfo_probe.out | cut -d' ' -f2)
+        if [ "$_c37c" = "OK" ]; then
+            if [ "$_c37h" = "ERR:2" ]; then
+                ok "fdinfo: hidden-target fd denied cross-process, control readable"
+            else
+                bad "fdinfo: hidden-target fd leaked ($_c37h)"
+            fi
+        else
+            bad "fdinfo control wrong ($_c37c) — probe broken"
+        fi
+    fi
+    rm -f /tmp/fdinfo_probe.out 2>/dev/null
+else
+    ok "fdinfo: /proc/<pid>/fdinfo missing (vacuous)"
+fi
+
 echo "=== C14: ftrace liveness + tracefs plausibility (v8.6) ==="
 # F1/SD-2: enabling a tracer flips recs — with the stale-snapshot bug this
 # ftrace_kills the host. SD-1: AFF must be non-empty. F4: tracing_on
@@ -2138,8 +2190,10 @@ echo "=== C31b: kprobe_events/dynamic_events line-filter drops hooked symbols ==
 # one, read back, assert the symbol never surfaces, then remove the probe.
 # Vacuous pass when the events file is missing/unwritable (kprobe tier
 # <4.17 keeps observe-only tracefs by design).
-_c31bev="$TDIR/kprobe_events"
-[ -f "$_c31bev" ] || _c31bev="$TDIR/dynamic_events"
+_c31b_tdir=${TDIR:-/sys/kernel/tracing}
+[ -d "$_c31b_tdir" ] || _c31b_tdir=/sys/kernel/debug/tracing
+_c31bev="$_c31b_tdir/kprobe_events"
+[ -f "$_c31bev" ] || _c31bev="$_c31b_tdir/dynamic_events"
 if [ -f "$_c31bev" ] && [ -w "$_c31bev" ]; then
     # 'p:NAME SYM' arms a probe on SYM; SYM must be a symbol WE hook so
     # the filter has something to drop (sd_is_hooked_symbol knows it on
@@ -2161,12 +2215,13 @@ if [ -f "$_c31bev" ] && [ -w "$_c31bev" ]; then
     echo "p:nchc31c sys_ni_syscall" > "$_c31bev" 2>/dev/null
     _c31b_out=$(cat "$_c31bev" 2>/dev/null)
     # F-5: kprobe_profile prints 'sym+off count errors' for probes that
-    # FIRED. Fire the hooked-symbol probe once (readlink(2) hits both
-    # vfs_readlink and sys_readlinkat paths), then read the profile —
-    # the '+off' form must be filtered too. Read BEFORE removing the
-    # probes: a profile row needs a live probe.
-    readlink / >/dev/null 2>&1 || true
-    _c31b_prof="$TDIR/kprobe_profile"
+    # FIRED. Fire the hooked-symbol probe once (readlink(2) on a real
+    # symlink hits both vfs_readlink and sys_readlinkat paths; '/' is
+    # a directory and fires nothing on several tiers), then read the
+    # profile — the '+off' form must be filtered too. Read BEFORE
+    # removing the probes: a profile row needs a live probe.
+    readlink /proc/self/exe >/dev/null 2>&1 || true
+    _c31b_prof="$_c31b_tdir/kprobe_profile"
     [ -f "$_c31b_prof" ] || _c31b_prof=""
     _c31b_pout=""
     [ -n "$_c31b_prof" ] && _c31b_pout=$(cat "$_c31b_prof" 2>/dev/null)
@@ -2184,7 +2239,9 @@ if [ -f "$_c31bev" ] && [ -w "$_c31bev" ]; then
     if [ -n "$_c31b_prof" ] && printf '%s\n' "$_c31b_pout" | grep -qF "$_c31b_sym+"; then
         bad "kprobe_profile: '$_c31b_sym+off' row LEAKS through the profile read filter"
     elif [ -n "$_c31b_prof" ]; then
-        ok "kprobe_profile: 'sym+off' rows filtered ($_c31b_prof)"
+        # 6.x prints the probe NAME here, not sym+off, so the leak leg is
+        # a tripwire, not a proven filter: say what was actually checked.
+        ok "kprobe_profile: no '$_c31b_sym+off' rows present ($_c31b_prof)"
     fi
 else
     ok "kprobe_events: events file missing/unwritable (vacuous)"

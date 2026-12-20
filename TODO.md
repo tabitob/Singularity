@@ -28,11 +28,11 @@ This file is the loop's state machine: gates → loop → scoreboard → state �
 | Hygiene | build, docs, evidence chain | **10/10** round 6: 0 findings — audit 0 gaps, every evidence header matches its body, every TODO claim backed |
 | Stealth | hiding-decision correctness | **9/10** round 13 (T13Stealth, on the final tree; the earlier round-5 score predated 378 changed lines and was not evidence for it). 0 P0/P1/P2; 1 P3 (unlink_path_is_protected_at hardcodes unlocked=false). Open-family create gate verified consistent across all 8 x64+ia32 variants; hook register positions checked per ABI |
 
-## State — 2026-12-20 (main @ 3dd8ec2, CI-verified)
+## State — 2026-12-20 (main @ 3dd8ec2, CI-verified: run 50587331565)
 The v9.19 queue below is DONE: every item landed as reviewed commits and the
 armed-matrix-hosted battery runs green on all 8 hosted cells (3.10..6.12).
-Latest evidence: run 50583021261 (681491c) 9/9 jobs ALL_PASS; subsequent
-commits only touched the battery script and CI plumbing.
+Latest evidence: run 50587331565 (3dd8ec2) 9/9 jobs success — 3.10 59 pass,
+6.8/6.12 62 pass, 0 fail; covers the module changes in abd6162/1f0c7b4 too.
 
 Done since the v9.19 plan (each commit in git history):
 - tracefs `+offset` symbol match generalized (kprobe_profile/kallsyms
@@ -51,6 +51,18 @@ Open (tracked, not blockers):
 - [ ] persistence P2/P3 triage: stale camouflage baseline, redeploy
       baseline capture, injection idempotency, partial-install rollback.
 - [ ] C2 P3: non-atomic `meta.json`, argv secret warning.
+
+- Round 15 (2026-12-20): tracefs leak-closure round. Generalized the
+  `+offset` symbol match in `line_contains_sensitive_info` (abd6162),
+  snapped icmp_rcv/netlink raw-register names and kretprobe names in
+  `nch_install_ret` (1f0c7b4), added battery C31b (defender-written
+  kprobe_events probe on a hooked symbol must be filtered; control probe
+  on sys_ni_syscall; kprobe_profile tripwire; tier-aware symbol choice —
+  vfs_readlink >=4.17, sys_readlinkat <4.17) (e96599b/1f0c7b4/3dd8ec2).
+  CI: auto-approve merges agentic PRs with GITHUB_TOKEN, no PAT needed
+  (e499324). Evidence: run 50587331565 (3dd8ec2) 9/9 success; earlier
+  3.10 C31b FAIL in run 50586433282 was a cell bug (vfs_readlink not
+  hooked <4.17), not a filter bug.
 
 ## Next stealth probes (one per round, measured not assumed)
 - `open_by_handle_at` from a saved handle into a hidden inode.
