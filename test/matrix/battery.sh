@@ -304,13 +304,15 @@ fi
 
 # C6d: readdir d_off oracle (round 22). The hidden entry must not appear in
 # the listing, and the d_off chain must stay consistent for a reader that
-# records offsets across the hide boundary (telldir/seekdir round-trip):
-# every visible entry's d_off must match its clean value, and the last
-# entry's d_off (the resume cookie userspace saves) must equal the clean
-# run's. Both hold by construction: filldir writes d_off from the fs layer's
-# per-entry offset, and hiding never runs the entry's filldir at all
-# (kprobe backend) or filters the already-built buffer (ftrace backend).
-# A d_off rewrite (renumbering) would be the tell — assert it stays absent.
+# records offsets across the hide boundary (telldir/seekdir round-trip).
+# Clean-vs-armed equality was measured by the round-22 probes (50605215999
+# 6.8 ftrace, 50605703564 3.10 kprobe): visible entries keep the fs layer's
+# own cookies, because hiding never runs the entry's filldir at all (kprobe
+# backend) or filters the already-built buffer (ftrace backend). This
+# armed-only oracle asserts what a single run can check: hidden absent, and
+# d_off values unique — per-chunk renumbering (each buffer restarted from a
+# fresh counter) is what produces duplicates; a whole-directory renumber
+# would instead diverge from the clean baseline, which the probes rule out.
 if command -v python3 >/dev/null 2>&1; then
     mkdir -p /tmp/nch_c6d
     touch /tmp/nch_c6d/aaa /tmp/nch_c6d/bbb /tmp/nch_c6d/jira_hidden /tmp/nch_c6d/zzz

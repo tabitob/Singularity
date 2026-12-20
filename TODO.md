@@ -288,10 +288,30 @@ Open (tracked, not blockers):
   unpatched; tellg reader sees the same missing-bytes shape as churn).
 - [x] readdir d_off ordering after a hidden entry is skipped — CLOSED
   round 22, VM-measured on 6.8 (ftrace) and 3.10 (kprobe filldir64):
-  visible entries' d_off identical to clean, monotone, no renumbering;
-  battery C6d now asserts it every run.
+  visible entries' d_off identical to clean, monotone, no renumbering.
+  Battery C6d asserts hidden-absent + d_off uniqueness every run (an
+  armed-only run has no clean baseline to compare against — clean-vs-armed
+  equality stays probe-verified).
+
+  Matrix 50606372067: 4.4 cell 10 aborted in C26 — a phase this round did
+  not touch — with a glibc __libc_fork assert inside the battery bash's
+  C26 wait-loop fork (job 156152515913). C6d PASSED in that same run; the
+  identical code passed C26 green 40min earlier (50602786664, job
+  156141310124) and on 3.10 the same day. Solo redispatch 50607897804
+  green in 5m10s: TCG timing flake, not a regression. No module hook
+  touches clone/fork/getppid (510 HOOK() rows audited), so the assert has
+  no module-side mechanism.
 - BTF/taint/dmesg quiet after repeated load-unload.
 - Uninstall residue on the disarm path.
+- Battery cleanup vs hidden pids (round 23): hidden pids are un-killable
+  from userspace by design — getdents hides the /proc entry, the kill hook
+  returns -ESRCH, and the hidden /proc/net row defeats fuser — so cleanup
+  must not rely on pattern kills. Audit battery.sh: every spawned helper
+  already dies by recorded pid (HP/LPID/UXHPID/MPID/C26SRV/C26CTL/C27SRV);
+  drop the vestigial `pkill -f hp-listen` / `pkill -f sysrq_c2` lines (no
+  process carries those names), and bound hidden-loader lifetime
+  (--auto-cmd sleep ≤ its phase budget) so no hidden pid outlives its
+  phase.
 
 ## Residual leaks accepted
 exec/unlink existence oracle; fd/handle aliases; SELinux fake-enforce breadth; ia32 write-hook gap; C2 skipped in fresh-insmod cell; no armed 3.10/4.4/BLS cells; write-hook substitution limited to stdout/pipes; forged open_by_handle_at handle resolving to an innocent-named child of a hidden dir (no population — every child of a hidden dir is itself a hidden-named artifact).
