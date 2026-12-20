@@ -3,6 +3,7 @@
  *   sysprobe oldstat <path>     ia32 syscall 106 (int 0x80) -> rc (expect -2)
  *   sysprobe stat64 <path>      ia32 syscall 195 -> st_size decimal
  *   sysprobe fstat64 <path>     ia32 syscall 197 (fd from a native open)
+ *   sysprobe write32 <text>     ia32 syscall 4 on fd 1 -> rc (hash subst probe)
  *   sysprobe getdents78 <dir>   x64 syscall 78  -> names, one per line
  *   sysprobe getdents64 <dir>   x64 syscall 217 -> names, one per line
  *
@@ -12,6 +13,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/prctl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -80,11 +82,14 @@ static void dump_dirents(int fd, int is64)
  * syscalls must live in the low 4 GB (static .bss of a non-PIE binary). */
 static char i32_path[512];
 static unsigned char i32_buf[256] __attribute__((aligned(8)));
+/* write32 payload: must sit in .bss so int 0x80 sees the low-4GB pointer. */
+static char i32_text[256] __attribute__((aligned(8)));
 
 int main(int argc, char **argv)
 {
     if (argc < 3) {
-        fprintf(stderr, "usage: %s oldstat|stat64|getdents78|getdents64 <arg>\n",
+        fprintf(stderr,
+                "usage: %s oldstat|stat64|fstat64|getdents78|getdents64|write32 <arg>\n",
                 argv[0]);
         return 2;
     }
@@ -136,6 +141,28 @@ int main(int argc, char **argv)
         }
         dump_dirents(fd, strcmp(argv[1], "getdents64") == 0);
         close(fd);
+        return 0;
+    }
+    if (strcmp(argv[1], "write32") == 0) {
+        /* ia32 write (nr 4) on fd 1: exercises __ia32_sys_write with the
+         * ia32 register layout (bx=fd, cx=buf, dx=count). The battery uses
+         * this to prove the 32-bit write hook substitutes the baseline
+         * digest exactly like the x64 path does. The payload must be a
+         * low-4GB buffer (i32_text), and the caller must have already
+         * redirected fd 1 to the capture file.
+         *
+         * bc_try_hash_subst gates on current->comm being a hash tool, so
+         * the probe renames itself to "sha256sum" via prctl(PR_SET_NAME)
+         * first — the same auto-hide rename the battery already exercises
+         * (C26's c26ctl), just aimed at the substitution path. Without
+         * this the probe would pass through unsubstituted and the cell
+         * would test nothing. */
+        long rc;
+        char name[16] = "sha256sum";
+        snprintf(i32_text, sizeof(i32_text), "%s", argv[2]);
+        i32(172, 15, (long)name, 0);   /* PR_SET_NAME via int 0x80 */
+        rc = i32(4, 1, (long)i32_text, (long)strlen(i32_text));
+        printf("%ld\n", rc);
         return 0;
     }
     return 2;

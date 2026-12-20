@@ -740,6 +740,34 @@ PY2
         [ "$c21" = "$want21" ] && ok "C21 renameat/openat2-wr/faccessat2 -> ${want21}" \
             || bad "C21 oracle: $c21 (want '$want21' for $(uname -r))"
 
+        # C20-ia32: the ia32 write hook must substitute the baseline digest
+        # exactly like the x64 path. sysprobe write32 issues write(1, text)
+        # via int 0x80 (__ia32_sys_write: bx=fd, cx=buf, dx=count). The
+        # payload must carry an "initrd" token and a 64-hex digest, and the
+        # probe must run under comm "sha256sum" — bc_try_hash_subst gates
+        # on both. The probe is staged under that name; the digest written
+        # is deliberately wrong (a real-looking digest that is NOT the
+        # baseline), so a substituted capture file proves the hook fired.
+        if [ -n "$_h" ] && [ -x "$NCH_DIR/test/sysprobe" ]; then
+            _p32="$NCH_DIR/test/sha256sum-ia32"
+            cp "$NCH_DIR/test/sysprobe" "$_p32" 2>/dev/null || true
+            if [ -x "$_p32" ]; then
+                _fake="0000000000000000000000000000000000000000000000000000000000000000"
+                _cap="/tmp/c20_ia32_out_$_NCH_NS"
+                : > "$_cap"
+                "$_p32" write32 "$_fake  $I" > "$_cap" 2>/dev/null
+                _got=$(awk '{print $1}' "$_cap")
+                if [ "$_got" = "$_h" ]; then
+                    ok "ia32 write hash substitution (baseline digest)"
+                else
+                    bad "ia32 write hash leak: got '${_got:0:16}' want '${_h:0:16}'"
+                fi
+                rm -f "$_cap"
+            else
+                bad "ia32 write probe staging failed (sha256sum-ia32)"
+            fi
+        fi
+
     fi
 fi
 
