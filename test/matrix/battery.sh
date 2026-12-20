@@ -347,7 +347,7 @@ PY
             bad "C6d: hidden entry present in getdents64 listing"
             ;;
         *aaa=*)
-            # offsets present for every control; sanity: monotone cookie set
+            # offsets present for every control; sanity: unique cookie set
             # (duplicates would mean a renumbering pass ran)
             if [ "$(printf '%s' "$c6d" | tr '|' '\n' | cut -d= -f2 | sort -n | uniq -d | wc -l)" = "0" ]; then
                 ok "C6d: d_off chain consistent, no renumbering, hidden entry absent ($c6d)"
