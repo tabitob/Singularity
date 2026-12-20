@@ -129,6 +129,10 @@ case "${SUITE}" in
         phase e2e e2e-armed
         phase update update-armed
         phase regression regression-armed
+        # Full battery against the armed-from-initrd module (persisted load
+        # path, real C19 initrd strip). Last phase: battery.sh's C19 mutates
+        # state (strips initrds, removes hooks), so nothing may follow it.
+        phase battery battery-armed
         ;;
     battery)
         phase battery battery-before

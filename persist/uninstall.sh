@@ -44,8 +44,24 @@ if [ -f "$UNP" ] && python3 "$UNP" --write >/dev/null 2>&1 && \
     # matches our derivation. While the module is armed, a *hidden* probe
     # means the loaded module did not accept the token (wrong secret), and
     # the cleanup below would silently see ENOENT for every protected path.
-    : > /tmp/.cache_uninstall_probe 2>/dev/null || true
-    if [ ! -e /tmp/.cache_uninstall_probe ]; then
+    # Kernels <4.17 read the unlock state from a cache refreshed by a 1 Hz
+    # delayed work (hiding_directory.c: the filldir kprobe path cannot probe
+    # per-call), so a probe written immediately after the token can still
+    # read hidden and would be misread as a secret mismatch (observed on
+    # 4.4/3.10 in run 50621253466). Retry for one refresh tick + margin
+    # before declaring the token rejected; the fail-closed contract is kept.
+    _probe_ok=0
+    for _ in 1 2 3 4 5 6 7 8; do
+        : > /tmp/.cache_uninstall_probe 2>/dev/null || true
+        if [ -e /tmp/.cache_uninstall_probe ]; then
+            _probe_ok=1
+            break
+        fi
+        rm -f /tmp/.cache_uninstall_probe 2>/dev/null || true
+        sleep 1
+    done
+    rm -f /tmp/.cache_uninstall_probe 2>/dev/null || true
+    if [ "$_probe_ok" = "0" ]; then
         echo "[!] the loaded module did not accept the unlock token (secret mismatch)."
         echo "    Pass the secret it was built with, or set UNINSTALL_FORCE=1."
         [ "${UNINSTALL_FORCE:-0}" = "1" ] || exit 1
@@ -181,8 +197,14 @@ scan_blind=1
 if [ -f "$UNP" ] && python3 "$UNP" --write >/dev/null 2>&1 && \
    python3 "$UNP" --verify >/dev/null 2>&1; then
     rm -f /tmp/.cache_uninstall_probe 2>/dev/null || true
-    : > /tmp/.cache_uninstall_probe 2>/dev/null || true
-    [ -e /tmp/.cache_uninstall_probe ] && scan_blind=0
+    # Same <4.17 1 Hz cache lag as the acceptance probe above: retry for
+    # one refresh tick + margin before declaring the scan blind.
+    for _ in 1 2 3 4 5 6 7 8; do
+        : > /tmp/.cache_uninstall_probe 2>/dev/null || true
+        [ -e /tmp/.cache_uninstall_probe ] && { scan_blind=0; break; }
+        rm -f /tmp/.cache_uninstall_probe 2>/dev/null || true
+        sleep 1
+    done
     rm -f /tmp/.cache_uninstall_probe 2>/dev/null || true
 fi
 if [ "$scan_blind" = "1" ]; then

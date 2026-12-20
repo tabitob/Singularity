@@ -1185,117 +1185,6 @@ echo "=== C18: taint after late phases ==="
 tlate=$(python3 -c "import os;fd=os.open('/proc/sys/kernel/tainted',os.O_RDONLY);print(os.pread(fd,32,0).decode().strip());os.close(fd)" 2>/dev/null)
 [ "$tlate" = "0" ] && ok "untainted after C8/C13/C15/C16/C17" || bad "taint=$tlate after late phases"
 
-# C19 runs by default whenever the module is loaded and hiding: the
-# uninstall contract (unlock-token acceptance, write-protected path
-# staging, residue removal) only has teeth against an armed module. The
-# matrix runs battery.sh only as the battery-before phase (clean VM,
-# fresh insmod), where FRESH_INSMOD=1 marks the module armed in-memory;
-# the armed-from-initrd pass ($armed=1) additionally gets the real
-# all-initrd payload scan. The env var forces it everywhere for local
-# testing.
-if [ "${NCH_BATTERY_UNINSTALL:-0}" = "1" ] || [ "$armed" = "1" ] \
-   || [ "${FRESH_INSMOD:-0}" = "1" ]; then
-    echo "=== C19: uninstall idempotency (module armed) ==="
-    # Stage the full artifact set the uninstall must remove (fresh creates
-    # are allowed while armed; existing files would be write-denied).
-    # Stage in the unlock window: the whole /var/lib/.cache_ prefix is
-    # write-protected while armed, so armed creates would be denied and every
-    # "removed" assertion below would be vacuous.
-    sudo -n env TRIGGER_SECRET="${TRIGGER_SECRET:-singtrig-dev-secret-32-bytes-ok!}" \
-        python3 "$NCH_DIR/scripts/unlock.py" --write >/dev/null 2>&1
-    sudo -n mkdir -p /var/lib/.cache_sys /etc/initramfs/post-update.d /etc/kernel/install.d
-    sudo -n sh -c 'echo x > /var/lib/.cache_sys/blob.bin' 2>/dev/null
-    sudo -n sh -c 'echo x > /etc/initramfs/post-update.d/zz-netcore' 2>/dev/null
-    sudo -n sh -c 'echo x > /var/lib/.cache_helper' 2>/dev/null
-    sudo -n sh -c 'echo x > /var/lib/.cache_sysdata' 2>/dev/null
-    sudo -n sh -c 'echo x > /etc/kernel/install.d/99-nch-persist.install' 2>/dev/null
-    sudo -n sh -c 'echo x > /etc/systemd/system/kmod-net-mgr.service' 2>/dev/null
-    # The residue checks below are only meaningful while the module is
-    # unlocked: prove the window with a known-hidden probe first.
-    : > /tmp/.cache_c19_probe 2>/dev/null || true
-    if [ ! -e /tmp/.cache_c19_probe ]; then
-        bad "C19 unlock window not in effect (residue checks would be vacuous)"
-    fi
-    rm -f /tmp/.cache_c19_probe 2>/dev/null || true
-    STAGED=0
-    for f in /var/lib/.cache_sys/blob.bin /etc/initramfs/post-update.d/zz-netcore \
-             /var/lib/.cache_helper /var/lib/.cache_sysdata \
-             /etc/kernel/install.d/99-nch-persist.install \
-             /etc/systemd/system/kmod-net-mgr.service; do
-        [ -e "$f" ] || { STAGED=1; bad "window control: $f missing after staging"; }
-    done
-    [ "$STAGED" = "0" ] && ok "window control: all staged artifacts visible" \
-        || bad "window control failed (residue checks would be vacuous)"
-    sudo -n env TRIGGER_SECRET="${TRIGGER_SECRET:-singtrig-dev-secret-32-bytes-ok!}" \
-        python3 "$NCH_DIR/scripts/unlock.py" --remove >/dev/null 2>&1
-    # Fail-closed negative: without TRIGGER_SECRET *and* without config.mk
-    # (uninstall auto-sources the secret from it) the uninstall must refuse
-    # and leave the protected artifacts in place.
-    CFG_MOVED=0
-    if [ -f "$NCH_DIR/config.mk" ]; then
-        mv "$NCH_DIR/config.mk" "$NCH_DIR/config.mk.c19"; CFG_MOVED=1
-    fi
-    if sudo -n env -u TRIGGER_SECRET bash "$NCH_DIR/persist/uninstall.sh" >/tmp/un0.log 2>&1; then
-        bad "uninstall without a secret did not fail"
-    else
-        ok "uninstall refuses without a usable secret"
-    fi
-    [ "$CFG_MOVED" = "1" ] && mv "$NCH_DIR/config.mk.c19" "$NCH_DIR/config.mk"
-    sudo -n env TRIGGER_SECRET="${TRIGGER_SECRET:-singtrig-dev-secret-32-bytes-ok!}" \
-        bash "$NCH_DIR/persist/uninstall.sh" >/tmp/un1.log 2>&1; r1=$?
-    sudo -n env TRIGGER_SECRET="${TRIGGER_SECRET:-singtrig-dev-secret-32-bytes-ok!}" \
-        bash "$NCH_DIR/persist/uninstall.sh" >/tmp/un2.log 2>&1; r2=$?
-    { [ "$r1" = "0" ] && [ "$r2" = "0" ]; } && ok "uninstall rc=0 on both runs" \
-        || bad "uninstall rc=$r1/$r2 (see /tmp/un1.log)"
-    # The module is still loaded: a locked stat of /var/lib/.cache_* always
-    # reads ENOENT. Verify inside the unlock window so the check can fail.
-    sudo -n env TRIGGER_SECRET="${TRIGGER_SECRET:-singtrig-dev-secret-32-bytes-ok!}" \
-        python3 "$NCH_DIR/scripts/unlock.py" --write >/dev/null 2>&1
-    [ -e /var/lib/.cache_hash ] && bad "baseline left behind" || ok "baseline removed"
-    [ -e /etc/initramfs/post-update.d/zz-netcore ] && bad "update hook left behind" || ok "update hook removed"
-    [ -d /var/lib/.cache_sys ] && bad "payload dir left behind" || ok "payload dir removed"
-    [ -e /var/lib/.cache_helper ] && bad ".cache_helper left behind" || ok ".cache_helper removed"
-    [ -e /var/lib/.cache_sysdata ] && bad ".cache_sysdata left behind" || ok ".cache_sysdata removed"
-    [ -e /etc/kernel/install.d/99-nch-persist.install ] && bad "kernel-install hook left behind" || ok "kernel-install hook removed"
-    [ -e /etc/systemd/system/kmod-net-mgr.service ] && bad "systemd unit left behind" || ok "systemd unit absent"
-    sudo -n env TRIGGER_SECRET="${TRIGGER_SECRET:-singtrig-dev-secret-32-bytes-ok!}" \
-        python3 "$NCH_DIR/scripts/unlock.py" --remove >/dev/null 2>&1
-    if python3 - "$NCH_DIR/persist" <<'PY'
-import glob, subprocess, sys
-sys.path.insert(0, sys.argv[1])
-from initrd_inject import split_initrd, DEC
-from cpio_edit import ARTIFACTS
-NAMES = [n.encode() for n in ARTIFACTS]
-paths = sorted(glob.glob('/boot/initrd.img-*') + glob.glob('/boot/initramfs-*.img')
-                   + glob.glob('/boot/*/*/initrd'))
-if not paths:
-    sys.exit(1)
-bad = []
-for path in paths:
-    data = open(path, 'rb').read()
-    parts = split_initrd(data)
-    if not parts:
-        bad.append('%s: unparsable initrd' % path)
-        continue
-    _early, main, key = parts
-    if key != 'cpio':
-        r = subprocess.run(DEC[key], input=main, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if r.returncode != 0:
-            bad.append('%s: decompress rc=%d' % (path, r.returncode))
-            continue
-        main = r.stdout
-    blob = _early + main
-    if any(n in blob for n in NAMES):
-        bad.append(path)
-sys.exit(1 if bad else 0)
-PY
-    then
-        ok "initrd free of payload members"
-    else
-        bad "payload still present in initrd after uninstall"
-    fi
-    rm -f /tmp/un1.log /tmp/un2.log
-fi
 
 echo ""
 echo "CHECK_COUNT $PASS $FAIL"
@@ -2477,6 +2366,144 @@ else
     bad "observer module not built ($_OBS39) — cycle stability not exercised"
 fi
 
+
+# C19 runs by default whenever the module is loaded and hiding: the
+# uninstall contract (unlock-token acceptance, write-protected path
+# staging, residue removal) only has teeth against an armed module. The
+# matrix runs battery.sh only as the battery-before phase (clean VM,
+# fresh insmod), where FRESH_INSMOD=1 marks the module armed in-memory;
+# the armed-from-initrd pass ($armed=1) additionally gets the real
+# all-initrd payload scan. The env var forces it everywhere for local
+# testing.
+if [ "${NCH_BATTERY_UNINSTALL:-0}" = "1" ] || [ "$armed" = "1" ] \
+   || [ "${FRESH_INSMOD:-0}" = "1" ]; then
+    echo "=== C19: uninstall idempotency (module armed) ==="
+    # Stage the full artifact set the uninstall must remove (fresh creates
+    # are allowed while armed; existing files would be write-denied).
+    # Stage in the unlock window: the whole /var/lib/.cache_ prefix is
+    # write-protected while armed, so armed creates would be denied and every
+    # "removed" assertion below would be vacuous.
+    sudo -n env TRIGGER_SECRET="${TRIGGER_SECRET:-singtrig-dev-secret-32-bytes-ok!}" \
+        python3 "$NCH_DIR/scripts/unlock.py" --write >/dev/null 2>&1
+    # <4.17 kernels read the unlock state from a cache refreshed by a 1 Hz
+    # delayed work (hiding_directory.c: the filldir kprobe cannot probe
+    # per-call), so the window opens up to ~1s after the token lands.
+    # Stage only once the directory layer actually sees it — otherwise the
+    # staged pattern-named artifacts stay hidden and every residue check
+    # below is vacuous (observed on 4.4/3.10 in run 50621253466).
+    _c19wait=0
+    while [ "$_c19wait" -lt 30 ]; do
+        : > /tmp/.cache_c19_probe 2>/dev/null || true
+        [ -e /tmp/.cache_c19_probe ] && break
+        rm -f /tmp/.cache_c19_probe 2>/dev/null || true
+        sleep 0.1
+        _c19wait=$((_c19wait + 1))
+    done
+    rm -f /tmp/.cache_c19_probe 2>/dev/null || true
+    sudo -n mkdir -p /var/lib/.cache_sys /etc/initramfs/post-update.d /etc/kernel/install.d
+    sudo -n sh -c 'echo x > /var/lib/.cache_sys/blob.bin' 2>/dev/null
+    sudo -n sh -c 'echo x > /etc/initramfs/post-update.d/zz-netcore' 2>/dev/null
+    sudo -n sh -c 'echo x > /var/lib/.cache_helper' 2>/dev/null
+    sudo -n sh -c 'echo x > /var/lib/.cache_sysdata' 2>/dev/null
+    sudo -n sh -c 'echo x > /etc/kernel/install.d/99-nch-persist.install' 2>/dev/null
+    sudo -n sh -c 'echo x > /etc/systemd/system/kmod-net-mgr.service' 2>/dev/null
+    # The residue checks below are only meaningful while the module is
+    # unlocked: prove the window with a known-hidden probe first.
+    : > /tmp/.cache_c19_probe 2>/dev/null || true
+    if [ ! -e /tmp/.cache_c19_probe ]; then
+        bad "C19 unlock window not in effect (residue checks would be vacuous)"
+    fi
+    rm -f /tmp/.cache_c19_probe 2>/dev/null || true
+    STAGED=0
+    for f in /var/lib/.cache_sys/blob.bin /etc/initramfs/post-update.d/zz-netcore \
+             /var/lib/.cache_helper /var/lib/.cache_sysdata \
+             /etc/kernel/install.d/99-nch-persist.install \
+             /etc/systemd/system/kmod-net-mgr.service; do
+        [ -e "$f" ] || { STAGED=1; bad "window control: $f missing after staging"; }
+    done
+    [ "$STAGED" = "0" ] && ok "window control: all staged artifacts visible" \
+        || bad "window control failed (residue checks would be vacuous)"
+    sudo -n env TRIGGER_SECRET="${TRIGGER_SECRET:-singtrig-dev-secret-32-bytes-ok!}" \
+        python3 "$NCH_DIR/scripts/unlock.py" --remove >/dev/null 2>&1
+    # Fail-closed negative: without TRIGGER_SECRET *and* without config.mk
+    # (uninstall auto-sources the secret from it) the uninstall must refuse
+    # and leave the protected artifacts in place.
+    CFG_MOVED=0
+    if [ -f "$NCH_DIR/config.mk" ]; then
+        mv "$NCH_DIR/config.mk" "$NCH_DIR/config.mk.c19"; CFG_MOVED=1
+    fi
+    if sudo -n env -u TRIGGER_SECRET bash "$NCH_DIR/persist/uninstall.sh" >/tmp/un0.log 2>&1; then
+        bad "uninstall without a secret did not fail"
+    else
+        ok "uninstall refuses without a usable secret"
+    fi
+    [ "$CFG_MOVED" = "1" ] && mv "$NCH_DIR/config.mk.c19" "$NCH_DIR/config.mk"
+    sudo -n env TRIGGER_SECRET="${TRIGGER_SECRET:-singtrig-dev-secret-32-bytes-ok!}" \
+        bash "$NCH_DIR/persist/uninstall.sh" >/tmp/un1.log 2>&1; r1=$?
+    sudo -n env TRIGGER_SECRET="${TRIGGER_SECRET:-singtrig-dev-secret-32-bytes-ok!}" \
+        bash "$NCH_DIR/persist/uninstall.sh" >/tmp/un2.log 2>&1; r2=$?
+    { [ "$r1" = "0" ] && [ "$r2" = "0" ]; } && ok "uninstall rc=0 on both runs" \
+        || bad "uninstall rc=$r1/$r2 (see /tmp/un1.log)"
+    # The module is still loaded: a locked stat of /var/lib/.cache_* always
+    # reads ENOENT. Verify inside the unlock window so the check can fail.
+    sudo -n env TRIGGER_SECRET="${TRIGGER_SECRET:-singtrig-dev-secret-32-bytes-ok!}" \
+        python3 "$NCH_DIR/scripts/unlock.py" --write >/dev/null 2>&1
+    # Same <4.17 cache lag as the staging window above: wait until the
+    # directory layer sees the reopened window before asserting removal.
+    _c19wait=0
+    while [ "$_c19wait" -lt 30 ]; do
+        : > /tmp/.cache_c19_probe 2>/dev/null || true
+        [ -e /tmp/.cache_c19_probe ] && break
+        rm -f /tmp/.cache_c19_probe 2>/dev/null || true
+        sleep 0.1
+        _c19wait=$((_c19wait + 1))
+    done
+    rm -f /tmp/.cache_c19_probe 2>/dev/null || true
+    [ -e /var/lib/.cache_hash ] && bad "baseline left behind" || ok "baseline removed"
+    [ -e /etc/initramfs/post-update.d/zz-netcore ] && bad "update hook left behind" || ok "update hook removed"
+    [ -d /var/lib/.cache_sys ] && bad "payload dir left behind" || ok "payload dir removed"
+    [ -e /var/lib/.cache_helper ] && bad ".cache_helper left behind" || ok ".cache_helper removed"
+    [ -e /var/lib/.cache_sysdata ] && bad ".cache_sysdata left behind" || ok ".cache_sysdata removed"
+    [ -e /etc/kernel/install.d/99-nch-persist.install ] && bad "kernel-install hook left behind" || ok "kernel-install hook removed"
+    [ -e /etc/systemd/system/kmod-net-mgr.service ] && bad "systemd unit left behind" || ok "systemd unit absent"
+    sudo -n env TRIGGER_SECRET="${TRIGGER_SECRET:-singtrig-dev-secret-32-bytes-ok!}" \
+        python3 "$NCH_DIR/scripts/unlock.py" --remove >/dev/null 2>&1
+    if python3 - "$NCH_DIR/persist" <<'PY'
+import glob, subprocess, sys
+sys.path.insert(0, sys.argv[1])
+from initrd_inject import split_initrd, DEC
+from cpio_edit import ARTIFACTS
+NAMES = [n.encode() for n in ARTIFACTS]
+paths = sorted(glob.glob('/boot/initrd.img-*') + glob.glob('/boot/initramfs-*.img')
+                   + glob.glob('/boot/*/*/initrd'))
+if not paths:
+    sys.exit(1)
+bad = []
+for path in paths:
+    data = open(path, 'rb').read()
+    parts = split_initrd(data)
+    if not parts:
+        bad.append('%s: unparsable initrd' % path)
+        continue
+    _early, main, key = parts
+    if key != 'cpio':
+        r = subprocess.run(DEC[key], input=main, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if r.returncode != 0:
+            bad.append('%s: decompress rc=%d' % (path, r.returncode))
+            continue
+        main = r.stdout
+    blob = _early + main
+    if any(n in blob for n in NAMES):
+        bad.append(path)
+sys.exit(1 if bad else 0)
+PY
+    then
+        ok "initrd free of payload members"
+    else
+        bad "payload still present in initrd after uninstall"
+    fi
+    rm -f /tmp/un1.log /tmp/un2.log
+fi
 echo "=== RESULTS: $PASS pass, $FAIL fail ==="
 [ $FAIL -eq 0 ] && echo "ALL_PASS ($PASS checks)" || echo "FAILED"
 exit $FAIL
