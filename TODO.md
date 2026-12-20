@@ -28,7 +28,7 @@ This file is the loop's state machine: gates → loop → scoreboard → state �
 | Hygiene | build, docs, evidence chain | **10/10** round 6: 0 findings — audit 0 gaps, every evidence header matches its body, every TODO claim backed |
 | Stealth | hiding-decision correctness | **9/10** round 13 (T13Stealth, on the final tree; the earlier round-5 score predated 378 changed lines and was not evidence for it). 0 P0/P1/P2; 1 P3 (unlink_path_is_protected_at hardcodes unlocked=false). Open-family create gate verified consistent across all 8 x64+ia32 variants; hook register positions checked per ABI |
 
-## State — 2026-12-20 (main @ round 18: persistence P2 fix; CI-verified through round 16)
+## State — 2026-12-20 (main @ e5ca59b round 18: persistence P2 fix; armed-matrix green run 50595982721)
 The v9.19 queue below is DONE: every item landed as reviewed commits and the
 armed-matrix-hosted battery runs green on all 8 hosted cells (3.10..6.12).
 Latest evidence: run 50590568790 (dd2171f) 7/8 success + cell-10 redispatch
@@ -157,7 +157,11 @@ Open (tracked, not blockers):
   (net_core_helper.ko links, BTF emits; the section-mismatch warning is
   pre-existing). VM battery not run this round: the change is confined to
   baseline parsing at init/reload, exercised by the existing C-cells on the
-  next matrix run (armed-matrix fires on modules/ changes).
+  next matrix run (armed-matrix fires on modules/ changes). Matrix verdict:
+  run 50595982721 green on all 8 cells — CHECK_COUNT 43 0 (42 on 3.10)
+  and ALL_PASS (63 checks; 60 on 3.10) per cell, incl. the 4.4 guest
+  update-armed phase (UPDATE_E2E_PASS). The bc_load_hash change is
+  exercised on every armed cell at init (baseline parse) — green.
 
 ## Next stealth probes (one per round, measured not assumed)
 - `open_by_handle_at` from a saved handle into a hidden inode.
