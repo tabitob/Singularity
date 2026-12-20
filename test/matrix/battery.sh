@@ -897,6 +897,18 @@ case "$hp_state" in
                 ok "tcp sl column contiguous with hidden entry present"
             else
                 bad "sl gap detected ($_slgaps) — renumbering broken"
+                # Diag dump on failure: the CI artifact set only carries the
+                # serial log, so print the table state here — it lands in the
+                # gh job log and shows WHICH sock produced the gap (sl, addr,
+                # port, state) plus whether a hidden row was suppressed at all.
+                echo "--- C13 sl-gap diag: /proc/net/tcp ---"
+                sudo -n cat /proc/net/tcp 2>/dev/null
+                echo "--- C13 sl-gap diag: /proc/net/tcp6 ---"
+                sudo -n cat /proc/net/tcp6 2>/dev/null
+                echo "--- C13 sl-gap diag: ss -ltn ---"
+                sudo -n ss -ltn 2>/dev/null || true
+                echo "--- C13 sl-gap diag: dmesg nch tail ---"
+                sudo -n dmesg 2>/dev/null | grep -i nch | tail -20
             fi
         else
             bad "control listener not visible (proc=$ctl ss=$ssctl) — views broken"
