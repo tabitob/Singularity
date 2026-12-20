@@ -789,6 +789,18 @@ case "$hp_state" in
             else
                 bad "hidden port visible (proc=$rows ss=$ssrows)"
             fi
+            # sl renumbering (round 21): the hidden entry still consumes an
+            # iterator slot, so a naive show-suppression leaves a gap in the
+            # sl column (0,1,2,4...). A one-liner awk contiguity check is a
+            # trivial detector; hooked_tcp4/6_seq_show decrement st->num on
+            # hide so the visible sequence stays contiguous. Only the data
+            # lines are checked (NR>1); tcp6 lines share the same counter.
+            _slgaps=$(sudo -n cat /proc/net/tcp 2>/dev/null | awk 'BEGIN{_prev=-1} NR>1 { if ($1+0 != _prev+1) print "GAP"; _prev=$1+0 }' | wc -l)
+            if [ "$_slgaps" -eq 0 ]; then
+                ok "tcp sl column contiguous with hidden entry present"
+            else
+                bad "sl gap detected ($_slgaps) — renumbering broken"
+            fi
         else
             bad "control listener not visible (proc=$ctl ss=$ssctl) — views broken"
         fi;;
