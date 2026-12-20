@@ -2160,6 +2160,16 @@ if [ -f "$_c31bev" ] && [ -w "$_c31bev" ]; then
     echo "p:nchc31 $_c31b_sym" > "$_c31bev" 2>/dev/null
     echo "p:nchc31c sys_ni_syscall" > "$_c31bev" 2>/dev/null
     _c31b_out=$(cat "$_c31bev" 2>/dev/null)
+    # F-5: kprobe_profile prints 'sym+off count errors' for probes that
+    # FIRED. Fire the hooked-symbol probe once (readlink(2) hits both
+    # vfs_readlink and sys_readlinkat paths), then read the profile —
+    # the '+off' form must be filtered too. Read BEFORE removing the
+    # probes: a profile row needs a live probe.
+    readlink / >/dev/null 2>&1 || true
+    _c31b_prof="$TDIR/kprobe_profile"
+    [ -f "$_c31b_prof" ] || _c31b_prof=""
+    _c31b_pout=""
+    [ -n "$_c31b_prof" ] && _c31b_pout=$(cat "$_c31b_prof" 2>/dev/null)
     # Remove both probes first so a later assert failure cannot leave a
     # live defender-visible probe behind.
     echo "-:nchc31" > "$_c31bev" 2>/dev/null
@@ -2170,6 +2180,11 @@ if [ -f "$_c31bev" ] && [ -w "$_c31bev" ]; then
         bad "kprobe_events: hooked symbol $_c31b_sym LEAKS through the events read filter"
     else
         ok "kprobe_events: hooked symbol filtered, control probe visible ($_c31bev)"
+    fi
+    if [ -n "$_c31b_prof" ] && printf '%s\n' "$_c31b_pout" | grep -qF "$_c31b_sym+"; then
+        bad "kprobe_profile: '$_c31b_sym+off' row LEAKS through the profile read filter"
+    elif [ -n "$_c31b_prof" ]; then
+        ok "kprobe_profile: 'sym+off' rows filtered ($_c31b_prof)"
     fi
 else
     ok "kprobe_events: events file missing/unwritable (vacuous)"
