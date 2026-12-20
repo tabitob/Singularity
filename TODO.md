@@ -787,6 +787,26 @@ battery-armed 79/0. The prctl auto-hide recording is exonerated: with the
 crash gone, the same recording path runs clean on the kprobe tier.
 Full-matrix rerun on cf55c68: run 50661347009 (8 cells, suite=all).
 
+**Verdict (r27c): 7/8 green; the 3.10 red is a contention flake, not a
+module bug.** Run 50661347009: 5.4/4.4/5.10/5.15/6.8/6.1/6.12 all green
+(battery-before 79/0, e2e ALL_PASS, UPDATE_E2E_PASS, battery-armed 79/0
+each); 3.10 failed at battery-armed START — auditctl -l Exit 1 plus
+segfaults in grep, auditctl ×2 and tee within one 300 ms window
+(guest-run.sh ensure_services kmod_load rule block), so the battery never
+ran. Evidence audit: serial shows no Oops/BUG/OOM and no `traps:` lines;
+auditd alive (pid 507) through the window; the serial's second
+`net_core_helper` load (~70 s after boot-2, the update-flow re-arm) appears
+in BOTH runs — in the green solo run battery-armed started before that
+reload and still passed everything after it, so the reload alone is not
+lethal. Static audit of the suspected paths found nothing: write-hook
+filter bounds correct (`kvmalloc(count+1)`, `filtered_len<=count`), no
+netlink hooks, `send_sig_info` hook only suppresses SIGKILL on hidden
+pids. Discriminator: solo 3.10 rerun on the identical build (run
+50662527396, suite=all) went green end to end — battery-armed 79/0. One
+failure under 8-way host contention, no repro solo, no kernel-side
+evidence ⇒ recorded as a contention flake pending a second occurrence; a
+settle-wait before battery-armed stays parked until then.
+
 Round 27 (2026-12-08): re-score after round 26 confirmed P1 and P2 closed, giving **8/10**. One residual of the same class remained: `nch_handle_opened()` denied `kcore`/`vmallocinfo` by basename alone, so `open_by_handle_at()` on an innocent `/tmp` file sharing the name returned `-ENOENT`. Fixed by requiring a procfs superblock, the identical rule the read side now uses — all three deny sites agree.
 
 The re-score also recorded, unfixed and correctly out of scope: `process_vm_readv` is not a bypass (no user process maps the module); `gcore` of a user process is denied while armed; a pre-armed `O_PATH` fd yields `ENOENT` on `dup(2)`. `is_blocked_proc_path` still string-tests `/proc/` for the open family, which only matters if `/proc` is bind-mounted elsewhere — noted, not reachable on the target.
