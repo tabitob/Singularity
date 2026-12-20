@@ -507,33 +507,6 @@ static notrace int hook_locks_show_kp(struct pt_regs *regs)
     /* Same hlist_node-vs-owner conversion as the ftrace backend: the
      * kprobe fires on locks_show with regs->si = &fl->fl_link. */
     struct file_lock *fl = nch_fl_from_link((void *)regs->si);
-    /* One-shot liveness probe: C30 still leaks on 3.10/4.4 with the
-     * kprobe registered and nothing skipped. Silence = site never
-     * fires; the line = fires, and the verdict fields name why. */
-    static bool nch_lck_alive_printed;
-    if (!READ_ONCE(nch_lck_alive_printed)) {
-        WRITE_ONCE(nch_lck_alive_printed, true);
-        pr_err("nch: locks kprobe alive (fl %px owner %d ino_hit %d)\n",
-               fl, fl ? (int)nch_fl_pid(fl) : -1,
-               (fl && nch_fl_file(fl))
-                   ? nch_hidden_ino_hit_verified(file_inode(nch_fl_file(fl)))
-                   : -1);
-    }
-    /* One-shot verdict probe: the alive line prints the FIRST call's
-     * fields, which may be an unrelated control lock. Also print the
-     * first lock whose owner IS in the hidden table (or the first
-     * non-hidden one after the hidden test's flock) so the next run
-     * separates 'owner verdict misses a hidden pid' from 'the hidden
-     * lock never reached the handler'. */
-    {
-        static bool nch_lck_verdict_printed;
-        if (!READ_ONCE(nch_lck_verdict_printed) && fl) {
-            WRITE_ONCE(nch_lck_verdict_printed, true);
-            pr_err("nch: locks kprobe verdict (owner %d hidden %d)\n",
-                   (int)nch_fl_pid(fl),
-                   nch_lock_owner_hidden(fl) ? 1 : 0);
-        }
-    }
 
     if (fl && nch_fl_file(fl)) {
         struct inode *inode = file_inode(nch_fl_file(fl));
