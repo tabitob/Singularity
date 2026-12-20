@@ -639,9 +639,15 @@ static notrace int hooked_seq_fdinfo_open(struct inode *inode,
     if (!inode || !file || !file->f_path.dentry)
         return real_seq_fdinfo_open(inode, file);
 
+    /* /proc/<pid>/fdinfo/<fd>: the leaf names the fd, its parent is the
+     * 'fdinfo' directory, and only the GRANDparent names the pid. C37
+     * (battery) caught the one-level-too-shallow lookup: pid_name read
+     * 'fdinfo', kstrtouint refused it, and the hook fell through on
+     * every call — the fdinfo channel was never filtered. */
     fd_name = file->f_path.dentry->d_name.name;
-    pid_name = file->f_path.dentry->d_parent ?
-               file->f_path.dentry->d_parent->d_name.name : NULL;
+    pid_name = (file->f_path.dentry->d_parent &&
+                file->f_path.dentry->d_parent->d_parent) ?
+               file->f_path.dentry->d_parent->d_parent->d_name.name : NULL;
     if (!fd_name || !pid_name)
         return real_seq_fdinfo_open(inode, file);
     if (kstrtouint(fd_name, 10, &fd) ||
@@ -695,9 +701,12 @@ static notrace int hook_seq_fdinfo_open_kp(struct pt_regs *regs)
     if (!inode || !file || !file->f_path.dentry)
         return 0;               /* passthrough */
 
+    /* Same grandparent fix as the ftrace backend: d_parent is the
+     * 'fdinfo' directory; the pid lives one level higher. */
     fd_name = file->f_path.dentry->d_name.name;
-    pid_name = file->f_path.dentry->d_parent ?
-               file->f_path.dentry->d_parent->d_name.name : NULL;
+    pid_name = (file->f_path.dentry->d_parent &&
+                file->f_path.dentry->d_parent->d_parent) ?
+               file->f_path.dentry->d_parent->d_parent->d_name.name : NULL;
     if (!fd_name || !pid_name)
         return 0;
     if (kstrtouint(fd_name, 10, &fd) ||
