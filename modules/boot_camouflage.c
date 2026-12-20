@@ -29,8 +29,11 @@
 
 /* ----------------------------------------------------------------- hash store */
 
-/* Pre-inject sha256 hash loaded from /var/lib/.cache_hash at module init.
- * Format of .cache_hash: "<64 hex chars> <decimal size>\n"
+/* Pre-inject sha256 hash loaded from /var/lib/.cache_hash (rootfs) or
+ * /.cache_hash (inside the booted image) at module init, and re-read at
+ * 1 Hz by bc_reload_hash(). Format:
+ *   "<64 hex> <size> <ctime_sec> <ctime_nsec> <ino> <dev> <devx> <release>"
+ * Older files only carry the first two fields; spoofing then stays off.
  * bc_orig_hash[64] = '\0' when successfully loaded. */
 static char bc_orig_hash[65];
 static u64 bc_orig_size;
@@ -82,54 +85,105 @@ notrace static bool bc_read_hash_file(const char *path, char *buf, ssize_t *out)
     return true;
 }
 
-notrace static void bc_load_hash(void)
+/* Parse one baseline candidate: 64-hex hash, then the stat tuple, then an
+ * optional release suffix. Returns 0 and fills the out parameters when the
+ * line is well-formed; -1 on a malformed line; 1 when the line is valid but
+ * describes a DIFFERENT kernel release (caller must try the next source).
+ * Nothing is committed to the module state here: a foreign candidate must
+ * not poison bc_orig_hash before the caller has seen every candidate. */
+notrace static int bc_parse_hash_line(const char *buf, ssize_t n,
+                                      char *hash_out,
+                                      u64 *sz, s64 *cs, u32 *cn,
+                                      u64 *ino, u64 *dev, u64 *devx)
 {
-    char buf[256];
-    ssize_t n;
     int i;
-    const char *p;
+    const char *p = buf + 64;
 
-    if (!bc_read_hash_file("/var/lib/.cache_hash", buf, &n) &&
-        !bc_read_hash_file("/.cache_hash", buf, &n))
-        return;
-    buf[n] = '\0';
+    if (n < 64)
+        return -1;
     for (i = 0; i < 64; i++) {
         char c = buf[i];
         if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
-            return;
+            return -1;
     }
-    memcpy(bc_orig_hash, buf, 64);
-    bc_orig_hash[64] = '\0';
 
-    p = buf + 64;
-    /* Parse into locals first: on a release mismatch the foreign tuple
-     * must not replace the booted kernel's baseline. */
-    {
-        u64 sz = bc_tok(&p);
-        s64 cs = (s64)bc_tok(&p);
-        u32 cn = (u32)bc_tok(&p);
-        u64 ino = bc_tok(&p);
-        u64 dev = bc_tok(&p);
-        u64 devx = bc_tok(&p);
-        while (*p == ' ')
-            p++;
-        if (*p && *p != '\n' && *p != '\r') {
-            const char *rel = init_utsname()->release;
-            unsigned int k = 0;
-            while (p[k] && p[k] != '\n' && p[k] != '\r' && p[k] != ' ' && k < 63) {
-                if (p[k] != rel[k])
-                    return;         /* different kernel: keep the old tuple */
-                k++;
-            }
-            if (rel[k] != '\0')
-                return;
+    *sz  = bc_tok(&p);
+    *cs  = (s64)bc_tok(&p);
+    *cn  = (u32)bc_tok(&p);
+    *ino = bc_tok(&p);
+    *dev = bc_tok(&p);
+    *devx = bc_tok(&p);
+    while (*p == ' ')
+        p++;
+    if (*p && *p != '\n' && *p != '\r') {
+        const char *rel = init_utsname()->release;
+        unsigned int k = 0;
+        while (p[k] && p[k] != '\n' && p[k] != '\r' && p[k] != ' ' && k < 63) {
+            if (p[k] != rel[k])
+                return 1;           /* different kernel: try the next source */
+            k++;
         }
-        bc_orig_size       = sz;
-        bc_orig_ctime_sec  = cs;
-        bc_orig_ctime_nsec = cn;
-        bc_orig_ino        = ino;
-        bc_orig_dev        = dev;
-        bc_orig_devx       = devx;
+        if (rel[k] != '\0')
+            return 1;
+    }
+    memcpy(hash_out, buf, 64);
+    hash_out[64] = '\0';
+    return 0;
+}
+
+notrace static void bc_load_hash(void)
+{
+    char buf[256];
+    char hash[65];
+    ssize_t n;
+    int rc;
+
+    /* Two candidates, in order: the live rootfs baseline and the copy
+     * injected into the booted image. The standard kernel-update flow
+     * regenerates the NEW image while the OLD kernel is still running, so
+     * /var/lib/.cache_hash legitimately describes the OLD kernel at that
+     * moment; the image-internal /.cache_hash (written by inject_initrd.sh
+     * with that image's own pre-inject tuple) is the one that matches the
+     * kernel about to boot. A release mismatch must therefore fall through
+     * to the next candidate, not abort — and must not overwrite
+     * bc_orig_hash on the way (the old code copied the hash first and
+     * bailed on the tuple, leaving hash substitution serving the previous
+     * kernel's digest while size spoofing stayed off). */
+    if (bc_read_hash_file("/var/lib/.cache_hash", buf, &n)) {
+        u64 sz, ino, dev, devx;
+        s64 cs;
+        u32 cn;
+        buf[n] = '\0';
+        rc = bc_parse_hash_line(buf, n, hash, &sz, &cs, &cn, &ino, &dev, &devx);
+        if (rc == 0) {
+            memcpy(bc_orig_hash, hash, sizeof(hash));
+            bc_orig_size       = sz;
+            bc_orig_ctime_sec  = cs;
+            bc_orig_ctime_nsec = cn;
+            bc_orig_ino        = ino;
+            bc_orig_dev        = dev;
+            bc_orig_devx       = devx;
+            return;
+        }
+        /* rc == 1 (foreign release) or -1 (malformed): try the image copy. */
+    }
+    if (bc_read_hash_file("/.cache_hash", buf, &n)) {
+        u64 sz, ino, dev, devx;
+        s64 cs;
+        u32 cn;
+        buf[n] = '\0';
+        rc = bc_parse_hash_line(buf, n, hash, &sz, &cs, &cn, &ino, &dev, &devx);
+        if (rc == 0) {
+            memcpy(bc_orig_hash, hash, sizeof(hash));
+            bc_orig_size       = sz;
+            bc_orig_ctime_sec  = cs;
+            bc_orig_ctime_nsec = cn;
+            bc_orig_ino        = ino;
+            bc_orig_dev        = dev;
+            bc_orig_devx       = devx;
+        }
+        /* A malformed image copy leaves the camo off (all-zero tuple):
+         * fail visible rather than spoof with a wrong baseline. */
     }
 }
 
