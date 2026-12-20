@@ -363,6 +363,16 @@ static unsigned long nch_resolve_310(struct ftrace_hook *hook)
             addr = (unsigned long)resolve_sym(syname);
         }
     }
+    /* Last resort: the ia32-only compat syscalls on 3.10/4.4 are named
+     * sys32_* (sys32_stat64/sys32_lstat64 — observer kallsyms dump,
+     * matrix 50562095176: sys_stat64/SyS_stat64/compat_sys_stat64 all
+     * resolve 0, sys32_stat64 resolves). Only tried for plain "sys_*"
+     * rows whose every other spelling missed. */
+    if (!addr && strncmp(hook->name, "sys_", 4) == 0) {
+        char syname[KSYM_NAME_LEN];
+        scnprintf(syname, sizeof(syname), "sys32_%s", hook->name + 4);
+        addr = (unsigned long)resolve_sym(syname);
+    }
     return addr;
 }
 

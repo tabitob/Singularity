@@ -176,6 +176,17 @@ static int nch_rl_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
     if (copied <= 0)
         return 0;               /* fault: fail-open */
     buf[copied] = '\0';
+    /* Sample probe: print the first 5 successful readlink targets so a
+     * run where C13e/C28 still leak shows whether the fd/socket links
+     * ever reach this handler (4.4: they did not via sys_readlinkat
+     * alone — matrix 50562095176). */
+    {
+        static atomic_t nch_rl_samples = ATOMIC_INIT(0);
+        int samples = atomic_inc_return(&nch_rl_samples);
+
+        if (samples <= 5)
+            pr_err("nch: readlink sample %d (%s)\n", samples, buf);
+    }
     /* Hide-hit probe (replaces the one-shot sample): C13e leaks on 4.4
      * with the kretprobe alive and the filter verdict on a normal path
      * already proven (sample "…/devices/virtual/dmi/id hide 0"). Print
@@ -215,8 +226,30 @@ static int nch_rl_sys_entry(struct kretprobe_instance *ri, struct pt_regs *regs)
     return 0;
 }
 
+/* readlink(2) (no "at") entry: (path=di, buf=si, bufsiz=dx) — a
+ * different ABI from readlinkat's (dfd=di, path=si, buf=dx, bufsiz=cx).
+ * Ubuntu 4.4 inlines sys_readlinkat into sys_readlink (matrix
+ * 50562095176: the sys_readlinkat kretprobe fired for a /sys readlink
+ * sample but never for /proc/<pid>/fd links, no hide-hit and no
+ * socklink-miss probe lines), so the fd-target filter needs a probe on
+ * sys_readlink itself. On kernels where sys_readlink still calls
+ * sys_readlinkat both probes fire for one readlink: the inner
+ * suppression is overwritten by the outer's identical verdict, so the
+ * double hit is a harmless no-op. */
+static int nch_rl_sys_entry_readlink(struct kretprobe_instance *ri,
+                                     struct pt_regs *regs)
+{
+    struct nch_readlink_ctx *d = (struct nch_readlink_ctx *)ri->data;
+
+    d->buffer = (char __user *)regs->si;
+    d->bufsiz = (int)regs->dx;
+    return 0;
+}
+
 static struct ftrace_hook hooks[] = {
     KHOOK_KRET("sys_readlinkat", nch_rl_sys_entry, nch_rl_ret,
+               sizeof(struct nch_readlink_ctx)),
+    KHOOK_KRET("sys_readlink", nch_rl_sys_entry_readlink, nch_rl_ret,
                sizeof(struct nch_readlink_ctx)),
 };
 #endif

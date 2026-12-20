@@ -477,9 +477,20 @@ static notrace bool nch_lock_owner_hidden(struct file_lock *fl)
 #define nch_fl_from_link(v)                                                  \
     container_of(container_of(v, struct file_lock_core, flc_link),           \
                  struct file_lock, c)
-#else
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4,9,0)
+/* 4.9 converted the file_lock lists to hlist: locks_seq_next hands
+ * locks_show the &fl->fl_link MEMBER pointer, so convert it back. */
 #define nch_fl_from_link(v)                                                  \
     container_of(v, struct file_lock, fl_link)
+#else
+/* 3.x/4.4 still use list_head: locks_seq_next returns the OWNER pointer
+ * itself (list_entry(v, struct file_lock, fl_list)) — container_of on
+ * it walked back past the fl_link/fl_list member and read garbage
+ * offsets, which is why the loop9 F-2 inode crossref leaked the hidden
+ * lock row on 3.10/4.4 while the pid check (C30) happened to pass when
+ * fl_list sits at offset 0. */
+#define nch_fl_from_link(v)                                                  \
+    ((struct file_lock *)(v))
 #endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4,17,0)

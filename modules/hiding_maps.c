@@ -163,6 +163,22 @@ static int hook_seq_pad_kp(struct pt_regs *regs)
     if (!m || !m->file || !m->file->f_path.dentry)
         return 0;
     name = m->file->f_path.dentry->d_name.name;
+    /* One-shot liveness probe: C13d still leaks on 4.4 with seq_pad
+     * resolved and nothing skipped (matrix 50562095176). Print the
+     * first seq_pad invocation's file name and buffer tail: if the
+     * name is never "maps", the hook fires but the file check misses;
+     * silence means seq_pad is inlined on 4.4 and never runs. */
+    {
+        static bool nch_seqpad_alive_printed;
+        if (!READ_ONCE(nch_seqpad_alive_printed)) {
+            WRITE_ONCE(nch_seqpad_alive_printed, true);
+            pr_err("nch: seq_pad alive (name %s count %d tail %.60s)\n",
+                   name ? name : "(null)",
+                   m->count,
+                   (m->buf && m->count > 0) ?
+                           m->buf + max_t(int, 0, m->count - 60) : "");
+        }
+    }
     if (!name || strcmp(name, "maps") != 0)
         return 0;
     buf = m->buf;
