@@ -25,3 +25,6 @@ server/ops.log
 config.mk
 test/sysprobe
 artifacts/
+
+# omp session notebook (never commit)
+.context-notes
