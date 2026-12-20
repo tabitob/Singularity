@@ -2403,39 +2403,45 @@ echo "=== C38: armed rmmod denied (unload-proofness) ==="
 # must fail — that IS the design contract (persist/uninstall.sh: "Reboot to
 # clear the loaded module"). rc!=0 alone is ambiguous (an unloaded module
 # also fails), so the discriminator is: the denial leaves the module fully
-# armed and functional. Assert all three: rmmod fails, taint stays 0, the
-# dmesg delta holds no Oops/WARN/lockdep, and a fresh hidden-pattern file
-# is still invisible afterwards.
+# armed and functional. Probing that with a fresh hidden-named file does
+# NOT work (creation of a hidden name is gated too, so the file never
+# exists and -e cannot tell "hidden" from "absent"); the universal armed
+# signal is the readdir hook instead: a directory holding a hidden-pattern
+# name must hide it. Assert all four: rmmod fails, readdir still hides,
+# the dmesg delta holds no Oops/WARN/lockdep, and taint is unchanged.
 sudo -n dmesg -C 2>/dev/null || true
+_t38pre=$(python3 -c "import os;fd=os.open('/proc/sys/kernel/tainted',os.O_RDONLY);print(os.pread(fd,32,0).decode().strip());os.close(fd)" 2>/dev/null)
 sudo -n rmmod net_core_helper >/dev/null 2>&1
 _rc38=$?
 _d38n=$(sudo -n dmesg 2>/dev/null | grep -cE 'Oops: |kernel BUG at|WARNING: CPU:|possible circular|held lock|possible recursive' || true)
-: > /tmp/.cache_c38_probe 2>/dev/null || true
-if [ -e /tmp/.cache_c38_probe ]; then
-    _still=armed
-    rm -f /tmp/.cache_c38_probe 2>/dev/null || true
+_t38post=$(python3 -c "import os;fd=os.open('/proc/sys/kernel/tainted',os.O_RDONLY);print(os.pread(fd,32,0).decode().strip());os.close(fd)" 2>/dev/null)
+rm -rf /tmp/nch_c38 2>/dev/null || true
+mkdir -p /tmp/nch_c38/plain /tmp/nch_c38/jira_hidden 2>/dev/null
+_ls38=$(ls /tmp/nch_c38 2>/dev/null)
+rm -rf /tmp/nch_c38 2>/dev/null || true
+case "$_ls38" in
+    *jira_hidden*) _still=disarmed ;;
+    *plain*)       _still=armed ;;
+    *)             _still=unknown ;;
+esac
+if [ "$_rc38" -ne 0 ] && [ "$_still" = "armed" ] && [ "${_d38n:-1}" = "0" ] && [ "$_t38post" = "$_t38pre" ]; then
+    ok "armed rmmod denied (rc=$_rc38), readdir still hides, taint unchanged ($_t38pre), dmesg quiet"
 else
-    _still=disarmed
-fi
-if [ "$_rc38" -ne 0 ] && [ "$_still" = "armed" ] && [ "${_d38n:-1}" = "0" ]; then
-    t=$(python3 -c "import os;fd=os.open('/proc/sys/kernel/tainted',os.O_RDONLY);print(os.pread(fd,32,0).decode().strip());os.close(fd)" 2>/dev/null)
-    if [ "$t" = "0" ]; then
-        ok "armed rmmod denied (rc=$_rc38), module still hides, taint 0, dmesg quiet"
-    else
-        bad "armed rmmod denied but taint=$t after the attempt"
-    fi
-else
-    bad "armed rmmod: rc=$_rc38 still=$_still dmesg_lines=$_d38n (denied+armed+quiet required)"
+    bad "armed rmmod: rc=$_rc38 still=$_still dmesg_lines=$_d38n taint=$_t38pre->$_t38post (denied+armed+quiet+unchanged required)"
 fi
 
 echo "=== C39: observer load-unload x3, per-cycle quiet ==="
 # C22 exercises ONE observer cycle for the selfdefense contract. The
 # repeated-cycle surface is separate: every insmod/rmmod transition must
-# stay quiet (no Oops/WARN/lockdep/BTF registration errors) and leave
-# taint 0, and rmmod must actually succeed — C22 never asserted that.
+# stay quiet (no Oops/WARN/lockdep/BTF registration errors), rmmod must
+# actually succeed (C22 never asserted that), and cycling must add NO new
+# taint. Taint is compared against a pre-cycle baseline, not zero: loading
+# any out-of-tree/unsigned module honestly sets TAINT_OOT/TAINT_UNSIGNED
+# (RHEL7 3.10: 12288) and that is the kernel working, not damage.
 _OBS39="$NCH_DIR/test/matrix/6.8/observer.ko"
 if [ -f "$_OBS39" ]; then
     _c39fail=0
+    _t39base=$(python3 -c "import os;fd=os.open('/proc/sys/kernel/tainted',os.O_RDONLY);print(os.pread(fd,32,0).decode().strip());os.close(fd)" 2>/dev/null)
     sudo -n dmesg -C 2>/dev/null || true
     for _c39i in 1 2 3; do
         sudo -n insmod "$_OBS39" >/dev/null 2>&1
@@ -2445,10 +2451,10 @@ if [ -f "$_OBS39" ]; then
         _r39rc=$?
         _q39=$(sudo -n dmesg 2>/dev/null | grep -cE 'Oops: |kernel BUG at|WARNING: CPU:|possible circular|held lock|possible recursive|BTF:.*(error|fail|No BTF)' || true)
         _t39=$(python3 -c "import os;fd=os.open('/proc/sys/kernel/tainted',os.O_RDONLY);print(os.pread(fd,32,0).decode().strip());os.close(fd)" 2>/dev/null)
-        if [ "$_i39rc" = "0" ] && [ "$_r39rc" = "0" ] && [ "${_q39:-1}" = "0" ] && [ "$_t39" = "0" ]; then
-            ok "cycle $_c39i: load rc=0, rmmod rc=0, dmesg quiet, taint 0"
+        if [ "$_i39rc" = "0" ] && [ "$_r39rc" = "0" ] && [ "${_q39:-1}" = "0" ] && [ "$_t39" = "$_t39base" ]; then
+            ok "cycle $_c39i: load rc=0, rmmod rc=0, dmesg quiet, taint unchanged ($_t39base)"
         else
-            bad "cycle $_c39i: insmod=$_i39rc rmmod=$_r39rc quiet=$_q39 taint=$_t39"
+            bad "cycle $_c39i: insmod=$_i39rc rmmod=$_r39rc quiet=$_q39 taint=$_t39base->$_t39"
             _c39fail=1
         fi
     done
