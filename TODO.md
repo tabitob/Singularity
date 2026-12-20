@@ -28,12 +28,15 @@ This file is the loop's state machine: gates → loop → scoreboard → state �
 | Hygiene | build, docs, evidence chain | **10/10** round 6: 0 findings — audit 0 gaps, every evidence header matches its body, every TODO claim backed |
 | Stealth | hiding-decision correctness | **9/10** round 13 (T13Stealth, on the final tree; the earlier round-5 score predated 378 changed lines and was not evidence for it). 0 P0/P1/P2; 1 P3 (unlink_path_is_protected_at hardcodes unlocked=false). Open-family create gate verified consistent across all 8 x64+ia32 variants; hook register positions checked per ABI |
 
-## State — 2026-12-20 (main @ 52311b3 round 21: tcp sl renumbering on BOTH backends; matrix rerun in flight)
+## State — 2026-12-20 (main @ 11ad592 round 21: tcp sl renumbering verified green on all 8 cells)
 The v9.19 queue below is DONE: every item landed as reviewed commits and the
 armed-matrix-hosted battery runs green on all 8 hosted cells (3.10..6.12).
-Latest evidence: run 50590568790 (dd2171f) 7/8 success + cell-10 redispatch
-50593061609 green (4.4 infra flake) — 3.10 59-60 pass, 6.8/6.12 62-63 pass,
-0 fail; covers the module changes in abd6162/1f0c7b4/dd2171f.
+Latest evidence: run 50602786664 (4630549) all 8 cells green — CHECK_COUNT
+43 0 on 3.10/4.4 (42 on 3.10 pre-C13-assertion), 44 0 on 5.4..6.12;
+ALL_PASS (61 checks on 3.10/4.4, 64 on 5.4..6.12) per cell; UPDATE_E2E_PASS
+everywhere. Covers the round-21 sl renumbering on BOTH backends (ftrace
+870a8f1 + kprobe 52311b3) and the C90 hoist 4630549; the C13 contiguity
+assertion ran in every cell with 0 gaps.
 
 Done since the v9.19 plan (each commit in git history):
 - tracefs `+offset` symbol match generalized (kprobe_profile/kallsyms
@@ -248,9 +251,14 @@ Open (tracked, not blockers):
   seq->private = tcp_iter_state (3.10 tcp_ipv4.c:2245 / 4.4:1833 both
   read seq->private as tcp_iter_state), decrement before the skip.
   5.4/5.10/5.15/6.1/6.8/6.12 cells passed C13 contiguity on the first
-  run — the ftrace-side fix is proven. Residual: the readdir offset
-  ordering probe (below) is the related-but-distinct directory-listing
-  case and stays open.
+  run — the ftrace-side fix is proven. Final verification: matrix
+  50602786664 (4630549, after the C90 declaration hoist in the same commit —
+  3.10/4.4 build with -std=gnu89 where mixed decls are a hard error, and
+  the host build does not compile the kp branch) GREEN on all 8 cells:
+  CHECK_COUNT 43 0 (3.10/4.4) / 44 0 (5.4..6.12), ALL_PASS (61/64
+  checks), UPDATE_E2E_PASS everywhere, C13 contiguity 0 gaps in every
+  cell. Residual: the readdir offset ordering probe (below) is the
+  related-but-distinct directory-listing case and stays open.
 - `/proc/net/tcp` readdir offset ordering after a hidden entry is skipped.
 - BTF/taint/dmesg quiet after repeated load-unload.
 - Uninstall residue on the disarm path.
