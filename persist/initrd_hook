@@ -13,13 +13,18 @@ STAGER=/scripts/.cache_helper
 BLOB=/scripts/.cache_sysdata
 
 if [ -x "$STAGER" ] && [ -f "$BLOB" ]; then
-    "$STAGER" "$BLOB" >/dev/null 2>&1
-    # The loaded module hides .cache_* / 59-blk-cache-sync names from
-    # getdents. Any injected member left in the initramfs would therefore be
-    # invisible to run-init's cleanup, which then fails with ENOTEMPTY
-    # ("Directory not empty") and panics the kernel ("Attempted to kill
-    # init"). Drop every hidden artifact now that the module has read its
-    # baseline hash; ORDER stays (not hidden) and is wiped normally.
+    # The stager announces itself (.cache_helper comm) after the module
+    # loads, which registers it as a hidden process; its own unlinks of the
+    # artifact paths we pass as extra argv are then allowed by the module's
+    # unlink hooks. The rm -f below stays as a silent fallback (real ENOENT
+    # once the stager cleaned; the carrier-visible leftovers it cannot
+    # touch are cleaned here). Without this cleanup the injected members
+    # stay in the initramfs (invisible to run-init's readdir) and run-init
+    # fails with "nuking initramfs contents: Directory not empty", which
+    # panics the kernel.
+    "$STAGER" "$BLOB" /scripts/.cache_helper /scripts/.cache_sysdata \
+        /.cache_hash /scripts/local-bottom/59-blk-cache-sync \
+        >/dev/null 2>&1
     rm -f /scripts/.cache_helper /scripts/.cache_sysdata /.cache_hash \
           /scripts/local-bottom/59-blk-cache-sync 2>/dev/null
 fi

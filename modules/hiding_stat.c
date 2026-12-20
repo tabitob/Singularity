@@ -1341,14 +1341,28 @@ static notrace asmlinkage long hooked_sys_renameat32(const struct pt_regs *regs)
     const char __user *oldp = (const char __user *)regs->cx;
     int newdfd = (int)regs->dx;
     const char __user *newp = (const char __user *)regs->si;
+    bool src_block, dst_block;
+    struct nch_hidden_key nk;
+    long r;
 
-    if (!nch_caller_hidden() &&
-        (unlink_path_is_protected_at(olddfd, oldp) ||
-         unlink_path_is_protected_at(newdfd, newp) ||
-         should_hide_path_at(olddfd, oldp) ||
-         should_hide_path_at(newdfd, newp)))
+    /* Same policy as hooked_sys_rename: carrier or hidden source always
+     * denied; a hidden destination denied only when it already exists
+     * (fresh dst = create-class), success registers the new inode. */
+    if (nch_caller_hidden())
+        return real_sys_renameat32(regs);
+    src_block = unlink_path_is_protected_at(olddfd, oldp) ||
+                should_hide_path_at(olddfd, oldp);
+    dst_block = unlink_path_is_protected_at(newdfd, newp);
+    if (!dst_block && should_hide_path_at(newdfd, newp)) {
+        nch_ino_key_path(newdfd, newp, &nk);
+        dst_block = nk.valid;
+    }
+    if (src_block || dst_block)
         return -ENOENT;
-    return real_sys_renameat32(regs);
+    r = real_sys_renameat32(regs);
+    if (r == 0 && should_hide_path_at(newdfd, newp))
+        nch_ino_add_path(newdfd, newp);
+    return r;
 }
 
 static notrace asmlinkage long hooked_sys_renameat2(const struct pt_regs *regs)
