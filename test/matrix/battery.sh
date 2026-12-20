@@ -1185,13 +1185,17 @@ echo "=== C18: taint after late phases ==="
 tlate=$(python3 -c "import os;fd=os.open('/proc/sys/kernel/tainted',os.O_RDONLY);print(os.pread(fd,32,0).decode().strip());os.close(fd)" 2>/dev/null)
 [ "$tlate" = "0" ] && ok "untainted after C8/C13/C15/C16/C17" || bad "taint=$tlate after late phases"
 
-# C19 runs by default on an armed cell (the uninstall contract — unlock
-# token acceptance, write-protected paths, initrd payload strip — only has
-# teeth while the module is loaded and hiding; on a clean cell the residue
-# checks would pass vacuously). The env var forces it on a clean pass for
-# local testing.
-if [ "${NCH_BATTERY_UNINSTALL:-0}" = "1" ] || [ "$armed" = "1" ]; then
-    echo "=== C19: uninstall idempotency (opt-in; default on armed cells) ==="
+# C19 runs by default whenever the module is loaded and hiding: the
+# uninstall contract (unlock-token acceptance, write-protected path
+# staging, residue removal) only has teeth against an armed module. The
+# matrix runs battery.sh only as the battery-before phase (clean VM,
+# fresh insmod), where FRESH_INSMOD=1 marks the module armed in-memory;
+# the armed-from-initrd pass ($armed=1) additionally gets the real
+# all-initrd payload scan. The env var forces it everywhere for local
+# testing.
+if [ "${NCH_BATTERY_UNINSTALL:-0}" = "1" ] || [ "$armed" = "1" ] \
+   || [ "${FRESH_INSMOD:-0}" = "1" ]; then
+    echo "=== C19: uninstall idempotency (module armed) ==="
     # Stage the full artifact set the uninstall must remove (fresh creates
     # are allowed while armed; existing files would be write-denied).
     # Stage in the unlock window: the whole /var/lib/.cache_ prefix is
