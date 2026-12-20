@@ -13,7 +13,7 @@ set -u
 MODE="${PROBE_MODE:-clean}"
 
 python3 - "$MODE" <<'PY'
-import fcntl, os, sys
+import fcntl, os, sys, time
 
 mode = sys.argv[1]
 
@@ -25,8 +25,12 @@ mode = sys.argv[1]
 # control lock row missing on 5.4/5.10/5.15/6.1/6.8/4.4). A /dev/shm
 # control inode cannot collide with any /tmp slot entry.
 d = "/dev/shm"
-hidden = os.path.join(d, ".cache_lkregress_%d" % os.getpid())
-control = os.path.join(d, "lkregress_ctrl_%d" % os.getpid())
+# Round 26: same per-run-unique name scheme as loop5_f2 — a locked plain
+# caller can no longer unlink a hidden-name file, so a pid-only name would
+# collide with a stale hidden file/slot after pid reuse.
+_tag = "%d_%d" % (os.getpid(), int(time.time() * 1000))
+hidden = os.path.join(d, ".cache_lkregress_%s" % _tag)
+control = os.path.join(d, "lkregress_ctrl_%s" % _tag)
 for p in (hidden, control):
     try:
         os.unlink(p)

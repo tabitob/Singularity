@@ -23,13 +23,17 @@ echo ""
 
 # ---- 1. Module armed (pattern hiding) ----
 echo "1. Module armed (pattern hiding):"
-touch /tmp/jira_e2etest
-if ! ls /tmp/ | grep -q "jira_e2etest"; then
+# Round 26: the unlink deny leaves a stale hidden fixture in place after a
+# run (a plain rm gets ENOENT), so the fixture name must be per-run unique
+# or the next run's touch would be write-denied on the existing name.
+_e2e_fix="/tmp/jira_e2etest_$$$(date +%s%N 2>/dev/null || date +%s)"
+touch "$_e2e_fix"
+if ! ls /tmp/ | grep -q "jira_e2etest_"; then
     ok "jira pattern hidden"
 else
     bad "jira pattern VISIBLE (module not armed)"
 fi
-rm -f /tmp/jira_e2etest
+rm -f "$_e2e_fix"
 
 # ---- 2. Kernel oops ----
 echo "2. Kernel oops:"

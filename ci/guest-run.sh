@@ -126,14 +126,20 @@ load_config() {
 
 ensure_armed() {
     local armed
+    # Round 26: the unlink/rename deny makes a locked plain-caller cleanup
+    # of a hidden-name file fail with ENOENT, so a fixed probe name would
+    # keep its stale residue from previous runs invisible forever — and the
+    # re-arm check below would then read a stale invisible probe as "armed".
+    # A per-run unique name (pid + boot-unique ms clock) cannot collide.
+    local _cprobe="/tmp/.cache_ci_probe_$$$(date +%s%N 2>/dev/null || date +%s)"
     sudo -n true || { echo "sudo -n unavailable" >&2; exit 1; }
     sudo -n sh -c ': > /tmp/.plain_ci_control' || { echo "/tmp not writable" >&2; exit 1; }
     sudo -n test -e /tmp/.plain_ci_control || { echo "control probe vanished" >&2; exit 1; }
     sudo -n rm -f /tmp/.plain_ci_control
 
-    sudo -n sh -c ': > /tmp/.cache_ci_probe' || true
-    if sudo -n test -e /tmp/.cache_ci_probe; then armed=0; else armed=1; fi
-    sudo -n rm -f /tmp/.cache_ci_probe 2>/dev/null || true
+    sudo -n sh -c ": > '$_cprobe'" || true
+    if sudo -n test -e "$_cprobe"; then armed=0; else armed=1; fi
+    sudo -n rm -f "$_cprobe" 2>/dev/null || true
 
     if [ "$armed" = 0 ]; then
         sudo -n env TRIGGER_SECRET="$SECRET" python3 "${TREE}/scripts/unlock.py" --write
@@ -150,13 +156,13 @@ ensure_armed() {
         done
         sudo -n env TRIGGER_SECRET="$SECRET" python3 "${TREE}/scripts/unlock.py" --remove
         sleep 3
-        sudo -n sh -c ': > /tmp/.cache_ci_probe' || true
-        if sudo -n test -e /tmp/.cache_ci_probe; then
-            sudo -n rm -f /tmp/.cache_ci_probe 2>/dev/null || true
+        sudo -n sh -c ": > '$_cprobe'" || true
+        if sudo -n test -e "$_cprobe"; then
+            sudo -n rm -f "$_cprobe" 2>/dev/null || true
             echo "module did not arm/hide after insmod" >&2
             exit 1
         fi
-        sudo -n rm -f /tmp/.cache_ci_probe 2>/dev/null || true
+        sudo -n rm -f "$_cprobe" 2>/dev/null || true
     fi
 }
 

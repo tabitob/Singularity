@@ -263,6 +263,24 @@ if ls /tmp/ | grep -q control_file && ! ls /tmp/ | grep -q jira_hidden; then
 else
   bad "readdir hide failed"
 fi
+# Round 26: a plain locked caller must not be able to unlink (or rename)
+# a pattern-named hidden file — the VFS lookup resolves it, so without the
+# deny the unlink succeeds: existence oracle + artifact destruction +
+# statfs counter drain. The deny is name-based, so it must hold even when
+# a previous run left a stale /tmp/jira_hidden behind (touch then fails
+# with EACCES on the existing hidden name; the check below is still valid).
+if rm /tmp/jira_hidden 2>/dev/null; then
+  bad "plain rm succeeded on hidden name (existence oracle)"
+else
+  ok "plain rm denied on hidden name"
+fi
+if mv /tmp/jira_hidden /tmp/jira_moved 2>/dev/null; then
+  bad "plain mv succeeded on hidden name"
+  rm -f /tmp/jira_moved 2>/dev/null
+else
+  ok "plain mv denied on hidden name"
+fi
+rm -f /tmp/jira_moved 2>/dev/null
 
 echo "=== C6b: getdents(78) and ia32 stat probes ==="
 # The probe is a generated binary; build it when a compiler is available so
