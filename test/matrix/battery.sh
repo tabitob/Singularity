@@ -2127,6 +2127,43 @@ else
     ok "kprobes list: debugfs/tracefs not readable (vacuous)"
 fi
 
+echo "=== C31b: kprobe_events/dynamic_events line-filter drops hooked symbols ==="
+# loop20 F-2/F-5 (ed72b2b): the ROOT tracefs nodes kprobe_events (and its
+# 6.x merged form dynamic_events) print probe definitions with the hooked
+# symbol as the second token; kprobe_profile prints 'sym+off count errors'.
+# The read filter must drop lines naming a hooked symbol while keeping the
+# file's natural shape (no blank-file fingerprint). The module itself
+# registers probes via register_kprobe (never via tracefs), so a defender
+# writing a probe on one of OUR hooked symbols is the leak vector: create
+# one, read back, assert the symbol never surfaces, then remove the probe.
+# Vacuous pass when the events file is missing/unwritable (kprobe tier
+# <4.17 keeps observe-only tracefs by design).
+_c31bev="$TDIR/kprobe_events"
+[ -f "$_c31bev" ] || _c31bev="$TDIR/dynamic_events"
+if [ -f "$_c31bev" ] && [ -w "$_c31bev" ]; then
+    # 'p:NAME SYM' arms a probe on SYM; SYM must be a symbol WE hook so
+    # the filter has something to drop (sd_is_hooked_symbol knows it on
+    # both tiers: ftrace_helper.c:132 / kprobe_helper.c:299).
+    _c31b_sym=vfs_readlink
+    echo "p:nchc31 $_c31b_sym" > "$_c31bev" 2>/dev/null
+    _c31b_out=$(cat "$_c31bev" 2>/dev/null)
+    # Remove the probe first so a later assert failure cannot leave a
+    # live defender-visible probe behind.
+    echo "-:nchc31" > "$_c31bev" 2>/dev/null
+    # Write-failure guard: on some kernels vfs_readlink is static/inlined
+    # and the probe is refused — readback then has no nchc31 line at all,
+    # which must NOT count as a filter pass (false pass).
+    if ! printf '%s\n' "$_c31b_out" | grep -q "nchc31"; then
+        ok "kprobe_events: probe write refused (symbol unavailable) — vacuous"
+    elif printf '%s\n' "$_c31b_out" | grep -q "$_c31b_sym"; then
+        bad "kprobe_events: hooked symbol $_c31b_sym LEAKS through the events read filter"
+    else
+        ok "kprobe_events: hooked symbol filtered ($_c31bev)"
+    fi
+else
+    ok "kprobe_events: events file missing/unwritable (vacuous)"
+fi
+
 echo "=== C30: /proc/locks hides locks owned by hidden pids ==="
 # locks_show prints the owner pid of every flock. A hidden process
 # flock()ing an ordinary file leaks that pid here even though it is

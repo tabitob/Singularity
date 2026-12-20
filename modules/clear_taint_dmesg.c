@@ -1498,16 +1498,22 @@ notrace static bool line_contains_sensitive_info(const char *line)
                     tmp[tl] = '\0';
                     if (sd_is_hooked_symbol(tmp))
                         return true;
-                    /* kprobes/list resolves addr-only probes with %pS:
-                     * our ICMP hook and the two netlink filters would
-                     * otherwise print icmp_rcv+/netlink_dump+/netlink_unicast+. */
-                    if ((strncmp(tmp, "icmp_rcv", 8) == 0 &&
-                         (tmp[8] == '\0' || tmp[8] == '+')) ||
-                        (strncmp(tmp, "netlink_dump", 12) == 0 &&
-                         (tmp[12] == '\0' || tmp[12] == '+')) ||
-                        (strncmp(tmp, "netlink_unicast", 15) == 0 &&
-                         (tmp[15] == '\0' || tmp[15] == '+')))
-                        return true;
+                    /* kprobe_profile prints 'sym+off count errors' and
+                     * kallsyms resolves addr-only probes as 'sym+0x...':
+                     * also match the symbol part before a '+offset'
+                     * suffix (replaces the old icmp_rcv/netlink_*
+                     * special-cases, which only covered three names). */
+                    {
+                        const char *plus = strchr(tmp, '+');
+                        if (plus && plus != tmp) {
+                            /* sd_is_hooked_symbol needs a NUL-terminated
+                             * name; truncate in place, the token copy
+                             * tmp[] is scratch. */
+                            *(char *)plus = '\0';
+                            if (sd_is_hooked_symbol(tmp))
+                                return true;
+                        }
+                    }
                 }
                 tok = st + tl;
                 tokens++;
