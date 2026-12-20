@@ -11,7 +11,8 @@ set -e
 KVER="$(uname -r)"
 INITRD=""
 for c in "/boot/initrd.img-$KVER" "/boot/initramfs-$KVER.img" \
-         "/boot/$KVER/initrd" /boot/*/"$KVER"/initrd; do
+         "/boot/$KVER/initrd" /boot/*/"$KVER"/initrd \
+         /boot/*/*/"$KVER"/initrd; do
     [ -f "$c" ] && INITRD="$c" && break
 done
 [ -n "$INITRD" ] || INITRD="/boot/initrd.img-$KVER"

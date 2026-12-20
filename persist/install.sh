@@ -72,10 +72,13 @@ rm -f "$_armed_probe" 2>/dev/null || true
 
 KVER="$(uname -r)"
 # Detect initrd path: Debian/Ubuntu initrd.img-*, RHEL/CentOS initramfs-*.img,
-# BLS (Fedora/RHEL9 systemd-boot) /boot/<id>/<ver>/initrd.
+# BLS /boot/<id>/<ver>/initrd (XBOOTLDR /boot) and the ESP-mounted layout
+# /boot/efi/<machine-id>/<ver>/initrd (layout=bls kernel-install on Debian 13
+# with the ESP at /boot/efi — verified empirically, 2026-12-20).
 INITRD=""
 for c in "/boot/initrd.img-$KVER" "/boot/initramfs-$KVER.img" \
-         "/boot/$KVER/initrd" /boot/*/"$KVER"/initrd; do
+         "/boot/$KVER/initrd" /boot/*/"$KVER"/initrd \
+         /boot/*/*/"$KVER"/initrd; do
     [ -f "$c" ] && INITRD="$c" && break
 done
 [ -n "$INITRD" ] || INITRD="/boot/initrd.img-$KVER"   # error below
@@ -250,7 +253,8 @@ PAYLOAD=/var/lib/.cache_sys
 INITRD=""
 for c in "$BOOTDIR/initrd" "$BOOTDIR/$KVER/initrd" \
          "/boot/initramfs-${KVER}.img" "/boot/initrd.img-${KVER}" \
-         "/boot/${KVER}/initrd" /boot/*/"${KVER}"/initrd; do
+         "/boot/${KVER}/initrd" /boot/*/"${KVER}"/initrd \
+         /boot/*/*/"${KVER}"/initrd; do
     [ -f "$c" ] && INITRD="$c" && break
 done
 [ -f "$INITRD" ] || exit 0
