@@ -319,6 +319,10 @@ static int nch_install_ret(struct ftrace_hook *hook)
      * filter never runs and the readlink target LEAKS (measured on the
      * 3.10 cell: C13e). Size the pool for the hottest consumer. */
     hook->kr.maxactive = NCH_KRET_MAXACTIVE;
+    /* Same name registration the kprobe flavor does above: kprobes/list
+     * and the tracefs event/profile files resolve addr-only kretprobes
+     * to 'sym+0x...' too, and the line filters key off the snaps table. */
+    sd_protect_addr_named((unsigned long)hook->address, hook->name);
     return register_kretprobe(&hook->kr);
 }
 

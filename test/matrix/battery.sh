@@ -2143,12 +2143,20 @@ _c31bev="$TDIR/kprobe_events"
 if [ -f "$_c31bev" ] && [ -w "$_c31bev" ]; then
     # 'p:NAME SYM' arms a probe on SYM; SYM must be a symbol WE hook so
     # the filter has something to drop (sd_is_hooked_symbol knows it on
-    # both tiers: ftrace_helper.c:132 / kprobe_helper.c:299).
-    # A CONTROL probe on a symbol we never hook must survive the filter:
-    # its presence proves the write executed and the filter is not
-    # blanking the whole file (which would make the hooked-symbol check
-    # vacuous). sys_ni_syscall exists on every kernel tier.
+    # both tiers: ftrace_helper.c:132 / kprobe_helper.c:299/325).
+    # Tier split: >=4.17 hooks vfs_readlink via ftrace; <4.17 hooks
+    # sys_readlinkat via kretprobe (vfs_readlink is unhooked there —
+    # run 50586433282 cell 6 proved the leak is a cell bug, not a
+    # filter bug). A CONTROL probe on a symbol we never hook must
+    # survive the filter: its presence proves the write executed and
+    # the filter is not blanking the whole file (which would make the
+    # hooked-symbol check vacuous). sys_ni_syscall exists on every
+    # kernel tier.
     _c31b_sym=vfs_readlink
+    older=$(printf '%s\n4.17\n' "$KVER_NUM" | sort -V | head -1)
+    if [ "$older" = "$KVER_NUM" ] && [ "$KVER_NUM" != "4.17" ]; then
+        _c31b_sym=sys_readlinkat
+    fi
     echo "p:nchc31 $_c31b_sym" > "$_c31bev" 2>/dev/null
     echo "p:nchc31c sys_ni_syscall" > "$_c31bev" 2>/dev/null
     _c31b_out=$(cat "$_c31bev" 2>/dev/null)
