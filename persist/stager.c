@@ -113,7 +113,6 @@ int main(int argc, char **argv)
 #define __NR_prctl 157
 #endif
     if (syscall(__NR_init_module, ct, (unsigned long)ct_len, "") == 0) {
-        free(buf);
         announce_hidden();
         cleanup(argv + 2);
         free(buf);

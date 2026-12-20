@@ -751,6 +751,31 @@ unlink/rename of hidden names) — three ftrace cells failed battery-before with
 
 Fast gate green on a3fc10e; matrix verdict recorded in the next entry.
 
+Round 27b (2026-12-20): matrix on ab9c0bd (run 50651410755) — 7/8 green
+(5.4/4.4/5.10/5.15/6.8/6.1/6.12), the round-26 Debian run-init panics gone;
+3.10 alone failed with `timeout waiting for guest reboot`.
+
+**Root cause: a double `free(buf)` I introduced in the stager's
+init_module success path.** The blob buffer is >128 KiB, so malloc backs it
+with mmap; the first free munmaps it, the second free reads the unmapped
+chunk header → SIGSEGV *after* the module was already loaded. Every cell
+showed it: 5.10/5.15/6.8/6.1/6.12 had the install-time stager die silently
+(`2>/dev/null` swallowed it, install printed "module will load on next
+boot" though the module WAS loaded) and the boot-2 initrd stager die after
+load — announce_hidden/cleanup never ran, artifacts survived, and only the
+initrd_hook's rm -f fallback kept those boots green. 4.4 was green because
+USE_SYSTEMD=1 never runs the install-time stager. 3.10 (kprobe tier) showed
+the segfault in serial at install AND in the dracut pre-pivot stager
+(pid 346, ip 0x409419, error 4), then the guest hard-froze at ~5.4 s
+uptime right after "Started D-Bus System Message Bus" — serial stops
+(artifact zip mtime = last write), SSH never returns, 180 boot_id probes ×
+~7 s = the 21-minute timeout. r26 3.10 serial (a3fc10e) boots to login with
+the same module skip lines, so the freeze is r27-specific; prime suspect is
+the stager's NEW prctl(PR_SET_NAME) auto-hide recording (pid+tgid +
+task_struct ref + socket scan) racing the segfault on the kprobe tier.
+Fix first: single free on both load paths (announce → cleanup → free).
+3.10 cell to be re-run on the fixed build; verdict lands in the next entry.
+
 Round 27 (2026-12-08): re-score after round 26 confirmed P1 and P2 closed, giving **8/10**. One residual of the same class remained: `nch_handle_opened()` denied `kcore`/`vmallocinfo` by basename alone, so `open_by_handle_at()` on an innocent `/tmp` file sharing the name returned `-ENOENT`. Fixed by requiring a procfs superblock, the identical rule the read side now uses — all three deny sites agree.
 
 The re-score also recorded, unfixed and correctly out of scope: `process_vm_readv` is not a bypass (no user process maps the module); `gcore` of a user process is denied while armed; a pre-armed `O_PATH` fd yields `ENOENT` on `dup(2)`. `is_blocked_proc_path` still string-tests `/proc/` for the open family, which only matters if `/proc` is bind-mounted elsewhere — noted, not reachable on the target.
