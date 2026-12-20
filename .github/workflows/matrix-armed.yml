@@ -25,8 +25,10 @@ name: armed-matrix
         description: "Git ref to test; empty uses the dispatched branch"
         type: string
         default: ""
-  schedule:
-    - cron: "17 2 * * 1"
+  # No weekly cron: there are no self-hosted runners online, so a scheduled
+  # run would sit "queued" forever (the Monday 17 2 * * 1 schedule was
+  # removed for exactly that reason). This workflow is dispatch/PR-label
+  # only; the hosted matrix is the always-on path.
   # No push trigger: no self-hosted runner is online, so a push run would sit
   # "queued" forever with only its prepare job visible (the "CI collapsed to
   # one job" report). The hosted matrix (matrix-armed-hosted.yml) is the
