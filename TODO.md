@@ -367,7 +367,7 @@ Open (tracked, not blockers):
   (15m42s); ci 50612234497 green.
 
 ## Residual leaks accepted
-exec/unlink existence oracle; fd/handle aliases; SELinux fake-enforce breadth; ia32 write-hook gap; C2 skipped in fresh-insmod cell; no armed 3.10/4.4/BLS cells; write-hook substitution limited to stdout/pipes; forged open_by_handle_at handle resolving to an innocent-named child of a hidden dir (no population — every child of a hidden dir is itself a hidden-named artifact).
+exec/unlink existence oracle; fd/handle aliases; SELinux fake-enforce breadth; ia32 write-hook gap; C2 skipped in fresh-insmod cell; no BLS/systemd-boot persist cell (3.10 and 4.4 cells armed since round 25); write-hook substitution limited to stdout/pipes; forged open_by_handle_at handle resolving to an innocent-named child of a hidden dir (no population — every child of a hidden dir is itself a hidden-named artifact).
 
 ## Round log
 - v9.13 → v9.16: see git history (openat2/renameat gates, ia32 parity, staging, C2 relay, boot-path work).
@@ -775,6 +775,17 @@ the stager's NEW prctl(PR_SET_NAME) auto-hide recording (pid+tgid +
 task_struct ref + socket scan) racing the segfault on the kprobe tier.
 Fix first: single free on both load paths (announce → cleanup → free).
 3.10 cell to be re-run on the fixed build; verdict lands in the next entry.
+
+**Verdict (r27c): freeze was segfault fallout, not the auto-hide path.** Fix
+committed as cf55c68 (single free; order announce → cleanup → free; dist/stager
+rebuilt, BuildID 89cc4660). The 3.10-only rerun (run 50657265073, suite=all)
+went green end to end: battery-before 79/0, install prints "[+] module loaded"
+(no more "will load on next boot"), e2e ALL_PASS, boot-2 dracut pre-pivot
+stager loads the module and completes with zero segfault lines in serial, and
+the guest boots to login (D-Bus → login, same shape as the r26 reference).
+battery-armed 79/0. The prctl auto-hide recording is exonerated: with the
+crash gone, the same recording path runs clean on the kprobe tier.
+Full-matrix rerun on cf55c68: run 50661347009 (8 cells, suite=all).
 
 Round 27 (2026-12-08): re-score after round 26 confirmed P1 and P2 closed, giving **8/10**. One residual of the same class remained: `nch_handle_opened()` denied `kcore`/`vmallocinfo` by basename alone, so `open_by_handle_at()` on an innocent `/tmp` file sharing the name returned `-ENOENT`. Fixed by requiring a procfs superblock, the identical rule the read side now uses — all three deny sites agree.
 
