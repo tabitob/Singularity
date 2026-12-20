@@ -28,11 +28,12 @@ This file is the loop's state machine: gates → loop → scoreboard → state �
 | Hygiene | build, docs, evidence chain | **10/10** round 6: 0 findings — audit 0 gaps, every evidence header matches its body, every TODO claim backed |
 | Stealth | hiding-decision correctness | **9/10** round 13 (T13Stealth, on the final tree; the earlier round-5 score predated 378 changed lines and was not evidence for it). 0 P0/P1/P2; 1 P3 (unlink_path_is_protected_at hardcodes unlocked=false). Open-family create gate verified consistent across all 8 x64+ia32 variants; hook register positions checked per ABI |
 
-## State — 2026-12-20 (main @ 3dd8ec2, CI-verified: run 50587331565)
+## State — 2026-12-20 (main @ dd2171f, CI-verified: runs 50590568790 + 50593061609)
 The v9.19 queue below is DONE: every item landed as reviewed commits and the
 armed-matrix-hosted battery runs green on all 8 hosted cells (3.10..6.12).
-Latest evidence: run 50587331565 (3dd8ec2) 9/9 jobs success — 3.10 59 pass,
-6.8/6.12 62 pass, 0 fail; covers the module changes in abd6162/1f0c7b4 too.
+Latest evidence: run 50590568790 (dd2171f) 7/8 success + cell-10 redispatch
+50593061609 green (4.4 infra flake) — 3.10 59-60 pass, 6.8/6.12 62-63 pass,
+0 fail; covers the module changes in abd6162/1f0c7b4/dd2171f.
 
 Done since the v9.19 plan (each commit in git history):
 - tracefs `+offset` symbol match generalized (kprobe_profile/kallsyms
@@ -63,6 +64,17 @@ Open (tracked, not blockers):
   (e499324). Evidence: run 50587331565 (3dd8ec2) 9/9 success; earlier
   3.10 C31b FAIL in run 50586433282 was a cell bug (vfs_readlink not
   hooked <4.17), not a filter bug.
+
+- Round 16 (2026-12-20): fdinfo channel closed for real. Battery C37
+  (cross-process /proc/<pid>/fdinfo/<fd>, forked child reader) caught the
+  seq_fdinfo_open hook reading the pid from the leaf's PARENT dentry —
+  which is the 'fdinfo' directory, so kstrtouint refused it and every
+  call fell through: the channel loop15 claimed to close had been open
+  on every kernel since. Fixed in dd2171f (grandparent dentry, ftrace +
+  kprobe backends; the kp denial rides nch_skip_enoent). Evidence: run
+  50590568790 (7/8 cells green; cell 10 4.4 hit a guest-reboot ssh
+  timeout in the update phase — infra flake, redispatch 50593061609
+  green: 60/0 battery, c2 ALL_PASS, update-armed PASS).
 
 ## Next stealth probes (one per round, measured not assumed)
 - `open_by_handle_at` from a saved handle into a hidden inode.
