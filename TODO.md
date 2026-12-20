@@ -28,7 +28,7 @@ This file is the loop's state machine: gates → loop → scoreboard → state �
 | Hygiene | build, docs, evidence chain | **10/10** round 6: 0 findings — audit 0 gaps, every evidence header matches its body, every TODO claim backed |
 | Stealth | hiding-decision correctness | **9/10** round 13 (T13Stealth, on the final tree; the earlier round-5 score predated 378 changed lines and was not evidence for it). 0 P0/P1/P2; 1 P3 (unlink_path_is_protected_at hardcodes unlocked=false). Open-family create gate verified consistent across all 8 x64+ia32 variants; hook register positions checked per ABI |
 
-## State — 2026-12-20 (main @ 11ad592 round 21: tcp sl renumbering verified green on all 8 cells)
+## State — 2026-12-20 (main @ ab4aa2c round 23: battery cleanup audit — recorded-pid kills only, hold-file bounded loader)
 The v9.19 queue below is DONE: every item landed as reviewed commits and the
 armed-matrix-hosted battery runs green on all 8 hosted cells (3.10..6.12).
 Latest evidence: run 50602786664 (4630549) all 8 cells green — CHECK_COUNT
@@ -303,15 +303,21 @@ Open (tracked, not blockers):
   no module-side mechanism.
 - BTF/taint/dmesg quiet after repeated load-unload.
 - Uninstall residue on the disarm path.
-- Battery cleanup vs hidden pids (round 23): hidden pids are un-killable
-  from userspace by design — getdents hides the /proc entry, the kill hook
-  returns -ESRCH, and the hidden /proc/net row defeats fuser — so cleanup
-  must not rely on pattern kills. Audit battery.sh: every spawned helper
-  already dies by recorded pid (HP/LPID/UXHPID/MPID/C26SRV/C26CTL/C27SRV);
-  drop the vestigial `pkill -f hp-listen` / `pkill -f sysrq_c2` lines (no
-  process carries those names), and bound hidden-loader lifetime
-  (--auto-cmd sleep ≤ its phase budget) so no hidden pid outlives its
-  phase.
+- [x] Battery cleanup vs hidden pids — CLOSED round 23 (ab4aa2c): hidden
+  pids are un-killable from userspace by design — getdents hides the
+  /proc entry, the kill hook returns -ESRCH, and the hidden /proc/net row
+  defeats fuser — so cleanup must not rely on pattern kills. Audit
+  battery.sh: every spawned helper already dies by recorded pid
+  (HP/LPID/UXHPID/MPID/C26SRV/C26CTL/C27SRV); removed all four vestigial
+  `pkill -f` sweeps (hp-listen/c27-listen/sysrq_c2 exist only in redirect
+  targets, not child cmdlines; the C8 c2_session sweep was the only
+  pattern that ever matched, and a fresh cell has no stale process for it
+  to hit). Hidden-loader lifetime: a fixed sleep races the C26 SysRq-T
+  dump — the loader could exit before the dump walks the table, making
+  the >=4.17 "hidden row absent" check vacuously pass. The loader now
+  loops on /tmp/c26_hold until the verdict removes it: bounded by the
+  check itself, never racing it. Matrix 50612234448 green on all 8 cells
+  (15m42s); ci 50612234497 green.
 
 ## Residual leaks accepted
 exec/unlink existence oracle; fd/handle aliases; SELinux fake-enforce breadth; ia32 write-hook gap; C2 skipped in fresh-insmod cell; no armed 3.10/4.4/BLS cells; write-hook substitution limited to stdout/pipes; forged open_by_handle_at handle resolving to an innocent-named child of a hidden dir (no population — every child of a hidden dir is itself a hidden-named artifact).
