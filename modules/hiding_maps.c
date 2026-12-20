@@ -144,80 +144,117 @@ static int hook_show_map_kp(struct pt_regs *regs)
     return should_hide_path_kern(p) ? NCH_HIDE_ZERO : 0;
 }
 
-/* Last-resort site for kernels where NEITHER show_map_vma nor show_map
- * resolves (Ubuntu 4.4: both kallsyms lookups returned -2 — matrix
- * 2533d64 cell 10 printed 'hook show_map_vma skipped (err -2)' AND
- * 'hook show_map skipped (err -2)' while C13d leaked). seq_pad is an
- * EXPORTED seq_file helper every seq .show calls at end-of-line; its
- * kprobe fires after the maps line is rendered, so the line is already
- * in the seq buffer. Filter: only act when the reader is a procfs
- * "maps" file; on a hidden-path match, rewind m->count to the start of
- * the offending line so seq_read never emits it. */
-static int hook_seq_pad_kp(struct pt_regs *regs)
+/* Tail-scan suppression for the <4.17 seq_file_path kretprobe below:
+ * the maps line just written ends at m->count (no trailing newline
+ * yet); find a hidden path fragment in that last line and rewind
+ * m->count to the line start so the reader never sees it. */
+static notrace void nch_maps_suppress_tail(struct seq_file *m)
 {
-    struct seq_file *m = (struct seq_file *)regs->di;
+    char *buf = m->buf;
+    int end, start, i, hit = -1;
+    char saved;
+
+    if (!buf || m->count <= 0 || m->size <= 0 || m->count >= m->size)
+        return;                 /* no spare byte for the pinned NUL: fail-open */
+    end = m->count;
+    start = end - 1;
+    while (start >= 0 && buf[start] != '\n')
+        start--;
+    start++;                    /* first char of the current line */
+    /* should_hide_path_kern strlen()s its argument, but the seq buffer
+     * is NOT NUL-terminated at m->count — stale bytes from earlier
+     * reads follow the live line, so an unbounded strlen matches or
+     * misses on garbage. Pin a temporary NUL at the line end for the
+     * duration of the match (restored before returning). */
+    saved = buf[end];
+    buf[end] = '\0';
+    for (i = start; i < end; i++) {
+        if (buf[i] == '/' && should_hide_path_kern(&buf[i])) {
+            hit = start;
+            break;
+        }
+    }
+    buf[end] = saved;
+    if (hit < 0)
+        return;
+    {
+        static bool nch_maps_sup_printed;
+
+        if (!READ_ONCE(nch_maps_sup_printed)) {
+            WRITE_ONCE(nch_maps_sup_printed, true);
+            pr_err("nch: maps tail suppress (count %d -> %d)\n",
+                   end, hit > 0 ? hit - 1 : 0);
+        }
+    }
+    /* Truncate the line: rewind count to the previous newline (or the
+     * buffer start). The pending seq_putc('\n') then closes a blank
+     * line, which every /proc/<pid>/maps parser skips. */
+    m->count = hit > 0 ? hit - 1 : 0;
+}
+
+/* <4.17 suppression site for kernels where NEITHER show_map_vma nor
+ * show_map resolves (Ubuntu 4.4: both kallsyms lookups returned -2 —
+ * matrix 2533d64 cell 10 printed 'hook show_map_vma skipped (err -2)'
+ * AND 'hook show_map skipped (err -2)' while C13d leaked).
+ *
+ * show_map_vma's file case renders the line as seq_printf(header) ->
+ * seq_pad(m, ' ') -> seq_file_path(m, file, "\n") -> seq_putc('\n')
+ * (verified in the v4.4.302 tree): the path bytes are committed INSIDE
+ * seq_path, so a probe on seq_pad fires before the path exists in the
+ * buffer at all (run 50570329720: probe tail ended 'fd:01 24430 ' with
+ * no path while C13d leaked). seq_file_path is EXPORT_SYMBOL'd
+ * (fs/seq_file.c — it cannot be inlined across TUs) and is exactly the
+ * call that commits the path bytes, so a kretprobe on it fires with the
+ * full line — header + pad + path — already in the buffer. */
+struct nch_sfp_data {
+    struct seq_file *m;
+};
+
+static notrace int nch_sfp_entry(struct kretprobe_instance *ri,
+                                 struct pt_regs *regs)
+{
+    struct nch_sfp_data *d = (struct nch_sfp_data *)ri->data;
+
+    d->m = (struct seq_file *)regs->di;
+    return 0;
+}
+
+static notrace int nch_sfp_ret(struct kretprobe_instance *ri,
+                               struct pt_regs *regs)
+{
+    struct nch_sfp_data *d = (struct nch_sfp_data *)ri->data;
+    struct seq_file *m = d->m;
     const char *name;
-    int i, line_start;
-    char *buf;
+    /* One-shot liveness probe: prove the kret fires on a maps reader
+     * and show the buffer tail it sees (diagnosis twin of the retired
+     * seq_pad probe). */
+    static bool nch_sfp_alive_printed;
 
     if (!m || !m->file || !m->file->f_path.dentry)
         return 0;
     name = m->file->f_path.dentry->d_name.name;
-    /* One-shot liveness probe: C13d still leaks on 4.4 with seq_pad
-     * resolved and nothing skipped (matrix 50562095176). Print the
-     * first seq_pad invocation's file name and buffer tail: if the
-     * name is never "maps", the hook fires but the file check misses;
-     * silence means seq_pad is inlined on 4.4 and never runs. */
-    {
-        static bool nch_seqpad_alive_printed;
-        if (!READ_ONCE(nch_seqpad_alive_printed)) {
-            WRITE_ONCE(nch_seqpad_alive_printed, true);
-            pr_err("nch: seq_pad alive (name %s count %d tail %.60s)\n",
-                   name ? name : "(null)",
-                   m->count,
-                   (m->buf && m->count > 0) ?
-                           m->buf + max_t(int, 0, m->count - 60) : "");
-        }
+    if (name && !READ_ONCE(nch_sfp_alive_printed) &&
+        strcmp(name, "maps") == 0) {
+        WRITE_ONCE(nch_sfp_alive_printed, true);
+        pr_err("nch: sfp alive (name %s count %d tail %.60s)\n",
+               name, m->count,
+               (m->buf && m->count > 0) ?
+                       m->buf + max_t(int, 0, m->count - 60) : "");
     }
     if (!name || strcmp(name, "maps") != 0)
         return 0;
-    buf = m->buf;
-    if (!buf || m->count <= 0 || m->size <= 0 || m->count > m->size)
-        return 0;
-    /* Walk the tail of the buffer for a hidden path fragment; the maps
-     * line just written ends at m->count. Only the LAST line can be the
-     * one show_map_vma just finished — earlier matches are older lines
-     * the per-line sites (or this same filter) already handled. */
-    {
-        int end = m->count;
-        int start = end - 1;
-        int hit = -1;
-
-        while (start >= 0 && buf[start] != '\n')
-            start--;
-        start++;                /* first char of the current line */
-        for (i = start; i < end; i++) {
-            if (buf[i] == '/' && i + 1 < end &&
-                should_hide_path_kern(&buf[i]) &&
-                i + 1 + strnlen(&buf[i + 1], end - i - 1) <= end) {
-                hit = start;
-                break;
-            }
-        }
-        if (hit < 0)
-            return 0;
-        /* Truncate the line: rewind count to the previous newline (or
-         * buffer start). The next .show overwrites from there. */
-        line_start = hit > 0 ? hit - 1 : 0; /* include the prior '\n' */
-        m->count = line_start;
-    }
+    nch_maps_suppress_tail(m);
     return 0;
 }
 
 static struct ftrace_hook hooks[] = {
     HOOK("show_map_vma", hook_show_map_vma_kp, NULL),
     HOOK("show_map", hook_show_map_kp, NULL),
-    HOOK("seq_pad", hook_seq_pad_kp, NULL),
+    /* seq_file_path does not exist before 3.11 (3.10 show_map_vma
+     * calls seq_path directly) — the row skips -ENOENT there, which is
+     * fine: 3.10 resolves show_map_vma and suppresses at the source. */
+    KHOOK_KRET("seq_file_path", nch_sfp_entry, nch_sfp_ret,
+               sizeof(struct nch_sfp_data)),
 };
 #endif
 
