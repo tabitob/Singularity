@@ -372,6 +372,26 @@ static unsigned long nch_resolve_310(struct ftrace_hook *hook)
         char syname[KSYM_NAME_LEN];
         scnprintf(syname, sizeof(syname), "sys32_%s", hook->name + 4);
         addr = (unsigned long)resolve_sym(syname);
+        if (addr) {
+            static bool nch_sys32_probe_printed;
+            if (!READ_ONCE(nch_sys32_probe_printed)) {
+                WRITE_ONCE(nch_sys32_probe_printed, true);
+                pr_err("nch: sys32 fallback %s -> sys32_%s %lx\n",
+                       hook->name, hook->name + 4, addr);
+            }
+        }
+    }
+    /* Resolve-miss probe: every sys_* row that falls off the end of
+     * every fallback prints once — the next triage sees exactly which
+     * spellings the kernel's kallsyms_lookup_name refuses, instead of
+     * inferring from 'skipped (err -2)'. */
+    if (!addr && strncmp(hook->name, "sys_", 4) == 0) {
+        static bool nch_miss_probe_printed;
+        if (!READ_ONCE(nch_miss_probe_printed)) {
+            WRITE_ONCE(nch_miss_probe_printed, true);
+            pr_err("nch: resolve miss %s (all spellings 0)\n",
+                   hook->name);
+        }
     }
     return addr;
 }
@@ -454,8 +474,20 @@ int fh_install_hooks_optional(struct ftrace_hook *hooks, size_t count)
             size_t j;
             bool dup = false;
 
+            /* Same KIND only: a kprobe and a kretprobe on one address
+             * are distinct probes (kretprobe carries its own instance
+             * pool), so a KHOOK_KRET row must not be dropped just
+             * because a KHOOK row on the same syscall installed first.
+             * That dedup-everything rule silently killed the <4.17
+             * O_CREAT inode-tracking kretprobes (sys_open/openat/creat
+             * share their address with the deny-side kpre rows), which
+             * is why the 3.10 regression-loop9 locks filter saw
+             * slot_hit=0 with no 'open kret slot add' line (run
+             * 50567496611). x64/ia32 kpre rows collapsing onto one
+             * address stay deduped — same kind. */
             for (j = 0; j < i; j++)
                 if (hooks[j].installed &&
+                    hooks[j].kind == hooks[i].kind &&
                     hooks[j].address == hooks[i].address)
                     dup = true;
             if (dup) {

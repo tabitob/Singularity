@@ -1584,6 +1584,14 @@ static notrace int nch_openat_add_entry(struct kretprobe_instance *ri,
     return 0;
 }
 
+/* do_sys_open(dfd=di, filename=si, flags=dx, mode=cx) — 3.10/4.4 both
+ * take the dfd first (sys_open passes AT_FDCWD, sys_openat passes the
+ * caller's dirfd): the SAME regs layout the sys_openat entry handler
+ * reads (path=si, flags=dx). It is the common funnel for sys_open/
+ * sys_openat/sys_creat on those trees, so one kret row here tracks
+ * O_CREAT for all three even if the per-syscall kret rows cannot
+ * coexist with their deny-side kpre rows on the same address. */
+
 static notrace int nch_creat_add_entry(struct kretprobe_instance *ri,
                                        struct pt_regs *regs)
 {
@@ -1892,6 +1900,8 @@ static struct ftrace_hook hooks[] = {
     HOOK("sys_mknod",           kpf_mknod,           &kp_mknod),
     HOOK("sys_mknodat",         kpf_mknodat,         &kp_mknodat),
     HOOK("sys_symlink",         kpf_symlink,         &kp_symlink),
+    KHOOK_KRET("do_sys_open",  nch_openat_add_entry, nch_open_add_ret,
+               sizeof(struct nch_open_kret_data)),
     KHOOK_KRET("sys_open",     nch_open_add_entry,   nch_open_add_ret,
                sizeof(struct nch_open_kret_data)),
     KHOOK_KRET("sys_openat",   nch_openat_add_entry, nch_open_add_ret,
