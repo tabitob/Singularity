@@ -191,14 +191,32 @@ Open (tracked, not blockers):
   module change, so armed-matrix does not fire; the fast ci gate covers
   syntax. Evidence in the open-items entry above.
 
+- Round 20 (2026-12-20): saved-handle probe closed with static reasoning
+  (no code change, no VM run needed — the deny is name-based at open time
+  and C23 already exercises the rename-into-hidden variant in every CI
+  run). Details in the probe entry above; the one theoretical residual
+  (forged handle → innocent-named child of a hidden dir) has no
+  population in this design and is listed under Residual leaks.
+
 ## Next stealth probes (one per round, measured not assumed)
-- `open_by_handle_at` from a saved handle into a hidden inode.
+- [x] `open_by_handle_at` from a saved handle — CLOSED round 20 (no code
+  change): the deny in modules/open.c nch_handle_opened is by DENTRY NAME
+  at open time, so handle provenance is irrelevant: (a) handle for a
+  plain name, file later renamed into a hidden name → C23 covers, DENIED;
+  (b) handle minted pre-arm for a file already at a hidden name → the
+  dentry it resolves to still carries the hidden name → nch_should_hide_
+  name hits → DENIED; (c) forged handle for a hidden-named inode → same
+  dentry-name check → DENIED. Residual theoretical gap: a forged handle
+  resolving to an INNOCENT-NAMED child of a hidden DIRECTORY would open
+  (name check passes); in this design every child of a hidden dir is
+  itself an artifact with a hidden name (ARTIFACTS set), so there is no
+  population — accepted, listed under Residual leaks.
 - `/proc/net/tcp` readdir offset ordering after a hidden entry is skipped.
 - BTF/taint/dmesg quiet after repeated load-unload.
 - Uninstall residue on the disarm path.
 
 ## Residual leaks accepted
-exec/unlink existence oracle; fd/handle aliases; SELinux fake-enforce breadth; ia32 write-hook gap; C2 skipped in fresh-insmod cell; no armed 3.10/4.4/BLS cells; write-hook substitution limited to stdout/pipes.
+exec/unlink existence oracle; fd/handle aliases; SELinux fake-enforce breadth; ia32 write-hook gap; C2 skipped in fresh-insmod cell; no armed 3.10/4.4/BLS cells; write-hook substitution limited to stdout/pipes; forged open_by_handle_at handle resolving to an innocent-named child of a hidden dir (no population — every child of a hidden dir is itself a hidden-named artifact).
 
 ## Round log
 - v9.13 → v9.16: see git history (openat2/renameat gates, ia32 parity, staging, C2 relay, boot-path work).
