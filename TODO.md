@@ -28,7 +28,7 @@ This file is the loop's state machine: gates → loop → scoreboard → state �
 | Hygiene | build, docs, evidence chain | **10/10** round 6: 0 findings — audit 0 gaps, every evidence header matches its body, every TODO claim backed |
 | Stealth | hiding-decision correctness | **9/10** round 13 (T13Stealth, on the final tree; the earlier round-5 score predated 378 changed lines and was not evidence for it). 0 P0/P1/P2; 1 P3 (unlink_path_is_protected_at hardcodes unlocked=false). Open-family create gate verified consistent across all 8 x64+ia32 variants; hook register positions checked per ABI |
 
-## State — 2026-12-20 (main @ e5ca59b round 18: persistence P2 fix; armed-matrix green run 50595982721)
+## State — 2026-12-20 (main @ 870a8f1 round 21: tcp sl renumbering fix; host build green, matrix pending push)
 The v9.19 queue below is DONE: every item landed as reviewed commits and the
 armed-matrix-hosted battery runs green on all 8 hosted cells (3.10..6.12).
 Latest evidence: run 50590568790 (dd2171f) 7/8 success + cell-10 redispatch
@@ -191,6 +191,19 @@ Open (tracked, not blockers):
   module change, so armed-matrix does not fire; the fast ci gate covers
   syntax. Evidence in the open-items entry above.
 
+- Round 21 (2026-12-20): /proc/net/tcp sl-contiguity probe found a real
+  residual — tcp4/tcp6_seq_show print st->num (iterator-side counter) as
+  the sl column, so a suppressed show left a 0,1,2,4 gap detectable by a
+  one-liner awk check. Fixed in modules/hiding_tcp.c: st->num-- in the
+  hide branch of hooked_tcp4_seq_show/hooked_tcp6_seq_show. Struct
+  tcp_iter_state verified public in <net/tcp.h> on ALL matrix kernels
+  (3.10/4.4/5.4/5.10/5.15/6.1/6.8/6.12), so no version guard. UDP/ping/
+  raw sl are bucket indices — gaps normal, untouched. battery C13 gained
+  the sl-contiguity assertion (validated against synthetic gapped,
+  synthetic contiguous, and real host /proc/net/tcp). Host build green
+  (hiding_tcp.o CC, .ko links, BTF emits; pre-existing section-mismatch
+  warning unrelated). VM battery not run locally: the change rides the
+  next armed-matrix run (fires on modules/ + test/ paths).
 - Round 20 (2026-12-20): saved-handle probe closed with static reasoning
   (no code change, no VM run needed — the deny is name-based at open time
   and C23 already exercises the rename-into-hidden variant in every CI
@@ -211,6 +224,24 @@ Open (tracked, not blockers):
   (name check passes); in this design every child of a hidden dir is
   itself an artifact with a hidden name (ARTIFACTS set), so there is no
   population — accepted, listed under Residual leaks.
+- [x] `/proc/net/tcp` sl contiguity — CLOSED round 21 (code fix 870a8f1):
+  tcp4/tcp6_seq_show print st->num (incremented by the ITERATOR —
+  listening_get_next/established_get_next on every kernel 3.10..6.12,
+  verified in per-version sources) as the sl column; a suppressed show
+  left a 0,1,2,4 gap — a one-liner awk contiguity check detects it.
+  Fix: st->num-- in the hide branch (modules/hiding_tcp.c); the
+  decrement persists across seq_read_iter refills and is re-baselined by
+  tcp_seek_last_pos's orig_num restore; multiple consecutive hidden
+  entries each cancel their own iterator increment, so the first visible
+  entry after K hidden ones prints the sl the first hidden would have
+  had. tcp_iter_state is public in <net/tcp.h> on ALL matrix kernels
+  (3.10:1525, 4.4:1644, 5.4:1887, 6.12:2210) — no version guard needed.
+  UDP/ping/raw sl columns are hash-BUCKET indices (udp4_format_sock /
+  ping_v4_format_sock / raw_sock_seq_show take bucket) — gaps are normal
+  on unpatched systems, so no equivalent change there and no oracle
+  introduced. battery C13 now asserts sl contiguity while a hidden entry
+  exists. Residual: the readdir offset ordering probe (below) is the
+  related-but-distinct directory-listing case and stays open.
 - `/proc/net/tcp` readdir offset ordering after a hidden entry is skipped.
 - BTF/taint/dmesg quiet after repeated load-unload.
 - Uninstall residue on the disarm path.
