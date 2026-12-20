@@ -73,22 +73,6 @@ notrace static bool mod_tree_remove_self(void)
             r0 = &mod_tree_ptr->tree[0];
             r1 = &mod_tree_ptr->tree[1];
 
-            /* One-shot diagnostic (C22 686a55e cell 9): per-type node
-             * state before and after the erase. 'gone' after erase
-             * means the node was unlinked; 'still-linked' means the
-             * guard refused (stale node) and mod_find keeps a path
-             * through us. Also print the tree root before, so a
-             * corrupted-shape tree is visible. */
-            {
-                static bool nch_mtdiag_printed;
-                if (!READ_ONCE(nch_mtdiag_printed)) {
-                    WRITE_ONCE(nch_mtdiag_printed, true);
-                    pr_err("nch: mtdiag type %d size %u pre n0pc=%lx n1pc=%lx root0=%px root1=%px\n",
-                           t, mod->mem[t].size, n0->__rb_parent_color,
-                           n1->__rb_parent_color, r0->rb_node, r1->rb_node);
-                }
-            }
-
             /* latch_tree_erase protocol: bump seq, erase [0],
              * bump seq, erase [1]. */
             raw_write_seqcount_latch(&mod_tree_ptr->seq);
@@ -97,15 +81,6 @@ notrace static bool mod_tree_remove_self(void)
             raw_write_seqcount_latch(&mod_tree_ptr->seq);
             if (n1->__rb_parent_color != 0 || r1->rb_node == n1)
                 rb_erase(n1, r1);
-            {
-                static bool nch_mtdiag2_printed;
-                if (!READ_ONCE(nch_mtdiag2_printed)) {
-                    WRITE_ONCE(nch_mtdiag2_printed, true);
-                    pr_err("nch: mtdiag2 type %d post n0pc=%lx n1pc=%lx root0=%px\n",
-                           t, n0->__rb_parent_color, n1->__rb_parent_color,
-                           r0->rb_node);
-                }
-            }
         }
     }
 #elif defined(NCH_HAVE_CORE_LAYOUT)
