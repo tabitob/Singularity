@@ -1185,6 +1185,11 @@ if [ -f "$_OBS" ] && command -v python3 >/dev/null; then
         else
             bad "selfdefense: unrelated lookup broken ($_sdlog)"
         fi
+        # kallsyms ground truth is diagnostic output, not an assertion:
+        # _sdlog keeps only the last 8 OBS lines, so print the full dump
+        # here where it lands in the job log (the 4.4 console does not
+        # echo pr_info to the serial log at all).
+        sudo -n dmesg | grep 'OBS: kallsyms' || true
         _tmods=$(echo "$_sdlog" | sed -n 's/.*modules=\([0-9]*\).*/\1/p' | tail -1)
         if echo "$_sdlog" | grep -q 'tree=<absent>'; then
             if [ "${_tmods:-0}" -ge 1 ]; then

@@ -37,6 +37,11 @@ static int __init pinit(void)
             "sys_open", "SyS_open", "sys_openat", "SyS_openat",
             "sys_stat64", "SyS_stat64", "compat_sys_fstatat64",
             "SyS_compat_fstatat64", "sys_fstatat64",
+            /* ia32 stat64 family spellings seen across 3.10/4.4 trees */
+            "sys32_stat64", "sys32_lstat64", "sys32_fstatat64",
+            "compat_sys_stat64", "SyS_compat_stat64",
+            "sys_ia32_stat64", "ia32_sys_stat64", "sys_newstat",
+            "compat_sys_newstat", "compat_sys_newfstatat",
         };
         size_t i;
 

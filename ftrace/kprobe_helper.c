@@ -328,13 +328,20 @@ static unsigned long nch_resolve_310(struct ftrace_hook *hook)
     if (addr)
         return addr;
     /* <4.17 fallback: __x64_sys_openat -> sys_openat (no wrappers).
-     * Strip the "__x64_"/"__ia32_"/"__ia32_compat_" prefix, keep "sys_*". */
+     * Strip the "__x64_" (6 chars), "__ia32_" (7 chars) or
+     * "__ia32_compat_" (14 chars) prefix, keep "sys_*".
+     * NOTE: the lengths must be exact — "__x64_" is 6, not 7: comparing
+     * 7 bytes against the NUL-terminated literal compared 's' against
+     * '\0' and never matched, so EVERY __x64_sys_* row skipped with
+     * -ENOENT on 3.10/4.4 (observer kallsyms dump, matrix 50557647736:
+     * sys_prctl/sys_read/sys_recvmsg all present in kallsyms yet the
+     * hook rows could not strip the __x64_ prefix). */
     if (strncmp(hook->name, "__ia32_compat_", 14) == 0)
         addr = (unsigned long)resolve_sym(hook->name + 14);
-    else if (strncmp(hook->name, "__x64_", 7) == 0)
+    else if (strncmp(hook->name, "__x64_", 6) == 0)
+        addr = (unsigned long)resolve_sym(hook->name + 6);
+    else if (strncmp(hook->name, "__ia32_", 7) == 0)
         addr = (unsigned long)resolve_sym(hook->name + 7);
-    else if (strncmp(hook->name, "__ia32_", 8) == 0)
-        addr = (unsigned long)resolve_sym(hook->name + 8);
     if (addr)
         return addr;
     /* Second fallback (matrix 50553210962 cells 6+10): on 3.10/4.4 the
@@ -346,14 +353,12 @@ static unsigned long nch_resolve_310(struct ftrace_hook *hook)
      * keeps its SyS_compat_* alias too. */
     {
         const char *sysname = NULL;
-
         if (strncmp(hook->name, "sys_", 4) == 0)
             sysname = hook->name;
         else if (strncmp(hook->name, "compat_sys_", 11) == 0)
-            sysname = hook->name + 8; /* "sys_compat_..." */
+            sysname = hook->name + 4; /* "compat_..." -> SyS_compat_... */
         if (sysname) {
             char syname[KSYM_NAME_LEN];
-
             scnprintf(syname, sizeof(syname), "SyS_%s", sysname + 4);
             addr = (unsigned long)resolve_sym(syname);
         }
