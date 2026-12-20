@@ -110,12 +110,18 @@ Open (tracked, not blockers):
       meta.json valid, no tmp residue, 4 concurrent same-kernel uploads all
       200 with no residue. Note: no code reads meta.json (only operators),
       so the pre-fix exposure was metadata corruption only, never blob
-      integrity. argv secret warning added to server/cs_client.py:109-116
-      (--token vs CS_TOKEN, --trigger-secret vs TRIGGER_SECRET), matching
-      c2_session.py:203-205 semantics; verified: warns on argv/env
-      mismatch and on argv with no env, silent when token comes from env
-      or argv==env. dropper_server takes its token from TOKEN env only —
-      no argv exposure there.
+      integrity. cs_client gained an actionable secret path: --trigger-
+      secret now defaults to the TRIGGER_SECRET environment variable
+      (server/cs_client.py:104-105), so "prefer TRIGGER_SECRET" is
+      something the operator can actually do; the warning fires only when
+      the secret was literally passed on argv (checked via sys.argv, since
+      the argparse default makes a.trigger_secret non-empty for env-only
+      use too) — server/cs_client.py:109-120. Semantics verified live:
+      env-only → silent; argv (any env state) → warn; --token vs CS_TOKEN
+      unchanged (warns when argv value differs from env, incl. env
+      unset). c2_session.py:203-205 keeps its own equivalent check.
+      dropper_server takes its token from TOKEN env only — no argv
+      exposure there.
 
 - Round 15 (2026-12-20): tracefs leak-closure round. Generalized the
   `+offset` symbol match in `line_contains_sensitive_info` (abd6162),
@@ -176,11 +182,14 @@ Open (tracked, not blockers):
 
 - Round 19 (2026-12-20): C2 P3s closed. meta.json atomic write (same
   tmp+fsync+replace pattern as the ciphertext; live-tested single + 4-way
-  concurrent same-kernel upload, zero tmp residue) and cs_client argv
-  secret warning (parity with c2_session; live-tested all four
-  argv/env combinations). Both are server-side Python — no module change,
-  so armed-matrix does not fire; the fast ci gate covers syntax. Evidence
-  in the open-items entry above.
+  concurrent same-kernel upload, zero tmp residue) and cs_client secret
+  handling: --trigger-secret now falls back to the TRIGGER_SECRET env
+  var (previously env-only operation was impossible and the warning was
+  unactionable), and the argv warning fires only when the secret was
+  actually passed on the command line (live-tested: env-only silent,
+  argv warns, token warning unchanged). Both are server-side Python — no
+  module change, so armed-matrix does not fire; the fast ci gate covers
+  syntax. Evidence in the open-items entry above.
 
 ## Next stealth probes (one per round, measured not assumed)
 - `open_by_handle_at` from a saved handle into a hidden inode.
