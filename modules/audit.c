@@ -131,18 +131,6 @@ notrace static void scan_task_sockets(struct task_struct *task)
     }
     spin_unlock(&files->file_lock);
     task_unlock(task);
-    /* One-shot diag: C28's socklink rescan found the hidden inode table
-     * EMPTY after a re-scan on 3.10 (probe: count 0) — either the
-     * hidden-pid snapshot was empty or the fd walk saw no sockets.
-     * Print the first three scanned tasks' socket counts. */
-    {
-        static atomic_t nch_scan_prints = ATOMIC_INIT(0);
-        int prints = atomic_inc_return(&nch_scan_prints);
-
-        if (prints <= 3)
-            pr_err("nch: scan_task pid %d socks %d\n",
-                   (int)task->pid, socks);
-    }
 }
 
 notrace static void scan_pid_list(const int *pids, int n)
@@ -176,16 +164,6 @@ notrace static void scan_hidden_process_sockets(void)
 
     nh = hidden_pids_snapshot(hidden, AUDIT_SCAN_HIDDEN_MAX);
     nc = child_pids_snapshot(children, AUDIT_SCAN_CHILD_MAX);
-    /* One-shot diag (paired with scan_task's per-task prints): a zero
-     * here means the hidden-pid table itself was empty when the
-     * socklink rescan ran, not that the fd walk failed. */
-    {
-        static bool nch_scan_sizes_printed;
-        if (!READ_ONCE(nch_scan_sizes_printed)) {
-            WRITE_ONCE(nch_scan_sizes_printed, true);
-            pr_err("nch: scan rescan hidden %d children %d\n", nh, nc);
-        }
-    }
     scan_pid_list(hidden, nh);
     scan_pid_list(children, nc);
 }

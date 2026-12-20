@@ -1856,7 +1856,6 @@ case "$_c36out" in
 esac
 
 echo "=== C35: /proc/net/netlink hides hidden-socket rows ==="
-echo "=== C35: /proc/net/netlink hides hidden-socket rows ==="
 # A hidden process with a netlink socket (route monitor, uevent
 # listener) leaks a row (portid, inode, uid) in /proc/net/netlink.
 # The netlink_seq_show filter must drop the hidden row and keep a

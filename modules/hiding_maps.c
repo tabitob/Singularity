@@ -86,13 +86,6 @@ static int hook_show_map_vma_kp(struct pt_regs *regs)
     struct file *f;
     char *buf;
     char *p;
-    /* One-shot liveness probe: C13d still leaks on 4.4 with the kprobe
-     * registered and nothing skipped. Print once on the first mapped
-     * file seen: 'maps kprobe alive (path ...)' proves the probe fires
-     * and the filter decision missed; silence means the site never
-     * fires (inlined/unused symbol) despite resolving. */
-    static bool nch_maps_alive_printed;
-    static DEFINE_SPINLOCK(nch_maps_alive_lock);
 
     if (!vma)
         return 0;
@@ -104,16 +97,6 @@ static int hook_show_map_vma_kp(struct pt_regs *regs)
     p = d_path(&f->f_path, buf, NCH_MAPS_PATH_BUF);
     if (IS_ERR(p))
         return 0;               /* fail-open: let the line print */
-    if (!READ_ONCE(nch_maps_alive_printed)) {
-        unsigned long flags;
-
-        spin_lock_irqsave(&nch_maps_alive_lock, flags);
-        if (!nch_maps_alive_printed) {
-            nch_maps_alive_printed = true;
-            pr_err("nch: maps kprobe alive (path %s)\n", p);
-        }
-        spin_unlock_irqrestore(&nch_maps_alive_lock, flags);
-    }
     return should_hide_path_kern(p) ? NCH_HIDE_ZERO : 0;
 }
 
@@ -177,15 +160,6 @@ static notrace void nch_maps_suppress_tail(struct seq_file *m)
     buf[end] = saved;
     if (hit < 0)
         return;
-    {
-        static bool nch_maps_sup_printed;
-
-        if (!READ_ONCE(nch_maps_sup_printed)) {
-            WRITE_ONCE(nch_maps_sup_printed, true);
-            pr_err("nch: maps tail suppress (count %d -> %d)\n",
-                   end, hit > 0 ? hit - 1 : 0);
-        }
-    }
     /* Truncate the line: rewind count to the previous newline (or the
      * buffer start). The pending seq_putc('\n') then closes a blank
      * line, which every /proc/<pid>/maps parser skips. */

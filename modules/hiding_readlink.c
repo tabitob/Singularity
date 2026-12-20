@@ -33,20 +33,6 @@ static notrace bool is_hidden_socket_link(const char *buf)
      * socket:[..] miss (readlink of a socket fd is rare) so an
      * SCM_RIGHTS-passed fd cannot leak through a fresh inode. */
     nch_scan_hidden_process_sockets();
-    /* One-shot miss probe: C28 leaks on 3.10/4.4 even with the
-     * sys_readlinkat kretprobe alive. Print the inode, the post-rescan
-     * verdict and the table size so the next run separates 'rescan
-     * found nothing' from 'rescan found it but the table lookup still
-     * misses'. */
-    {
-        static bool nch_sl_miss_printed;
-        if (!READ_ONCE(nch_sl_miss_printed)) {
-            WRITE_ONCE(nch_sl_miss_printed, true);
-            pr_err("nch: socklink miss (ino %lu hit %d count %d)\n",
-                   ino, is_inode_hidden(ino),
-                   hidden_socket_inode_count());
-        }
-    }
     return is_inode_hidden(ino);
 }
 
@@ -153,17 +139,6 @@ static int nch_rl_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
     long ret = (long)regs->ax;
     char *buf;
     long copied;
-    /* One-shot liveness probe: C13e/C28 still leak on 4.4 with the
-     * kretprobe registered and nothing skipped. Print once on the first
-     * successful readlink return: 'readlink kretprobe alive' proves the
-     * probe fires and the filter logic missed; silence means the probe
-     * never fires despite registering. */
-    static bool nch_rl_alive_printed;
-    if (!READ_ONCE(nch_rl_alive_printed)) {
-        WRITE_ONCE(nch_rl_alive_printed, true);
-        pr_err("nch: readlink kretprobe alive (ret %ld buf %px siz %d)\n",
-               ret, d->buffer, d->bufsiz);
-    }
 
     if (ret <= 0 || !d->buffer || d->bufsiz <= 0)
         return 0;
@@ -176,32 +151,6 @@ static int nch_rl_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
     if (copied <= 0)
         return 0;               /* fault: fail-open */
     buf[copied] = '\0';
-    /* Sample probe: print the first 5 successful readlink targets so a
-     * run where C13e/C28 still leak shows whether the fd/socket links
-     * ever reach this handler (4.4: they did not via sys_readlinkat
-     * alone — matrix 50562095176). */
-    {
-        static atomic_t nch_rl_samples = ATOMIC_INIT(0);
-        int samples = atomic_inc_return(&nch_rl_samples);
-
-        if (samples <= 5)
-            pr_err("nch: readlink sample %d (%s)\n", samples, buf);
-    }
-    /* Hide-hit probe (replaces the one-shot sample): C13e leaks on 4.4
-     * with the kretprobe alive and the filter verdict on a normal path
-     * already proven (sample "…/devices/virtual/dmi/id hide 0"). Print
-     * EVERY should_hide_path_kern hit (max 3) — if C13e still leaks
-     * while these lines appear, the regs->ax write in the 4.4 kretprobe
-     * trampoline is not reaching the caller and the suppression needs a
-     * different mechanism. */
-    if (should_hide_path_kern(buf)) {
-        static atomic_t nch_rl_hits = ATOMIC_INIT(0);
-        int hits = atomic_inc_return(&nch_rl_hits);
-
-        if (hits <= 3)
-            pr_err("nch: readlink hide hit %d (%s) -> ax -ENOENT\n",
-                   hits, buf);
-    }
     if (should_hide_path_kern(buf) || is_hidden_socket_link(buf))
         /* regs_set_return_value() absent on 3.10/4.4 — write x86_64's
          * return register directly (kretprobe handlers are x86_64-only
