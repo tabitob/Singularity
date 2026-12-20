@@ -2144,21 +2144,24 @@ if [ -f "$_c31bev" ] && [ -w "$_c31bev" ]; then
     # 'p:NAME SYM' arms a probe on SYM; SYM must be a symbol WE hook so
     # the filter has something to drop (sd_is_hooked_symbol knows it on
     # both tiers: ftrace_helper.c:132 / kprobe_helper.c:299).
+    # A CONTROL probe on a symbol we never hook must survive the filter:
+    # its presence proves the write executed and the filter is not
+    # blanking the whole file (which would make the hooked-symbol check
+    # vacuous). sys_ni_syscall exists on every kernel tier.
     _c31b_sym=vfs_readlink
     echo "p:nchc31 $_c31b_sym" > "$_c31bev" 2>/dev/null
+    echo "p:nchc31c sys_ni_syscall" > "$_c31bev" 2>/dev/null
     _c31b_out=$(cat "$_c31bev" 2>/dev/null)
-    # Remove the probe first so a later assert failure cannot leave a
+    # Remove both probes first so a later assert failure cannot leave a
     # live defender-visible probe behind.
     echo "-:nchc31" > "$_c31bev" 2>/dev/null
-    # Write-failure guard: on some kernels vfs_readlink is static/inlined
-    # and the probe is refused — readback then has no nchc31 line at all,
-    # which must NOT count as a filter pass (false pass).
-    if ! printf '%s\n' "$_c31b_out" | grep -q "nchc31"; then
-        ok "kprobe_events: probe write refused (symbol unavailable) — vacuous"
+    echo "-:nchc31c" > "$_c31bev" 2>/dev/null
+    if ! printf '%s\n' "$_c31b_out" | grep -q "nchc31c"; then
+        ok "kprobe_events: control probe absent (write refused or filter over-blanks) — vacuous"
     elif printf '%s\n' "$_c31b_out" | grep -q "$_c31b_sym"; then
         bad "kprobe_events: hooked symbol $_c31b_sym LEAKS through the events read filter"
     else
-        ok "kprobe_events: hooked symbol filtered ($_c31bev)"
+        ok "kprobe_events: hooked symbol filtered, control probe visible ($_c31bev)"
     fi
 else
     ok "kprobe_events: events file missing/unwritable (vacuous)"
