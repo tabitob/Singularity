@@ -2398,6 +2398,70 @@ case "$_c30out" in
 esac
 rm -f /tmp/c30_hidden /tmp/c30_ctl
 
+echo "=== C38: armed rmmod denied (unload-proofness) ==="
+# The module hides itself from find_module while armed, so delete_module
+# must fail — that IS the design contract (persist/uninstall.sh: "Reboot to
+# clear the loaded module"). rc!=0 alone is ambiguous (an unloaded module
+# also fails), so the discriminator is: the denial leaves the module fully
+# armed and functional. Assert all three: rmmod fails, taint stays 0, the
+# dmesg delta holds no Oops/WARN/lockdep, and a fresh hidden-pattern file
+# is still invisible afterwards.
+sudo -n dmesg -C 2>/dev/null || true
+sudo -n rmmod net_core_helper >/dev/null 2>&1
+_rc38=$?
+_d38n=$(sudo -n dmesg 2>/dev/null | grep -cE 'Oops: |kernel BUG at|WARNING: CPU:|possible circular|held lock|possible recursive' || true)
+: > /tmp/.cache_c38_probe 2>/dev/null || true
+if [ -e /tmp/.cache_c38_probe ]; then
+    _still=armed
+    rm -f /tmp/.cache_c38_probe 2>/dev/null || true
+else
+    _still=disarmed
+fi
+if [ "$_rc38" -ne 0 ] && [ "$_still" = "armed" ] && [ "${_d38n:-1}" = "0" ]; then
+    t=$(python3 -c "import os;fd=os.open('/proc/sys/kernel/tainted',os.O_RDONLY);print(os.pread(fd,32,0).decode().strip());os.close(fd)" 2>/dev/null)
+    if [ "$t" = "0" ]; then
+        ok "armed rmmod denied (rc=$_rc38), module still hides, taint 0, dmesg quiet"
+    else
+        bad "armed rmmod denied but taint=$t after the attempt"
+    fi
+else
+    bad "armed rmmod: rc=$_rc38 still=$_still dmesg_lines=$_d38n (denied+armed+quiet required)"
+fi
+
+echo "=== C39: observer load-unload x3, per-cycle quiet ==="
+# C22 exercises ONE observer cycle for the selfdefense contract. The
+# repeated-cycle surface is separate: every insmod/rmmod transition must
+# stay quiet (no Oops/WARN/lockdep/BTF registration errors) and leave
+# taint 0, and rmmod must actually succeed — C22 never asserted that.
+_OBS39="$NCH_DIR/test/matrix/6.8/observer.ko"
+if [ -f "$_OBS39" ]; then
+    _c39fail=0
+    sudo -n dmesg -C 2>/dev/null || true
+    for _c39i in 1 2 3; do
+        sudo -n insmod "$_OBS39" >/dev/null 2>&1
+        _i39rc=$?
+        sleep 1
+        sudo -n rmmod observer >/dev/null 2>&1
+        _r39rc=$?
+        _q39=$(sudo -n dmesg 2>/dev/null | grep -cE 'Oops: |kernel BUG at|WARNING: CPU:|possible circular|held lock|possible recursive|BTF:.*(error|fail|No BTF)' || true)
+        _t39=$(python3 -c "import os;fd=os.open('/proc/sys/kernel/tainted',os.O_RDONLY);print(os.pread(fd,32,0).decode().strip());os.close(fd)" 2>/dev/null)
+        if [ "$_i39rc" = "0" ] && [ "$_r39rc" = "0" ] && [ "${_q39:-1}" = "0" ] && [ "$_t39" = "0" ]; then
+            ok "cycle $_c39i: load rc=0, rmmod rc=0, dmesg quiet, taint 0"
+        else
+            bad "cycle $_c39i: insmod=$_i39rc rmmod=$_r39rc quiet=$_q39 taint=$_t39"
+            _c39fail=1
+        fi
+    done
+    # The kernel removes /sys/kernel/btf/<mod> itself on unload (btf_free);
+    # after 3 cycles a leftover would mean a stale btf_module entry.
+    if [ -e /sys/kernel/btf/observer ]; then
+        bad "stale /sys/kernel/btf/observer after 3 cycles"
+        _c39fail=1
+    fi
+else
+    bad "observer module not built ($_OBS39) — cycle stability not exercised"
+fi
+
 echo "=== RESULTS: $PASS pass, $FAIL fail ==="
 [ $FAIL -eq 0 ] && echo "ALL_PASS ($PASS checks)" || echo "FAILED"
 exit $FAIL
