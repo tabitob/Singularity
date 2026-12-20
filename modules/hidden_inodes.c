@@ -483,14 +483,13 @@ static notrace bool nch_lock_owner_hidden(struct file_lock *fl)
 #define nch_fl_from_link(v)                                                  \
     container_of(v, struct file_lock, fl_link)
 #else
-/* 3.x/4.4 still use list_head: locks_seq_next returns the OWNER pointer
- * itself (list_entry(v, struct file_lock, fl_list)) — container_of on
- * it walked back past the fl_link/fl_list member and read garbage
- * offsets, which is why the loop9 F-2 inode crossref leaked the hidden
- * lock row on 3.10/4.4 while the pid check (C30) happened to pass when
- * fl_list sits at offset 0. */
+/* 3.x/4.4 also hand locks_show the &fl->fl_link MEMBER pointer (same
+ * hlist_entry conversion as 4.9+): run bcf0c6b's passthrough failed the
+ * C30 owner-pid check (fl_pid read off the member offset), while
+ * container_of passed C30 on d66181e/445e72f. The regression-loop9
+ * inode leak on 3.10 has a different cause — one-shot probe below. */
 #define nch_fl_from_link(v)                                                  \
-    ((struct file_lock *)(v))
+    container_of(v, struct file_lock, fl_link)
 #endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4,17,0)
@@ -522,6 +521,21 @@ static notrace int hook_locks_show_kp(struct pt_regs *regs)
     if (fl && nch_fl_file(fl)) {
         struct inode *inode = file_inode(nch_fl_file(fl));
 
+        /* One-shot verdict probe (3.10 regression-loop9 leak): print
+         * which half of the filter misses — slot hit or dentry alias. */
+        {
+            static bool nch_locks_probe_printed;
+            if (!READ_ONCE(nch_locks_probe_printed) &&
+                !nch_hidden_ino_hit_verified(inode)) {
+                WRITE_ONCE(nch_locks_probe_printed, true);
+                pr_err("nch: locks probe v=%p fl=%p file=%p pid=%d ino %lu dev %x slot_hit=%d\n",
+                       (void *)regs->si, (void *)fl,
+                       (void *)nch_fl_file(fl), (int)nch_fl_pid(fl),
+                       inode->i_ino, inode->i_sb ?
+                               (unsigned)inode->i_sb->s_dev : 0,
+                       nch_hidden_ino_hit(inode) ? 1 : 0);
+            }
+        }
         if (nch_hidden_ino_hit_verified(inode))
             return NCH_HIDE_ZERO;
     }

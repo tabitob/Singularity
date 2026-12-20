@@ -1601,8 +1601,18 @@ static notrace int nch_open_add_ret(struct kretprobe_instance *ri,
     struct nch_open_kret_data *d = (struct nch_open_kret_data *)ri->data;
     long ret = (long)regs->ax;
 
-    if (d->hide && ret >= 0)
+    if (d->hide && ret >= 0) {
+        /* One-shot slot-add probe (3.10 regression-loop9): prove the
+         * O_CREAT kretprobe tier really lands the inode in the slots. */
+        {
+            static bool nch_slot_probe_printed;
+            if (!READ_ONCE(nch_slot_probe_printed)) {
+                WRITE_ONCE(nch_slot_probe_printed, true);
+                pr_err("nch: open kret slot add fd=%d\n", (int)ret);
+            }
+        }
         nch_hidden_ino_add_fd((int)ret);
+    }
     return 0;
 }
 
