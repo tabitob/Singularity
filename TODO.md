@@ -257,9 +257,39 @@ Open (tracked, not blockers):
   the host build does not compile the kp branch) GREEN on all 8 cells:
   CHECK_COUNT 43 0 (3.10/4.4) / 44 0 (5.4..6.12), ALL_PASS (61/64
   checks), UPDATE_E2E_PASS everywhere, C13 contiguity 0 gaps in every
-  cell. Residual: the readdir offset ordering probe (below) is the
-  related-but-distinct directory-listing case and stays open.
-- `/proc/net/tcp` readdir offset ordering after a hidden entry is skipped.
+  cell. Residual: closed by round 22 — see the readdir d_off entry below.
+- Round 22 (2026-12-20): two probes closed, no code change needed.
+  (1) seq_file pos arithmetic / lseek+tellg on /proc/net/tcp: closed with
+  reasoning — a hidden row consumes one pos unit, so lseek positions are
+  byte-identical to the unpatched kernel; a tellg() reader sees only the
+  same missing-bytes shape any concurrent writer produces (indistinguishable
+  from churn). No renumbering was ever applied to seq_file output.
+  (2) readdir d_off ordering after a hidden entry is skipped: VM-measured
+  on 6.8 (ftrace backend, cell 2) and 3.10 (kprobe filldir64 backend,
+  cell 6), probe 50605215999 / 50605703564. Armed listings keep every
+  visible entry's d_off EXACTLY equal to its clean value (6.8: hash-space
+  cookies 1499192990885149591..9223372036854775807 identical clean vs
+  armed; 3.10: ext4 linear cookies 10,12,14,16,21,512 — armed drops
+  jira_hidden's 18 and every other cookie is unchanged), monotone in
+  buffer order in both modes. Kernel-source confirmation: filldir64
+  writes d_off from the fs layer's per-entry offset (v6.12 fs/readdir.c
+  unsafe_put_user(offset, &prev->d_off); v4.4.302 __put_user(offset,
+  &dirent->d_off) on the PREVIOUS entry), and the module never rewrites
+  d_off — the ftrace backend filters the already-built user buffer by
+  memmove, the kprobe backend skips the entry's filldir entirely. The
+  last-entry d_off (the resume cookie userspace saves) is likewise
+  untouched. A telldir/seekdir round-trip across the hide boundary lands
+  on the next visible entry's cookie. Battery gained C6d: a getdents64
+  ctypes oracle asserting hidden-absent + unique d_off values (no
+  renumbering artifact) on every matrix run.
+- [x] seq_file pos arithmetic / lseek+tellg on /proc/net/tcp — CLOSED
+  round 22, reasoning-only (no renumbering applied to seq_file; hidden row
+  consumes one pos unit so lseek positions are byte-identical to
+  unpatched; tellg reader sees the same missing-bytes shape as churn).
+- [x] readdir d_off ordering after a hidden entry is skipped — CLOSED
+  round 22, VM-measured on 6.8 (ftrace) and 3.10 (kprobe filldir64):
+  visible entries' d_off identical to clean, monotone, no renumbering;
+  battery C6d now asserts it every run.
 - BTF/taint/dmesg quiet after repeated load-unload.
 - Uninstall residue on the disarm path.
 

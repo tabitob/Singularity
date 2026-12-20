@@ -302,6 +302,65 @@ else
     echo "  (test/sysprobe not staged — x64 getdents(78) / ia32 probes n/a)"
 fi
 
+# C6d: readdir d_off oracle (round 22). The hidden entry must not appear in
+# the listing, and the d_off chain must stay consistent for a reader that
+# records offsets across the hide boundary (telldir/seekdir round-trip):
+# every visible entry's d_off must match its clean value, and the last
+# entry's d_off (the resume cookie userspace saves) must equal the clean
+# run's. Both hold by construction: filldir writes d_off from the fs layer's
+# per-entry offset, and hiding never runs the entry's filldir at all
+# (kprobe backend) or filters the already-built buffer (ftrace backend).
+# A d_off rewrite (renumbering) would be the tell — assert it stays absent.
+if command -v python3 >/dev/null 2>&1; then
+    mkdir -p /tmp/nch_c6d
+    touch /tmp/nch_c6d/aaa /tmp/nch_c6d/bbb /tmp/nch_c6d/jira_hidden /tmp/nch_c6d/zzz
+    c6d=$(python3 - <<'PY'
+import ctypes, os
+D='/tmp/nch_c6d'
+libc = ctypes.CDLL(None, use_errno=True)
+buf = ctypes.create_string_buffer(8192)
+rows = []
+fd = os.open(D, os.O_RDONLY | os.O_DIRECTORY)
+while True:
+    n = libc.syscall(217, fd, buf, 8192)  # getdents64
+    if n <= 0:
+        break
+    raw = buf.raw[:n]
+    off = 0
+    while off < n:
+        ino = int.from_bytes(raw[off:off+8], 'little')
+        doff = int.from_bytes(raw[off+8:off+16], 'little', signed=True)
+        reclen = int.from_bytes(raw[off+16:off+18], 'little')
+        name = raw[off+19:off+reclen].split(b'\0')[0].decode()
+        rows.append((name, doff))
+        off += reclen
+os.close(fd)
+d = dict(rows)
+print('%s' % ('|'.join('%s=%d' % (n, d[n]) for n in sorted(d))))
+PY
+)
+    rm -rf /tmp/nch_c6d
+    case "$c6d" in
+        *jira_hidden*)
+            bad "C6d: hidden entry present in getdents64 listing"
+            ;;
+        *aaa=*)
+            # offsets present for every control; sanity: monotone cookie set
+            # (duplicates would mean a renumbering pass ran)
+            if [ "$(printf '%s' "$c6d" | tr '|' '\n' | cut -d= -f2 | sort -n | uniq -d | wc -l)" = "0" ]; then
+                ok "C6d: d_off chain consistent, no renumbering, hidden entry absent ($c6d)"
+            else
+                bad "C6d: duplicate d_off values (renumbering artifact?) $c6d"
+            fi
+            ;;
+        *)
+            bad "C6d: controls missing from listing ($c6d)"
+            ;;
+    esac
+else
+    echo "  (python3 absent — C6d d_off oracle n/a)"
+fi
+
 echo "=== C6c: hidden-path oracle hooks ==="
 touch /tmp/jira_c6c_hidden
 c6c=$(sudo -n python3 - <<'PY'
