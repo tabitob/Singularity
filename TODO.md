@@ -722,6 +722,35 @@ Correct procedure now standard: rollback → **scp → verify `kcore present` + 
 - Armed consolidated run (md5 `f4f0ac3f`): `/proc/kcore`, `/proc/vmallocinfo`, `symlink→kcore` denied; **controls** `/tmp/kcntl/kcore` and `/tmp/normalfile` read fine (rc=0); kallsyms pattern count 0; `dmesg` banner count 0.
 - Evidence: `armed-evidence-v9.19-r25.log` (consolidated), plus battery/stability r26 (load, run, rmmod cycle: taint 0 before and after).
 
+Round 26b (2026-12-20): CI battery regression from 7de53b7 (deny plain-caller
+unlink/rename of hidden names) — three ftrace cells failed battery-before with
+`os.open FileNotFoundError` (C13e/C37) and `os.rename FileNotFoundError` (C23).
+
+**Two interacting causes, both fixed in a3fc10e:**
+- **Module policy gap:** the rename deny was stricter than the open gate. The
+  open family allows creating a FRESH hidden-pattern name (O_CREAT) and denies
+  an EXISTING one; rename denied ANY hidden-pattern destination outright, so
+  the C23 `mv obh_h → .cache_obh_h` fixture — a legitimate create-class
+  rename — was refused and the open_by_handle_at probe never ran. The six
+  rename hooks (x64 rename/renameat/renameat2 + ia32 rename32/renameat32/
+  renameat232) now deny a hidden destination only when it already exists
+  (`nch_ino_key_path().valid`), matching the open gate; a successful
+  rename-to-fresh-hidden registers the new inode (`nch_ino_add_path`) so
+  locks/fdinfo/readlink suppression follows the moved file. Carrier and
+  hidden-SOURCE denies are unchanged (mv of a hidden file stays denied).
+- **Test staleness:** every hidden-pattern fixture in battery.sh was a FIXED
+  name. 7de53b7's deny made stale fixtures un-removable, and with
+  CI_SNAPSHOT=none /tmp persists across guest reboots and battery phases, so
+  the battery-armed phase in the same cell inherited the battery-before
+  phase's leftovers: a stale `.cache_helper_mapstest_$$` made the C13e/C37
+  `os.open(O_CREAT)` hit the open gate's existing-hidden deny, and stale
+  armed probes (`preflight`, C1, C2, MACt) made the armed verdict vacuous.
+  Every hidden-name fixture now carries a per-run pid+ns suffix (C13e/C37
+  get their own fresh names instead of reusing C13d's MPH), C23 passes its
+  four paths as argv, and rm -rf of dirs holding hidden children is silenced.
+
+Fast gate green on a3fc10e; matrix verdict recorded in the next entry.
+
 Round 27 (2026-12-08): re-score after round 26 confirmed P1 and P2 closed, giving **8/10**. One residual of the same class remained: `nch_handle_opened()` denied `kcore`/`vmallocinfo` by basename alone, so `open_by_handle_at()` on an innocent `/tmp` file sharing the name returned `-ENOENT`. Fixed by requiring a procfs superblock, the identical rule the read side now uses — all three deny sites agree.
 
 The re-score also recorded, unfixed and correctly out of scope: `process_vm_readv` is not a bypass (no user process maps the module); `gcore` of a user process is denied while armed; a pre-armed `O_PATH` fd yields `ENOENT` on `dup(2)`. `is_blocked_proc_path` still string-tests `/proc/` for the open family, which only matters if `/proc` is bind-mounted elsewhere — noted, not reachable on the target.
