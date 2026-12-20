@@ -521,22 +521,8 @@ static notrace int hook_locks_show_kp(struct pt_regs *regs)
     if (fl && nch_fl_file(fl)) {
         struct inode *inode = file_inode(nch_fl_file(fl));
 
-        /* One-shot verdict probe (3.10 regression-loop9 leak): print
-         * which half of the filter misses — slot hit or dentry alias. */
-        {
-            static bool nch_locks_probe_printed;
-            if (!READ_ONCE(nch_locks_probe_printed) &&
-                !nch_hidden_ino_hit_verified(inode)) {
-                WRITE_ONCE(nch_locks_probe_printed, true);
-                pr_err("nch: locks probe v=%p fl=%p file=%p pid=%d ino %lu dev %x slot_hit=%d\n",
-                       (void *)regs->si, (void *)fl,
-                       (void *)nch_fl_file(fl), (int)nch_fl_pid(fl),
-                       inode->i_ino, inode->i_sb ?
-                               (unsigned)inode->i_sb->s_dev : 0,
-                       nch_hidden_ino_hit(inode) ? 1 : 0);
-            }
-        }
         if (nch_hidden_ino_hit_verified(inode))
+
             return NCH_HIDE_ZERO;
     }
     if (fl && nch_lock_owner_hidden(fl))

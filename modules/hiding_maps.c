@@ -225,22 +225,10 @@ static notrace int nch_sfp_ret(struct kretprobe_instance *ri,
     struct nch_sfp_data *d = (struct nch_sfp_data *)ri->data;
     struct seq_file *m = d->m;
     const char *name;
-    /* One-shot liveness probe: prove the kret fires on a maps reader
-     * and show the buffer tail it sees (diagnosis twin of the retired
-     * seq_pad probe). */
-    static bool nch_sfp_alive_printed;
 
     if (!m || !m->file || !m->file->f_path.dentry)
         return 0;
     name = m->file->f_path.dentry->d_name.name;
-    if (name && !READ_ONCE(nch_sfp_alive_printed) &&
-        strcmp(name, "maps") == 0) {
-        WRITE_ONCE(nch_sfp_alive_printed, true);
-        pr_err("nch: sfp alive (name %s count %d tail %.60s)\n",
-               name, m->count,
-               (m->buf && m->count > 0) ?
-                       m->buf + max_t(int, 0, m->count - 60) : "");
-    }
     if (!name || strcmp(name, "maps") != 0)
         return 0;
     nch_maps_suppress_tail(m);

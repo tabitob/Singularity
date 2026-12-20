@@ -372,26 +372,6 @@ static unsigned long nch_resolve_310(struct ftrace_hook *hook)
         char syname[KSYM_NAME_LEN];
         scnprintf(syname, sizeof(syname), "sys32_%s", hook->name + 4);
         addr = (unsigned long)resolve_sym(syname);
-        if (addr) {
-            static bool nch_sys32_probe_printed;
-            if (!READ_ONCE(nch_sys32_probe_printed)) {
-                WRITE_ONCE(nch_sys32_probe_printed, true);
-                pr_err("nch: sys32 fallback %s -> sys32_%s %lx\n",
-                       hook->name, hook->name + 4, addr);
-            }
-        }
-    }
-    /* Resolve-miss probe: every sys_* row that falls off the end of
-     * every fallback prints once — the next triage sees exactly which
-     * spellings the kernel's kallsyms_lookup_name refuses, instead of
-     * inferring from 'skipped (err -2)'. */
-    if (!addr && strncmp(hook->name, "sys_", 4) == 0) {
-        static bool nch_miss_probe_printed;
-        if (!READ_ONCE(nch_miss_probe_printed)) {
-            WRITE_ONCE(nch_miss_probe_printed, true);
-            pr_err("nch: resolve miss %s (all spellings 0)\n",
-                   hook->name);
-        }
     }
     return addr;
 }
