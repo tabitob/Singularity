@@ -635,7 +635,9 @@ Stability gate on the same build: 11 bounded probes over the changed syscall gat
 
 The TODO.md restructure trimmed closed items to one-liners pointing here.
 Their full bodies, preserved verbatim from the pre-restructure TODO.md
-(ab9e775), are below so the evidence chain stays intact.
+(ab9e775), are below so the evidence chain stays intact. Any `- [ ]` inside
+these historical bodies is a snapshot of that time, not current open work;
+TODO.md is the live state and has zero open checkboxes.
 
 ### Closed probes (from "Next stealth probes")
 - [x] `open_by_handle_at` from a saved handle — CLOSED round 20 (no code
