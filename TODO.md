@@ -28,7 +28,7 @@ This file is the loop's state machine: gates → loop → scoreboard → state �
 | Hygiene | build, docs, evidence chain | **10/10** round 6: 0 findings — audit 0 gaps, every evidence header matches its body, every TODO claim backed |
 | Stealth | hiding-decision correctness | **9/10** round 13 (T13Stealth, on the final tree; the earlier round-5 score predated 378 changed lines and was not evidence for it). 0 P0/P1/P2; 1 P3 (unlink_path_is_protected_at hardcodes unlocked=false). Open-family create gate verified consistent across all 8 x64+ia32 variants; hook register positions checked per ABI |
 
-## State — 2026-12-21 (main @ ab9e775: C40/C41/polymorphism tests landed; 3.10 TIME_WAIT Oops + non-sock seq-row guards fixed; matrix 8/8 green)
+## State — 2026-12-21 (main @ 11a1d34: C40/C41/polymorphism tests landed; 3.10 TIME_WAIT Oops + non-sock seq-row guards fixed; matrix 8/8 green)
 The v9.19 queue is DONE (details in HISTORY.md); every item landed as a reviewed commit. Latest evidence: run 50736982326 (6b5e092) all 8 cells green — 3.10 cell
 battery-before 85/0, c2-before ALL_PASS, e2e 10/0, battery-armed 85/0,
 C13 contiguous, C40/C41 PASS in both phases, no Oops in serial; hosted CI
