@@ -34,7 +34,7 @@ Run terakhir (VM 112, kernel 6.8.0-147-generic): unarmed **43 pass / 0 fail / 3 
 | sha256 initrd = digest baseline (FIM lihat hash lama) | hiding_stat.c | B C15 | |
 | ia32 stat64/fstat64 ikut dipalsukan | hiding_stat.c | B C15 | |
 | ia32 write hash substitution (sha256sum 32-bit via int 0x80) | boot_camouflage.c + hooks_write.c | B C20-ia32 (P r34) | digest salah → baseline; comm sha256sum + token initrd |
-| ia32 `fanotify_mark` deny (dfd=edi, pathname=ebp — SPLIT_ARG64) | open.c | B C6c-ia32 (P r35) | rc 0 unarmed path biasa; ENOENT path tersembunyi armed; sysprobe fanotify32 |
+| ia32 `fanotify_mark` deny (dfd=edi, pathname=ebp — SPLIT_ARG64) | open.c | B C6c-ia32 (P r35) | ENOENT path tersembunyi (armed, selalu — battery meng-arming lewat C2); EFAULT/EBADF = mapping salah; sysprobe fanotify32 |
 | `renameat`/`openat2` write-gate/`faccessat2` errno konsisten | open.c | B C15 (C21) | 2 / 2 / 2 |
 | Hidden PID tak muncul di enumerasi proses | hidden_pids.c | P r40 + C | ps 0 row sementara `/proc` tetap 134–135 pid nyata |
 | Beacon kthread hidden + nama tak ada di kallsyms | beacon.c | P r38 | call-home terbukti: `id` → `uid=0` |
