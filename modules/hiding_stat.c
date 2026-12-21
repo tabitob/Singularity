@@ -1501,6 +1501,9 @@ static struct ftrace_hook hooks[] = {
     HOOK("__ia32_compat_sys_x86_stat64",     hooked_sys_stat64_32,    &real_sys_stat64_32),
     HOOK("__ia32_compat_sys_x86_lstat64",    hooked_sys_lstat64_32,   &real_sys_lstat64_32),
     HOOK("__ia32_compat_sys_x86_fstatat64",  hooked_sys_fstatat64_32, &real_sys_fstatat64_32),
+    /* 5.4 syscall_32.tbl names entry 300 __ia32_compat_sys_x86_fstatat
+     * (no 64 suffix); 5.10+ switched to compat_sys_ia32_fstatat64. */
+    HOOK("__ia32_compat_sys_x86_fstatat",    hooked_sys_fstatat64_32, &real_sys_fstatat64_32),
     HOOK("__x64_sys_lstat",       hooked_sys_lstat,       &real_sys_lstat),
     HOOK("__ia32_sys_lstat",      hooked_sys_lstat32,     &real_sys_lstat32),
     HOOK("__x64_sys_newstat",     hooked_sys_newstat,     &real_sys_newstat),
