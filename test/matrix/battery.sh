@@ -296,7 +296,8 @@ rm -f "/tmp/jira_moved_$_NCH_NS" 2>/dev/null
 echo "=== C6b: getdents(78) and ia32 stat probes ==="
 # The probe is a generated binary; build it when a compiler is available so
 # the checks cannot silently disappear on a fresh tree.
-if [ ! -x "$NCH_DIR/test/sysprobe" ]; then
+if [ ! -x "$NCH_DIR/test/sysprobe" ] || \
+   [ "$NCH_DIR/test/sysprobe.c" -nt "$NCH_DIR/test/sysprobe" ]; then
     if command -v gcc >/dev/null 2>&1; then
         gcc -O2 -static -no-pie -o "$NCH_DIR/test/sysprobe" "$NCH_DIR/test/sysprobe.c" 2>/dev/null \
             || gcc -O2 -static -o "$NCH_DIR/test/sysprobe" "$NCH_DIR/test/sysprobe.c" 2>/dev/null || true
@@ -324,8 +325,14 @@ if [ -x "$NCH_DIR/test/sysprobe" ]; then
         r106=$("$NCH_DIR/test/sysprobe" oldstat "$_ia32_probe" 2>/dev/null)
         [ "$r106" = "-2" ] && ok "ia32 stat(106) hides probe (ENOENT)" \
             || bad "ia32 stat(106) rc=$r106 (fixture existed)"
+        r195=$("$NCH_DIR/test/sysprobe" stat64 "$_ia32_probe" 2>/dev/null)
+        [ "$r195" = "ERR -2" ] && ok "ia32 stat64(195) hides probe (ENOENT)" \
+            || bad "ia32 stat64(195) output=$r195 (want ERR -2)"
+        r300=$("$NCH_DIR/test/sysprobe" fstatat64 "$_ia32_probe" 2>/dev/null)
+        [ "$r300" = "ERR -2" ] && ok "ia32 fstatat64(300) hides probe (ENOENT)" \
+            || bad "ia32 fstatat64(300) output=$r300 (want ERR -2)"
     else
-        bad "ia32 stat(106) not exercised: cannot create $_ia32_probe"
+        bad "ia32 stat(106/195/300) not exercised: cannot create $_ia32_probe"
     fi
     rm -f "$_j78" /tmp/ctl_d78 "$_ia32_probe"
 else
@@ -773,6 +780,84 @@ else
     bad "c2_session.py missing — active-C2 stealth check not exercised"
 fi
 rm -f /tmp/act_result.txt /tmp/act.err /tmp/act_ctl.out
+
+echo "=== C42: PID probe oracles, all-signal kill gate, descendant exemption ==="
+# A hidden fixture (comm .cache_*) must be indistinguishable from a dead PID
+# for every numeric-PID probe, including nonzero kill signals. A visible
+# control sibling guards against over-hiding. Separately, a hidden parent
+# must still be able to signal its own hidden child (real descendant).
+if command -v python3 >/dev/null 2>&1; then
+    _pidout=$(timeout 25 python3 - <<'PYPROBE' 2>&1
+import ctypes, os, signal, sys, time
+libc = ctypes.CDLL(None, use_errno=True)
+def sc(nr, *args):
+    ctypes.set_errno(0)
+    r = libc.syscall(nr, *args)
+    return -ctypes.get_errno() if r < 0 else r
+def hide():
+    libc.prctl(15, b".cache_pidprobe", 0, 0, 0)  # PR_SET_NAME
+def emit(name, got, want):
+    if got == want:
+        print("OK %s" % name)
+    else:
+        print("BAD %s got=%s want=%s" % (name, got, want))
+pid = os.fork()
+if pid == 0:
+    hide()
+    time.sleep(8)
+    os._exit(0)
+ctl = os.fork()
+if ctl == 0:
+    time.sleep(8)
+    os._exit(0)
+time.sleep(1)
+for name, fn in (
+    ("kill0", lambda: sc(62, pid, 0)),
+    ("kill-SIGCONT", lambda: sc(62, pid, signal.SIGCONT)),
+    ("kill-SIGTERM", lambda: sc(62, pid, signal.SIGTERM)),
+    ("sched_getattr", lambda: sc(315, pid, ctypes.create_string_buffer(64), 64, 0)),
+    ("get_robust_list", lambda: sc(274, pid, ctypes.create_string_buffer(16), ctypes.c_size_t(16))),
+    ("ioprio_get", lambda: sc(252, 1, pid)),
+    ("perf_event_open", lambda: sc(298, ctypes.create_string_buffer(128), pid, -1, -1, 0)),
+):
+    emit(name, fn(), -3)  # -ESRCH
+emit("visible-control", sc(62, ctl, 0), 0)
+dpid = os.fork()
+if dpid == 0:
+    hide()
+    kid = os.fork()
+    if kid == 0:
+        hide()
+        time.sleep(3)
+        os._exit(0)
+    time.sleep(1)
+    try:
+        os.kill(kid, signal.SIGCONT)
+        print("OK descendant-kill")
+    except OSError as e:
+        print("BAD descendant-kill errno=%s" % e.errno)
+    os._exit(0)
+os.waitpid(dpid, 0)
+for p in (pid, ctl):
+    try:
+        os.waitpid(p, 0)
+    except OSError:
+        pass
+PYPROBE
+    )
+    _pidn=0
+    while IFS= read -r _line; do
+        case "$_line" in
+            OK\ *)  ok "C42 PID: ${_line#OK }"; _pidn=$((_pidn+1)) ;;
+            BAD\ *) bad "C42 PID: ${_line#BAD }"; _pidn=$((_pidn+1)) ;;
+        esac
+    done <<< "$_pidout"
+    if [ "$_pidn" -eq 0 ]; then
+        bad "C42 PID probes produced no result: $(printf '%s' "$_pidout" | head -c 200)"
+    fi
+else
+    bad "C42 PID probes not exercised: python3 missing"
+fi
 
 echo "=== C15: initrd stat camouflage (ino/size/ctime + fstat) ==="
 I=""

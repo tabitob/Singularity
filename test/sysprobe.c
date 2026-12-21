@@ -315,6 +315,20 @@ int main(int argc, char **argv)
         printf("%lld\n", (long long)st->st_size);
         return 0;
     }
+    if (strcmp(argv[1], "fstatat64") == 0) {
+        /* ia32 fstatat64 (nr 300): AT_FDCWD + low-4GB path and buffer. */
+        struct i32_stat64 *st = (void *)i32_buf;
+        long rc;
+        snprintf(i32_path, sizeof(i32_path), "%s", argv[2]);
+        memset(i32_buf, 0, sizeof(i32_buf));
+        rc = i32_5(300, AT_FDCWD, (long)i32_path, (long)i32_buf, 0, 0);
+        if (rc < 0) {
+            printf("ERR %ld\n", rc);
+            return 0;
+        }
+        printf("%lld\n", (long long)st->st_size);
+        return 0;
+    }
     if (strcmp(argv[1], "getdents78") == 0 ||
         strcmp(argv[1], "getdents64") == 0) {
         int fd = open(argv[2], O_RDONLY | O_DIRECTORY);
