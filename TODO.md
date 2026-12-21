@@ -404,6 +404,26 @@ Open (tracked, not blockers):
   deterministic, and ko_fragmenter.py fresh runs give different keys/
   ciphertext whose metadata xor_key decrypts byte-exact. Matrix
   functional stability of randomized builds still unasserted.
+- C40/C41 first matrix verdict (run 50728946483): C40 PASS on 3.10
+  (HISTFILE=/dev/null, marker executed, no history leak); 5.10 and 4.4
+  green end-to-end with the new cells. C41 then found a REAL kernel bug:
+  3.10 Oops at 76s (`BUG: unable to handle kernel NULL pointer
+  dereference at 0000000000000007`, RIP module code from tcp4_seq_show;
+  comm cat, dport 0x20fb = 8443, peer 127.0.0.1). Root cause: tcp4/6
+  seq_show hooks treated every `v` as `struct sock`. A TIME_WAIT row
+  passes an `inet_timewait_sock`, which shares only sock_common; the old
+  should_hide_sock read sk_socket->type from slab garbage. Fixed in
+  modules/hiding_tcp.c: should_hide_twsk() matches tw_sport/tw_dport and
+  tw addresses directly (no sock-only fields), and hooked_tcp4/6_seq_show
+  dispatch on sk_state == TCP_TIME_WAIT (sk_state lives in sock_common,
+  valid for both). 6.8 and 6.12 release builds green after the fix.
+- 3.10 matrix red on run 50724867661 (d0d7cc4) is NOT a battery/C23-ia32
+  stall: battery-before 79/0 and c2-before ALL_PASS; after `=== PASS
+  install ===` the guest reboot hung with `NMI watchdog: BUG: soft
+  lockup - CPU#1 stuck for 23s! [systemd-udevd:474]` RIP
+  generic_exec_single (serial 33s..1097s), then host
+  `ERROR: timeout waiting for guest reboot`. Same class as earlier 3.10
+  reboot flake; unrelated to C23-ia32 (skipped on 3.10) and to C40/C41.
 
 ## Residual leaks accepted
 exec/unlink existence oracle; fd/handle aliases; SELinux fake-enforce breadth (closed as residual: CI guests run AppArmor, no SELinux cell possible — the icmp.c hooks are probe-verified locally; breadth stays an accepted residual); no BLS/systemd-boot persist cell (3.10 and 4.4 cells armed since round 25) [r28: persist code itself is fixed and probe-verified — 2-level /boot/efi/<mid>/<kver>/initrd glob in install.sh/uninstall.sh/update_e2e.sh (9457dde), injector flow bug fixed; what remains open is only the CI cell (needs UEFI/OVMF on the runner + trixie sd-boot prep recipe)]; write-hook substitution limited to stdout/pipes; forged open_by_handle_at handle resolving to an innocent-named child of a hidden dir (no population — every child of a hidden dir is itself a hidden-named artifact). [r28: "C2 skipped in fresh-insmod cell" removed — stale since the skip→fail policy change; C8 (encrypted relay) runs unconditionally in every battery mode, 15 SHELL_ROOT_OK hits in matrix run 50661347009 alone.]
