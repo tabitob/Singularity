@@ -69,7 +69,7 @@ reboot_guest() {
     # trace, 30m boot_id timeout). Sync explicitly, then force the reboot
     # syscall so persistence is tested without the userspace shutdown
     # transaction; fall back to systemctl for images without reboot -f.
-    vmrun 'sudo -n sync; sudo -n reboot -f || sudo -n systemctl reboot --force' >/dev/null 2>&1 || true
+    vmrun 'sudo -n sync; sudo -n /sbin/reboot -f || sudo -n /usr/sbin/reboot -f || sudo -n /bin/systemctl reboot --force || sudo -n /usr/bin/systemctl reboot --force' >/dev/null 2>&1 || true
     sleep 3
     for i in $(seq 1 180); do
         new=$(vmrun 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null | tr -d '\r' || true)
