@@ -830,6 +830,7 @@ if _sa_ctl == -38:
 else:
     emit("sched_getattr", sc(315, pid, ctypes.create_string_buffer(64), 64, 0), -3)
 emit("visible-control", sc(62, ctl, 0), 0)
+sys.stdout.flush()
 dpid = os.fork()
 if dpid == 0:
     hide()
@@ -841,9 +842,9 @@ if dpid == 0:
     time.sleep(1)
     try:
         os.kill(kid, signal.SIGCONT)
-        print("OK descendant-kill")
+        print("OK descendant-kill", flush=True)
     except OSError as e:
-        print("BAD descendant-kill errno=%s" % e.errno)
+        print("BAD descendant-kill errno=%s" % e.errno, flush=True)
     os._exit(0)
 os.waitpid(dpid, 0)
 for p in (pid, ctl):
