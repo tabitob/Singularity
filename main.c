@@ -422,8 +422,13 @@ fail:
         hiding_directory_exit();
     if (stage >= 5)
         boot_camouflage_exit();
-    if (stage >= 4)
+    if (stage >= 4) {
         hiding_open_exit();
+        nch_fdinfo_filter_exit();
+        nch_prctl_hide_exit();
+        nch_locks_filter_exit();
+        nch_hidden_ino_exit();
+    }
     if (stage >= 3)
         reset_tainted_exit();
 #endif

@@ -1627,6 +1627,9 @@ static struct ftrace_hook hooks[] = {
     HOOK("sys_lstat64",           hook_stat_arg1, NULL),
     HOOK("compat_sys_newfstatat", hook_stat_arg2, NULL),
     HOOK("compat_sys_fstatat64",  hook_stat_arg2, NULL),
+    /* 3.10/4.4 ia32 syscall 300 uses the x86 ia32 handler sys32_fstatat
+     * (not sys_fstatat64/compat_sys_fstatat64, which do not exist). */
+    HOOK("sys32_fstatat",         hook_stat_arg2, NULL),
 };
 #endif
 

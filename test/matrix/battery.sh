@@ -818,9 +818,16 @@ for name, fn in (
     ("kill-SIGTERM", lambda: sc(62, pid, signal.SIGTERM)),
     ("get_robust_list", lambda: sc(274, pid, ctypes.create_string_buffer(16), ctypes.c_size_t(16))),
     ("ioprio_get", lambda: sc(252, 1, pid)),
-    ("perf_event_open", lambda: sc(298, ctypes.create_string_buffer(128), pid, -1, -1, 0)),
 ):
     emit(name, fn(), -3)  # -ESRCH
+# perf_event_open lives in kernel/events/core.c, which is compiled without
+# ftrace instrumentation through 5.15; the ftrace hook is only installed on
+# >=6.1 (kprobes cover <4.17). Mark that subtest n/a on 4.17..6.0 only.
+_uver = tuple(int(x) for x in os.uname().release.split('.')[:2] if x.isdigit())
+if (4, 17) <= _uver < (6, 1):
+    print("OK perf_event_open n/a uninstrumented kernel/events/core.c on <6.1")
+else:
+    emit("perf_event_open", sc(298, ctypes.create_string_buffer(128), pid, -1, -1, 0), -3)
 # sched_getattr (nr 315) appeared in 3.14; on 3.10 the optional hook is
 # absent and the syscall itself is -ENOSYS. Only skip that subtest when the
 # visible control also returns -ENOSYS; otherwise keep the hidden check strict.

@@ -560,7 +560,11 @@ static struct ftrace_hook hooks[] = {
     HOOK("__x64_sys_move_pages",              hook_move_pages,              &orig_move_pages),
     HOOK("__x64_sys_sched_getattr",           hook_sched_getattr,           &orig_sched_getattr),
     HOOK("__x64_sys_get_robust_list",         hook_get_robust_list,         &orig_get_robust_list),
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,1,0)
+    /* kernel/events/core.c is built with CFLAGS_REMOVE_ftrace on <=5.15,
+     * so __x64_sys_perf_event_open has no ftrace call site there. */
     HOOK("__x64_sys_perf_event_open",         hook_perf_event_open,         &orig_perf_event_open),
+#endif
     HOOK("__x64_sys_ioprio_get",              hook_ioprio_get,              &orig_ioprio_get),
 
     HOOK("__ia32_sys_kill",                   hook_kill_ia32,               &orig_kill_ia32),
@@ -592,7 +596,9 @@ static struct ftrace_hook hooks[] = {
     HOOK("__ia32_sys_move_pages",             hook_move_pages_ia32,         &orig_move_pages_ia32),
     HOOK("__ia32_sys_sched_getattr",          hook_sched_getattr_ia32,      &orig_sched_getattr_ia32),
     HOOK("__ia32_sys_get_robust_list",        hook_get_robust_list_ia32,    &orig_get_robust_list_ia32),
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,1,0)
     HOOK("__ia32_sys_perf_event_open",        hook_perf_event_open_ia32,    &orig_perf_event_open_ia32),
+#endif
     HOOK("__ia32_sys_ioprio_get",             hook_ioprio_get_ia32,         &orig_ioprio_get_ia32),
     HOOK("__ia32_compat_sys_ptrace",          hook_ptrace_compat_ia32,      &orig_ptrace_compat_ia32),
     HOOK("__ia32_compat_sys_get_robust_list", hook_get_robust_list_compat_ia32, &orig_get_robust_list_compat_ia32),
