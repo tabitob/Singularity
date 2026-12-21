@@ -75,29 +75,37 @@ def check(name, ok, detail="", record=True):
         FAILURES.append(name)
 
 
-def collect_shell_files():
+def project_files(suffix):
+    """Every tracked/untracked project source with this suffix, excluding
+    vendored kernel header trees and build/bytecode dirs. Falls back to a
+    repo walk when git is unavailable."""
+    try:
+        raw = subprocess.check_output(
+            ["git", "-C", str(ROOT), "ls-files", "-z", "-co", "--exclude-standard"],
+            stderr=subprocess.DEVNULL,
+        )
+        paths = [ROOT / p for p in raw.decode("utf-8", "replace").split("\0") if p]
+    except (OSError, subprocess.CalledProcessError):
+        paths = list(ROOT.rglob("*" + suffix))
     out = set()
-    for root_name in ("ci", "lab", "test", "persist", "dropper", "deployer", "loader"):
-        base = ROOT / root_name
-        if base.is_dir():
-            out.update(base.rglob("*.sh"))
+    for p in paths:
+        if not p.is_file() or p.suffix != suffix:
+            continue
+        rel = p.relative_to(ROOT)
+        if rel.parts[:2] == ("server", "cs_work"):
+            continue
+        if any(part in {".git", "dist", "__pycache__", "node_modules"} for part in rel.parts):
+            continue
+        out.add(p)
     return sorted(out)
+
+
+def collect_shell_files():
+    return project_files(".sh")
 
 
 def collect_python_files():
-    out = set()
-    for root_name in ("scripts", "persist", "server", "ci", "obfuscator", "dropper", "deployer"):
-        base = ROOT / root_name
-        if not base.is_dir():
-            continue
-        for p in base.rglob("*.py"):
-            rel = p.relative_to(ROOT)
-            if rel.parts[:2] == ("server", "cs_work"):
-                continue
-            if "__pycache__" in rel.parts:
-                continue
-            out.add(p)
-    return sorted(out)
+    return project_files(".py")
 
 
 def makefile_objs(mk):
@@ -142,19 +150,24 @@ def main():
             compile(p.read_text(encoding="utf-8", errors="replace"), str(p), "exec")
         except SyntaxError as e:
             py_fail.append(f"{p.relative_to(ROOT)}:{e.lineno}: {e.msg}")
-    # Shell heredocs hide Python from py_compile; compile quoted Python
-    # heredocs too so a syntax error inside a battery probe fails fast CI.
-    heredoc_re = re.compile(r"<<'([A-Za-z0-9_]+)'[^\n]*\n(.*?)\n\1(?:\n|$)", re.S)
+    # Shell heredocs hide Python from py_compile; compile both quoted and
+    # unquoted PY* heredocs too so a syntax error inside a battery probe
+    # fails fast CI (bash -n does not parse the embedded Python).
+    heredoc_patterns = (
+        re.compile(r"<<-?\s*['\"]([A-Za-z0-9_]+)['\"][^\n]*\n(.*?)\n\1(?:\n|$)", re.S),
+        re.compile(r"<<-?\s*([A-Za-z0-9_]+)[^\n]*\n(.*?)\n\1(?:\n|$)", re.S),
+    )
     for p in collect_shell_files():
         src = p.read_text(encoding="utf-8", errors="replace")
-        for m in heredoc_re.finditer(src):
-            if not m.group(1).startswith("PY"):
-                continue
-            lineno = src[:m.start()].count("\n") + 1
-            try:
-                compile(m.group(2), f"{p.relative_to(ROOT)}:{lineno}", "exec")
-            except SyntaxError as e:
-                py_fail.append(f"{p.relative_to(ROOT)}:{lineno}: {e.msg}")
+        for heredoc_re in heredoc_patterns:
+            for m in heredoc_re.finditer(src):
+                if not m.group(1).startswith("PY"):
+                    continue
+                lineno = src[:m.start()].count("\n") + 1
+                try:
+                    compile(m.group(2), f"{p.relative_to(ROOT)}:{lineno}", "exec")
+                except SyntaxError as e:
+                    py_fail.append(f"{p.relative_to(ROOT)}:{lineno}: {e.msg}")
     check("python syntax", not py_fail, "; ".join(py_fail[:5]))
 
     # 2. Required files: tests, runners, audits and build glue must exist and
@@ -345,7 +358,13 @@ def main():
 
     # 13. Audit pid parser must not match the pid= substring inside ppid=.
     aud = text("modules/audit.c")
-    check("audit pid= boundary", '/* "ppid=" contains "pid="; only accept a standalone pid= token. */' in aud)
+    check(
+        "audit pid= boundary",
+        "if (hit == data || hit[-1] == ' '" in aud
+        and "scan = hit + 4;" in aud
+        and "remaining = (size_t)(data_end - scan);" in aud
+        and "if (!pid_start)\n        return -1;" in aud,
+    )
 
     # 14. Create hooks must register the hidden inode only for hidden names.
     op = text("modules/open.c")
@@ -357,7 +376,12 @@ def main():
 
     # 16. hidden_live_count must not double-count child PIDs recorded in both tables.
     hp = text("modules/hidden_pids.c")
-    check("hidden_live_count dedup", "task_newtask records the child in both tables; count it once." in hp)
+    check(
+        "hidden_live_count dedup",
+        "bool in_child = false;" in hp
+        and "if (child_pids[j] == hidden_pids[i])" in hp
+        and "if (!in_child)" in hp,
+    )
 
     # 17. Fast CI gate: syntax loops, make audit (both static + syscall gates),
     #     polymorphism test and release build must stay wired.
@@ -489,7 +513,12 @@ def main():
 
     # 25. Trigger magic parser must accept ?=, := and = in config.mk.
     trig = text("scripts/trigger.py")
-    check("trigger config parser", r"(?:\?=|:=|=)" in trig)
+    check(
+        "trigger config parser",
+        "ICMP_MAGIC_PAYLOAD" in trig
+        and r"(?:\?=|:=|=)" in trig
+        and r"\s*(\S+)" in trig,
+    )
 
     # 26. Source obfuscator must rewrite MODULE_NAME, not a dead obj-m literal.
     nr = text("obfuscator/name_randomizer.py")
@@ -500,9 +529,11 @@ def main():
 
     check(
         "ratchet manifest",
-        set(SEEN) == set(REQUIRED_CHECKS),
+        set(SEEN) == set(REQUIRED_CHECKS)
+        and len(SEEN) == len(REQUIRED_CHECKS),
         f"missing={sorted(set(REQUIRED_CHECKS) - set(SEEN))} "
-        f"extra={sorted(set(SEEN) - set(REQUIRED_CHECKS))}",
+        f"extra={sorted(set(SEEN) - set(REQUIRED_CHECKS))} "
+        f"count={len(SEEN)}/{len(REQUIRED_CHECKS)}",
         record=False,
     )
 
