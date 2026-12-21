@@ -124,15 +124,6 @@ struct nch_readlink_ctx {
 
 static DEFINE_PER_CPU(char[NCH_RL_BUF], nch_rl_pcpu_buf);
 
-static int nch_rl_entry(struct kretprobe_instance *ri, struct pt_regs *regs)
-{
-    struct nch_readlink_ctx *d = (struct nch_readlink_ctx *)ri->data;
-
-    d->buffer = (char __user *)regs->si;
-    d->bufsiz = (int)regs->dx;
-    return 0;
-}
-
 static int nch_rl_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
 {
     struct nch_readlink_ctx *d = (struct nch_readlink_ctx *)ri->data;

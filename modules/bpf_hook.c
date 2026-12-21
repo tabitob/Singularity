@@ -138,14 +138,6 @@ static inline bool is_obf_config_map(const struct bpf_map *map)
 
 static void *config_map_va = NULL;
 
-static notrace inline u64 read_obf_key_va(void)
-{
-    void *va = READ_ONCE(config_map_va);
-    if (!va || (unsigned long)va < PAGE_SIZE)
-        return 0ULL;
-    return READ_ONCE(*(u64 *)va);
-}
-
 static notrace inline bool should_hide_pid_by_int(int pid)
 {
     return is_hidden_pid(pid);

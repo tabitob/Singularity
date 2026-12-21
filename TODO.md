@@ -59,5 +59,11 @@ already fall back to GITHUB_TOKEN), so it stays out of the loop until then.
   metadata xor_key decrypts byte-exact. Matrix functional stability of
   randomized builds still unasserted.
 
+## Audit follow-ups deferred (2026-12-21)
+- `/proc/loadavg` and `/proc/sys/kernel/ns_last_pid` filtering: must recompute loadavg thread/running counts from live hidden tasks and preserve field semantics; not yet implemented.
+- Path/read/fstat hot-path optimizations: naive token skip is unsafe due to symlink aliases; needs armed-VM verification.
+- Battery coverage additions for fsnotify, chdir/fchdir, D-Bus filtering, conntrack count reconciliation, PID oracle syscalls, ia32 stat variants, path edge cases.
+- pidfd-based syscalls (`pidfd_getfd`, `pidfd_send_signal`, `process_mrelease`) take pidfds, not numeric PIDs; no PID-argument oracle hook needed.
+
 ## Residual leaks accepted
 exec/unlink existence oracle; fd/handle aliases; SELinux fake-enforce breadth (closed as residual: CI guests run AppArmor, no SELinux cell possible — the icmp.c hooks are probe-verified locally; breadth stays an accepted residual); no BLS/systemd-boot persist cell (3.10 and 4.4 cells armed since round 25) [r28: persist code itself is fixed and probe-verified — 2-level /boot/efi/<mid>/<kver>/initrd glob in install.sh/uninstall.sh/update_e2e.sh (9457dde), injector flow bug fixed; what remains open is only the CI cell (needs UEFI/OVMF on the runner + trixie sd-boot prep recipe)]; write-hook substitution limited to stdout/pipes; forged open_by_handle_at handle resolving to an innocent-named child of a hidden dir (no population — every child of a hidden dir is itself a hidden-named artifact). [r28: "C2 skipped in fresh-insmod cell" removed — stale since the skip→fail policy change; C8 (encrypted relay) runs unconditionally in every battery mode, 15 SHELL_ROOT_OK hits in matrix run 50661347009 alone.]

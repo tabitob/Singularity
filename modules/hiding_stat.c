@@ -1622,13 +1622,8 @@ static struct ftrace_hook hooks[] = {
     /* 4.4 ia32 table routes several stat entries to compat_sys_* on a
      * 64-bit kernel (generated syscalls_32.h): without these an int 0x80
      * stat(106/107/195/196) of a hidden path returns the real inode. */
-    HOOK("compat_sys_newstat",  hook_stat_arg1, NULL),
-    HOOK("compat_sys_newlstat", hook_stat_arg1, NULL),
     HOOK("sys_stat64",          hook_stat_arg1, NULL),
     HOOK("sys_lstat64",         hook_stat_arg1, NULL),
-    HOOK("compat_sys_newfstatat", hook_stat_arg2, NULL),
-    HOOK("sys_fstatat64",       hook_stat_arg2, NULL),
-    HOOK("compat_sys_fstatat64", hook_stat_arg2, NULL),
 };
 #endif
 

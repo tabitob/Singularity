@@ -5,11 +5,6 @@
  *   bc_try_hash_subst() — called from hooks_write.c's hooked_write(); when
  *                         sha256sum/aide/tripwire writes the hash of an initrd
  *                         file to stdout, substitutes the pre-inject hash.
- *   bc_is_initrd_dentry() — helper: checks if a dentry refers to /boot/initrd*.
- *                           Available for future read-hook integration.
- *
- * Note: bc_is_initrd_dentry() was designed for a merged read-hook approach
- * (using clear_taint_dmesg.c's existing __x64_sys_read IPMODIFY slot) but
  * the initrd is a full CPIO repack — original bytes are not available at
  * offsets 0..orig_size, making content substitution impractical without
  * append-only injection. The write-hook approach (intercepting sha256sum
@@ -408,45 +403,6 @@ out:
     kfree(sample);
 }
 
-
-
-/* ------------------------------------------------------------------ helpers */
-
-/*
- * bc_is_initrd_dentry — identify an initrd-family file from a dentry.
- *
- * Uses dentry_path_raw() instead of d_path(); see file-level comment.
- * Caller must hold at least RCU read lock or task reference on dentry;
- * ftrace syscall context satisfies this.
- */
-notrace bool bc_is_initrd_dentry(struct dentry *dentry)
-{
-    char *buf, *path;
-    bool match = false;
-
-    if (!dentry)
-        return false;
-
-    /* Allocate from the names_cache slab (same as __getname); avoids
-     * PATH_MAX on the kernel stack and is safe with HARDENED_USERCOPY. */
-    buf = __getname();
-    if (!buf)
-        return false;
-
-    /* dentry_path_raw: no vfsmount locks — safe from hook context. */
-    path = dentry_path_raw(dentry, buf, PATH_MAX);
-    if (IS_ERR(path))
-        goto out;
-
-    /* Match /boot/initrd* (initrd on root fs) or /initrd* (separate /boot). */
-    if (strncmp(path, "/boot/initrd", 12) == 0 ||
-        strncmp(path, "/initrd",       7) == 0)
-        match = true;
-
-out:
-    __putname(buf);
-    return match;
-}
 
 
 /* --------------------------------------------------------------- hook table */
