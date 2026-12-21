@@ -14,6 +14,11 @@ push to main
        8 cells × battery: 3.10 4.4 5.4 5.10 5.15 6.1 6.8 6.12
        (max-parallel 4; suite=all on dispatch, battery on push)
 
+  Docs/TODO-only pushes (no kernel-adjacent paths) run `ci` alone:
+  one build-static job, ~1-2 min. That is expected — a matrix run is
+  only meaningful for code the cells exercise. Latest full-matrix
+  example: 9 jobs (prepare + 8 armed cells).
+
 pull_request
   ├─ ci                         every PR
   └─ armed-matrix-hosted        only with label ci/armed-hosted
@@ -63,4 +68,13 @@ runners are online; hosted matrix is the only active path.
   in-progress; they flush on completion.
 - Auto-merge must stay enabled in repo settings (`allow_auto_merge=true`) or
   agentic PRs stall "awaiting review" — auto-approve arms `--auto` and the
-  merge never fires. Enabled 2026-12-20.
+  merge never fires. Enabled 2026-12-20. No branch protection / required
+  reviews exist, so `--auto` merges immediately: PR #26 (research, run
+  50478106696) merged by github-actions[bot] with zero reviews.
+- Research PRs from older agentic-loop runs close as "Superseded by
+  research PR from run X" (agentic-loop.yml supersede step). A CLOSED
+  unmerged research PR is the intended lifecycle, not an approval
+  bottleneck.
+- Branch hygiene: `delete_branch_on_merge=true` enabled 2026-12-21; all
+  25 stale agentic/* / debug branches deleted then (content verified
+  merged). New agentic branches self-delete on merge.
