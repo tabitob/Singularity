@@ -1979,7 +1979,12 @@ if [ -w /proc/sysrq-trigger ]; then
     sudo -n dmesg -C 2>/dev/null || true
     rm -f /tmp/c26_ready /tmp/c26_hold 2>/dev/null || true
     touch /tmp/c26_hold
-    python3 -c 'import ctypes,time; ctypes.CDLL(None).prctl(15,b"c26ctl",0,0,0); time.sleep(60)' &
+    python3 -c '
+import ctypes, os, time
+ctypes.CDLL(None).prctl(15, b"c26ctl", 0, 0, 0)
+deadline = time.time() + 300
+while os.path.exists("/tmp/c26_hold") and time.time() < deadline:
+    time.sleep(2)' &
     C26CTL=$!
     _c26_ready=0
     if [ -n "$C2S28" ]; then
