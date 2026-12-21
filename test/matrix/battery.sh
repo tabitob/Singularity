@@ -815,12 +815,19 @@ for name, fn in (
     ("kill0", lambda: sc(62, pid, 0)),
     ("kill-SIGCONT", lambda: sc(62, pid, signal.SIGCONT)),
     ("kill-SIGTERM", lambda: sc(62, pid, signal.SIGTERM)),
-    ("sched_getattr", lambda: sc(315, pid, ctypes.create_string_buffer(64), 64, 0)),
     ("get_robust_list", lambda: sc(274, pid, ctypes.create_string_buffer(16), ctypes.c_size_t(16))),
     ("ioprio_get", lambda: sc(252, 1, pid)),
     ("perf_event_open", lambda: sc(298, ctypes.create_string_buffer(128), pid, -1, -1, 0)),
 ):
     emit(name, fn(), -3)  # -ESRCH
+# sched_getattr (nr 315) appeared in 3.14; on 3.10 the optional hook is
+# absent and the syscall itself is -ENOSYS. Only skip that subtest when the
+# visible control also returns -ENOSYS; otherwise keep the hidden check strict.
+_sa_ctl = sc(315, ctl, ctypes.create_string_buffer(64), 64, 0)
+if _sa_ctl == -38:
+    print("OK sched_getattr n/a ENOSYS on kernel<3.14")
+else:
+    emit("sched_getattr", sc(315, pid, ctypes.create_string_buffer(64), 64, 0), -3)
 emit("visible-control", sc(62, ctl, 0), 0)
 dpid = os.fork()
 if dpid == 0:
