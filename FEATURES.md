@@ -1,6 +1,6 @@
 # Fitur net_core_helper — status verifikasi
 
-Legenda bukti: **B** = sel battery (`test/matrix/battery.sh`, log r45), **P** = `test/matrix/6.8/feature-proofs-*.log` (r46 = `feature-proofs-v9.19-r46-all10.log`), **C** = `feature-coverage-*.log`, **H** = probe manual (dicatat di `TODO.md`).
+Legenda bukti: **B** = sel battery (`test/matrix/battery.sh`, log r45), **P** = `test/matrix/6.8/feature-proofs-*.log` (r46 = `feature-proofs-v9.19-r46-all10.log`), **C** = `feature-coverage-*.log`, **H** = probe manual (dicatat di `HISTORY.md`).
 
 Run terakhir (VM 112, kernel 6.8.0-147-generic): unarmed **43 pass / 0 fail / 3 skip**; armed (setelah initrd inject) **44 pass / 1 fail / 4 skip** — 1 fail itu pre-flight "kcore absent", yaitu modul bekerja.
 

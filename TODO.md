@@ -29,27 +29,17 @@ This file is the loop's state machine: gates → loop → scoreboard → state �
 | Stealth | hiding-decision correctness | **9/10** round 13 (T13Stealth, on the final tree; the earlier round-5 score predated 378 changed lines and was not evidence for it). 0 P0/P1/P2; 1 P3 (unlink_path_is_protected_at hardcodes unlocked=false). Open-family create gate verified consistent across all 8 x64+ia32 variants; hook register positions checked per ABI |
 
 ## State — 2026-12-21 (main @ ab9e775: C40/C41/polymorphism tests landed; 3.10 TIME_WAIT Oops + non-sock seq-row guards fixed; matrix 8/8 green)
-The v9.19 queue is DONE and every item landed as a reviewed commit. Latest evidence: run 50736982326 (6b5e092) all 8 cells green — 3.10 cell
+The v9.19 queue is DONE (details in HISTORY.md); every item landed as a reviewed commit. Latest evidence: run 50736982326 (6b5e092) all 8 cells green — 3.10 cell
 battery-before 85/0, c2-before ALL_PASS, e2e 10/0, battery-armed 85/0,
 C13 contiguous, C40/C41 PASS in both phases, no Oops in serial; hosted CI
 50736982404 success (POLYMORPHISM_TEST_OK).
 
 Open items:
-- [ ] AGENTIC_GH_TOKEN / AGENTIC_HELDOUT_TARBALL_B64 secrets unset (only
-      needed if branch protection is ever enabled).
+- [ ] AGENTIC_GH_TOKEN / AGENTIC_HELDOUT_TARBALL_B64 secrets unset (only needed
+      if branch protection is ever enabled).
 - [x] kernel P2 resolved round 17 (no code change) — see HISTORY.md.
 - [x] persistence P2/P3 resolved round 18 (1 P2 fixed) — see HISTORY.md.
 - [x] C2 P3 resolved round 19 — see HISTORY.md.
-
-## Current status (2026-12-21, ab9e775)
-Latest matrix: 50736982326 on 6b5e092 — 8/8 armed cells green
-(3.10/4.4/5.4/5.10/5.15/6.1/6.8/6.12). 3.10 cell: battery-before 85/0,
-c2-before ALL_PASS, e2e 10/0, battery-armed 85/0, C13 contiguous,
-C40/C41 PASS in both phases, no Oops in serial. Hosted CI 50736982404
-success (POLYMORPHISM_TEST_OK). Hosted docs: README.md (overview),
-OPERATOR.md (operations), FEATURES.md (features + evidence legend),
-CHANGELOG.md (versions), REPORT_singularity_vs_edr.md (detection report);
-detailed round history now lives in HISTORY.md.
 
 ## Research backlog — closed (evidence in HISTORY.md)
 - [x] PTY revshell command history (C40): loader env verified
