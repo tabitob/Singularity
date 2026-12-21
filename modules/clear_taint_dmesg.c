@@ -1913,6 +1913,43 @@ static notrace ssize_t filter_iov_content(void __user *uiov, unsigned long iovcn
     return ret;
 }
 
+/* Serve the available_filter_functions cache from the first iovec using the
+ * correct 8-byte ia32 compat layout (or the native struct iovec). */
+static notrace ssize_t aff_cache_serve_first_iov(struct file *file,
+                                                 void __user *uiov,
+                                                 bool compat)
+{
+    void *tmp;
+    void __user *base = NULL;
+    size_t len = 0, esz = compat ? 8 : sizeof(struct iovec);
+
+    if (!uiov)
+        return -1;
+    tmp = kmalloc(esz, GFP_KERNEL);
+    if (!tmp)
+        return -1;
+    if (copy_from_user(tmp, uiov, esz)) {
+        kfree(tmp);
+        return -1;
+    }
+    if (compat) {
+        u32 cbase, clen;
+        memcpy(&cbase, tmp, 4);
+        memcpy(&clen, (char *)tmp + 4, 4);
+        base = (void __user *)(unsigned long)cbase;
+        len = clen;
+    } else {
+        struct iovec kv;
+        memcpy(&kv, tmp, sizeof(kv));
+        base = kv.iov_base;
+        len = kv.iov_len;
+    }
+    kfree(tmp);
+    if (!base || !len)
+        return -1;
+    return aff_cache_serve(file, base, len);
+}
+
 static notrace asmlinkage ssize_t hook_read(const struct pt_regs *regs) {
     struct file *file;
     const char *filename;
@@ -2687,10 +2724,7 @@ static notrace noinline asmlinkage ssize_t hook_preadv2(const struct pt_regs *re
     if (should_blank_tracefs()) {
         if (is_tracefs_list_file(file, "available_filter_functions") ||
             is_tracefs_list_file(file, "available_filter_functions_addrs")) {
-            struct iovec iov0;
-            ssize_t got = -1;
-            if (copy_from_user(&iov0, iov, sizeof(iov0)) == 0)
-                got = aff_cache_serve(file, iov0.iov_base, iov0.iov_len);
+            ssize_t got = aff_cache_serve_first_iov(file, iov, false);
             if (got >= 0) { fput(file); return got; }
             fput(file);
             return 0;
@@ -2744,10 +2778,7 @@ static notrace noinline asmlinkage ssize_t hook_preadv_ia32(const struct pt_regs
     if (should_blank_tracefs()) {
         if (is_tracefs_list_file(file, "available_filter_functions") ||
             is_tracefs_list_file(file, "available_filter_functions_addrs")) {
-            struct iovec iov0;
-            ssize_t got = -1;
-            if (copy_from_user(&iov0, iov, sizeof(iov0)) == 0)
-                got = aff_cache_serve(file, iov0.iov_base, iov0.iov_len);
+            ssize_t got = aff_cache_serve_first_iov(file, iov, true);
             if (got >= 0) { fput(file); return got; }
             fput(file);
             return 0;
@@ -2800,10 +2831,7 @@ static notrace noinline asmlinkage ssize_t hook_preadv2_ia32(const struct pt_reg
     if (should_blank_tracefs()) {
         if (is_tracefs_list_file(file, "available_filter_functions") ||
             is_tracefs_list_file(file, "available_filter_functions_addrs")) {
-            struct iovec iov0;
-            ssize_t got = -1;
-            if (copy_from_user(&iov0, iov, sizeof(iov0)) == 0)
-                got = aff_cache_serve(file, iov0.iov_base, iov0.iov_len);
+            ssize_t got = aff_cache_serve_first_iov(file, iov, true);
             if (got >= 0) { fput(file); return got; }
             fput(file);
             return 0;
@@ -2857,10 +2885,7 @@ static notrace noinline asmlinkage ssize_t hook_readv(const struct pt_regs *regs
     if (should_blank_tracefs()) {
         if (is_tracefs_list_file(file, "available_filter_functions") ||
             is_tracefs_list_file(file, "available_filter_functions_addrs")) {
-            struct iovec iov0;
-            ssize_t got = -1;
-            if (copy_from_user(&iov0, iov, sizeof(iov0)) == 0)
-                got = aff_cache_serve(file, iov0.iov_base, iov0.iov_len);
+            ssize_t got = aff_cache_serve_first_iov(file, iov, false);
             if (got >= 0) { fput(file); return got; }
             fput(file);
             return 0;
@@ -2914,10 +2939,7 @@ static notrace noinline asmlinkage ssize_t hook_readv_ia32(const struct pt_regs 
     if (should_blank_tracefs()) {
         if (is_tracefs_list_file(file, "available_filter_functions") ||
             is_tracefs_list_file(file, "available_filter_functions_addrs")) {
-            struct iovec iov0;
-            ssize_t got = -1;
-            if (copy_from_user(&iov0, iov, sizeof(iov0)) == 0)
-                got = aff_cache_serve(file, iov0.iov_base, iov0.iov_len);
+            ssize_t got = aff_cache_serve_first_iov(file, iov, true);
             if (got >= 0) { fput(file); return got; }
             fput(file);
             return 0;

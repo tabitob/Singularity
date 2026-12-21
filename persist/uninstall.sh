@@ -127,7 +127,7 @@ fi
 # Strip every remaining initrd too: after a kernel upgrade the previous
 # kernel's image would otherwise re-arm the module on the next old-kernel boot.
 stripfail=0
-for f in /boot/initrd.img-* /boot/initramfs-*.img /boot/*/*/initrd; do
+for f in /boot/initrd.img-* /boot/initramfs-*.img /boot/*/*/initrd /boot/*/*/*/initrd; do
     [ -f "$f" ] || continue
     [ "$f" = "$INITRD" ] && continue
     [ -x "$STRIP" ] || { stripfail=1; break; }
@@ -170,7 +170,7 @@ sys.path.insert(0, sys.argv[1])
 from initrd_inject import split_initrd, DEC
 from cpio_edit import ARTIFACTS
 NAMES = [n.encode() for n in ARTIFACTS]
-for path in sorted(glob.glob('/boot/initrd.img-*') + glob.glob('/boot/initramfs-*.img') + glob.glob('/boot/*/*/initrd')):
+for path in sorted(glob.glob('/boot/initrd.img-*') + glob.glob('/boot/initramfs-*.img') + glob.glob('/boot/*/*/initrd') + glob.glob('/boot/*/*/*/initrd')):
     if not os.path.isfile(path):
         continue
     data = open(path, 'rb').read()

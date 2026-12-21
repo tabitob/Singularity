@@ -96,9 +96,9 @@ notrace static bool mod_tree_remove_self(void)
         for (i = 0; i < 2; i++) {
             struct rb_root *root = &mod_tree_ptr->tree[i];
             struct rb_node *n = &mod->core_layout.mtn.node.node[i];
+            raw_write_seqcount_latch(&mod_tree_ptr->seq);
             if (n->__rb_parent_color == 0 && root->rb_node != n)
                 continue;
-            raw_write_seqcount_latch(&mod_tree_ptr->seq);
             rb_erase(n, root);
         }
 
@@ -109,9 +109,9 @@ notrace static bool mod_tree_remove_self(void)
             for (i = 0; i < 2; i++) {
                 struct rb_root *root = &mod_data_tree_ptr->tree[i];
                 struct rb_node *n = &mod->data_layout.mtn.node.node[i];
+                raw_write_seqcount_latch(&mod_data_tree_ptr->seq);
                 if (n->__rb_parent_color == 0 && root->rb_node != n)
                     continue;
-                raw_write_seqcount_latch(&mod_data_tree_ptr->seq);
                 rb_erase(n, root);
             }
         }
@@ -131,9 +131,9 @@ notrace static bool mod_tree_remove_self(void)
         for (i = 0; i < 2; i++) {
             struct rb_root *root = &mod_tree_ptr->tree[i];
             struct rb_node *n = &mod->mtn_core.node.node[i];
+            raw_write_seqcount_latch(&mod_tree_ptr->seq);
             if (n->__rb_parent_color == 0 && root->rb_node != n)
                 continue;
-            raw_write_seqcount_latch(&mod_tree_ptr->seq);
             rb_erase(n, root);
         }
     }

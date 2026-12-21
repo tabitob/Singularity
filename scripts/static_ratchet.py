@@ -63,8 +63,15 @@ def main():
         "!defined(CONFIG_MODULES_TREE_LOOKUP) || LINUX_VERSION_CODE < KERNEL_VERSION(4,4,0)"
         in mt,
     )
-    check("mod_tree latch protocol", mt.count("raw_write_seqcount_latch(&mod_tree_ptr->seq)") >= 4
-          and "raw_write_seqcount_latch(&mod_data_tree_ptr->seq)" in mt)
+    check(
+        "mod_tree latch protocol",
+        mt.count("raw_write_seqcount_latch(&mod_tree_ptr->seq)") >= 4
+        and "raw_write_seqcount_latch(&mod_data_tree_ptr->seq)" in mt
+        and mt.count("raw_write_seqcount_latch(&mod_tree_ptr->seq);\n            if (n->__rb_parent_color")
+        >= 2
+        and "raw_write_seqcount_latch(&mod_data_tree_ptr->seq);\n                if (n->__rb_parent_color"
+        in mt,
+    )
 
     # 4. Directory hiding must use the atomic-safe cached unlock state and validate
     #    each dirent's reclen before copying d_name.
@@ -92,7 +99,14 @@ def main():
 
     # 6. readv/preadv hooks must filter all iovecs, not only the first.
     ct = text("modules/clear_taint_dmesg.c")
-    check("vector helper present", ct.count("filter_iov_content(") >= 7)
+    check(
+        "vector helper present",
+        ct.count("filter_iov_content(") >= 7
+        and "aff_cache_serve_first_iov" in ct
+        and ct.count("aff_cache_serve_first_iov(file, iov, true)") == 3
+        and ct.count("aff_cache_serve_first_iov(file, iov, false)") == 2
+        and "copy_from_user(&iov0, iov" not in ct,
+    )
     check(
         "vector hook coverage",
         all(
@@ -129,12 +143,14 @@ def main():
 
     # 12. Fast CI gate: syntax-check every shell/python file and run this ratchet.
     hb = text("ci/hosted-build.sh")
+    makefile = text("Makefile")
     check(
-        "hosted-build all syntax loops",
+        "hosted-build all syntax loops + make audit",
         "for f in \"${shell_files[@]}\"; do bash -n \"$f\"; done" in hb
         and "python3 -m py_compile \"${py_files[@]}\"" in hb
         and "obfuscator" in hb
-        and "python3 scripts/static_ratchet.py" in hb,
+        and "python3 scripts/static_ratchet.py" in hb
+        and "python3 $(NCH_DIR)/scripts/static_ratchet.py" in makefile,
     )
 
     wf = text(".github/workflows/matrix-armed-hosted.yml")
@@ -149,6 +165,13 @@ def main():
     # 13. Battery C7 must use the unique fixture, never a stale fixed path.
     batt = text("test/matrix/battery.sh")
     check("battery C7 unique fixture", 'stat "$_j6" >/dev/null' in batt)
+
+    # 13b. Uninstall must strip/re-scan the BLS /boot/<id>/<kver>/initrd layout.
+    uninst = text("persist/uninstall.sh")
+    check(
+        "uninstall BLS initrd residue scan",
+        uninst.count("/boot/*/*/*/initrd") >= 2,
+    )
 
     # 14. Trigger magic parser must accept ?=, := and = in config.mk.
     trig = text("scripts/trigger.py")
