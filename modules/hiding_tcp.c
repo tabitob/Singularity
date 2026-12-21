@@ -236,7 +236,18 @@ static notrace asmlinkage long hooked_tcp4_seq_show(struct seq_file *seq, void *
 
     if (unlikely(!sk || (unsigned long)sk < PAGE_SIZE))
         return orig_tcp4_seq_show(seq, v);
-
+    /* 4.4+: SYN-RECV rows are passed as a request_sock with
+     * sk_state == TCP_NEW_SYN_RECV (3.10 has no such state). */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,4,0)
+    if (unlikely(sk->sk_state == TCP_NEW_SYN_RECV))
+        return orig_tcp4_seq_show(seq, v);
+#else
+    {
+        struct tcp_iter_state *sti = seq->private;
+        if (sti && sti->state == TCP_SEQ_STATE_OPENREQ)
+            return orig_tcp4_seq_show(seq, v);
+    }
+#endif
     /* sk_state rides in sock_common (offset 0 for both sock and tw). */
     if (unlikely(sk->sk_state == TCP_TIME_WAIT))
         hide = should_hide_twsk(sk);
@@ -273,7 +284,16 @@ static notrace asmlinkage long hooked_tcp6_seq_show(struct seq_file *seq, void *
 
     if (unlikely(!sk || (unsigned long)sk < PAGE_SIZE))
         return orig_tcp6_seq_show(seq, v);
-
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,4,0)
+    if (unlikely(sk->sk_state == TCP_NEW_SYN_RECV))
+        return orig_tcp6_seq_show(seq, v);
+#else
+    {
+        struct tcp_iter_state *sti = seq->private;
+        if (sti && sti->state == TCP_SEQ_STATE_OPENREQ)
+            return orig_tcp6_seq_show(seq, v);
+    }
+#endif
     if (unlikely(sk->sk_state == TCP_TIME_WAIT))
         hide = should_hide_twsk(sk);
     else
