@@ -227,6 +227,21 @@ Open (tracked, not blockers):
   (name check passes); in this design every child of a hidden dir is
   itself an artifact with a hidden name (ARTIFACTS set), so there is no
   population — accepted, listed under Residual leaks.
+- [x] ia32 `open_by_handle_at` / `name_to_handle_at` oracle (int 0x80) —
+  probe + battery cell landed round 37 (2026-12-14, dev host unarmed;
+  hosted matrix verdict pending): sysprobe `obh32flow` drives ia32 nr
+  341 (name_to_handle_at) and nr 342 (open_by_handle_at) with low-4GB
+  static handle/mnt buffers; battery C23-ia32 asserts HIDDEN DENIED -2,
+  HIDDEN MINTDENIED -2, CONTROL OPENED, under a local >=4.17 guard (the
+  ia32 handle hooks are ftrace-only; the <4.17 kprobe tier has none, same
+  contract as C6c-ia32). obh_flow order rewrote the old x64 flow: (1)
+  create plain file, (2) ONLY pre-rename mint is on the PLAIN name
+  (EOVERFLOW two-call dance), (3) open mount fd, (4) rename onto target,
+  (5) replay the pre-rename handle (name-keyed deny), (6) re-mint on the
+  now-existing hidden name so a missing-path ENOENT can never pass as a
+  hook denial (old order minted only after rename → vacuous PASS).
+  C13 sl-contiguity gained a one-retry plus distinct "(after retry)" PASS
+  label (seq_file reads race concurrent listener churn).
 - [x] `/proc/net/tcp` sl contiguity — CLOSED round 21 (code fix 870a8f1):
   tcp4/tcp6_seq_show print st->num (incremented by the ITERATOR —
   listening_get_next/established_get_next on every kernel 3.10..6.12,
