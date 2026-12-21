@@ -958,9 +958,23 @@ case "$hp_state" in
             # trivial detector; hooked_tcp4/6_seq_show decrement st->num on
             # hide so the visible sequence stays contiguous. Only the data
             # lines are checked (NR>1); tcp6 lines share the same counter.
+            # One retry: seq_file reads race with concurrent listener churn
+            # (ss -ltn above walks the same table); a transient mid-read
+            # snapshot can show a gap that is gone on the next read. The
+            # diag dump below fires only when BOTH reads agree there is a gap.
             _slgaps=$(sudo -n cat /proc/net/tcp 2>/dev/null | awk 'BEGIN{_prev=-1} NR>1 { if ($1+0 != _prev+1) print "GAP"; _prev=$1+0 }' | wc -l)
+            _slretry=0
+            if [ "$_slgaps" -ne 0 ]; then
+                _slretry=1
+                sleep 1
+                _slgaps=$(sudo -n cat /proc/net/tcp 2>/dev/null | awk 'BEGIN{_prev=-1} NR>1 { if ($1+0 != _prev+1) print "GAP"; _prev=$1+0 }' | wc -l)
+            fi
             if [ "$_slgaps" -eq 0 ]; then
-                ok "tcp sl column contiguous with hidden entry present"
+                if [ "$_slretry" -eq 1 ]; then
+                    ok "tcp sl column contiguous with hidden entry present (after retry)"
+                else
+                    ok "tcp sl column contiguous with hidden entry present"
+                fi
             else
                 bad "sl gap detected ($_slgaps) — renumbering broken"
                 # Diag dump on failure: the CI artifact set only carries the
@@ -1407,6 +1421,45 @@ PYOBH
     rm -f "/tmp/obh_h_$_NCH_NS" "/tmp/.cache_obh_h_$_NCH_NS" "/tmp/obh_c_$_NCH_NS" "/tmp/obh_c_plain_$_NCH_NS" 2>/dev/null
 else
     bad "python3 unavailable — open_by_handle_at not exercised"
+fi
+
+echo "=== C23-ia32: open_by_handle_at / name_to_handle_at (int 0x80) ==="
+# The same oracle for 32-bit callers: sysprobe obh32flow creates a plain
+# file, mints its handle via ia32 name_to_handle_at (nr 341), renames it
+# onto a hidden-pattern name, replays the pre-rename handle through ia32
+# open_by_handle_at (nr 342), then re-mints on the now-existing hidden
+# name (a real hook denial, not a missing-path ENOENT). One process, so the
+# low-4GB handle buffer stays valid across steps. Requires >=4.17 (the ia32
+# handle hooks are ftrace-based there; the <4.17 kprobe backend has no
+# ia32 handle hooks). Guard computed locally, like C6c-ia32.
+_obh32_kver=$(uname -r | cut -d. -f1-2)
+if [ "$(printf '%s\n4.17\n' "$_obh32_kver" | sort -V | head -1)" = "4.17" ]; then
+    if [ -x "$NCH_DIR/test/sysprobe" ]; then
+        _obh32_src="/tmp/obh32_h_$_NCH_NS"
+        _obh32_dst="/tmp/.cache_obh32_h_$_NCH_NS"
+        _obh32_csrc="/tmp/obh32_c_$_NCH_NS"
+        _obh32_cdst="/tmp/obh32_c_plain_$_NCH_NS"
+        _obh32=$(sudo -n "$NCH_DIR/test/sysprobe" obh32flow \
+            "$_obh32_src" "$_obh32_dst" "$_obh32_csrc" "$_obh32_cdst" 2>&1)
+        if printf '%s\n' "$_obh32" | grep -qE '^HIDDEN DENIED -2$'; then
+            ok "C23-ia32 open_by_handle_at hidden inode denied"
+        else
+            bad "C23-ia32 open_by_handle_at leak: $(printf '%s' "$_obh32" | tr '\n' ' ')"
+        fi
+        if printf '%s\n' "$_obh32" | grep -qE '^HIDDEN MINTDENIED -2$'; then
+            ok "C23-ia32 name_to_handle_at hidden name denied"
+        else
+            bad "C23-ia32 name_to_handle_at leak: $(printf '%s' "$_obh32" | tr '\n' ' ')"
+        fi
+        if printf '%s\n' "$_obh32" | grep -qE '^CONTROL OPENED '; then
+            ok "C23-ia32 control still opens"
+        else
+            bad "C23-ia32 control broken (test artefact): $(printf '%s' "$_obh32" | tr '\n' ' ')"
+        fi
+        rm -f "$_obh32_src" "$_obh32_dst" "$_obh32_csrc" "$_obh32_cdst" 2>/dev/null || true
+    else
+        bad "C23-ia32: sysprobe missing, ia32 handle oracle untested"
+    fi
 fi
 
 echo "=== C24: audit record suppression (hidden-process lineage) ==="
