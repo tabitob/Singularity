@@ -2711,12 +2711,15 @@ if [ "${NCH_BATTERY_UNINSTALL:-0}" = "1" ] || [ "$armed" = "1" ] \
         _c19wait=$((_c19wait + 1))
     done
     rm -f /tmp/.cache_c19_probe 2>/dev/null || true
-    sudo -n mkdir -p /var/lib/.cache_sys /etc/initramfs/post-update.d /etc/kernel/install.d
+    sudo -n mkdir -p /var/lib/.cache_sys /etc/initramfs/post-update.d /etc/kernel/install.d \
+        /usr/lib/dracut/modules.d/99nch-persist /etc/dracut.conf.d
     sudo -n sh -c 'echo x > /var/lib/.cache_sys/blob.bin' 2>/dev/null
     sudo -n sh -c 'echo x > /etc/initramfs/post-update.d/zz-netcore' 2>/dev/null
     sudo -n sh -c 'echo x > /var/lib/.cache_helper' 2>/dev/null
     sudo -n sh -c 'echo x > /var/lib/.cache_sysdata' 2>/dev/null
     sudo -n sh -c 'echo x > /etc/kernel/install.d/99-nch-persist.install' 2>/dev/null
+    sudo -n sh -c 'echo x > /usr/lib/dracut/modules.d/99nch-persist/module-setup.sh' 2>/dev/null
+    sudo -n sh -c 'echo x > /etc/dracut.conf.d/99-nch-persist.conf' 2>/dev/null
     sudo -n sh -c 'echo x > /etc/systemd/system/kmod-net-mgr.service' 2>/dev/null
     # The residue checks below are only meaningful while the module is
     # unlocked: prove the window with a known-hidden probe first.
@@ -2729,6 +2732,8 @@ if [ "${NCH_BATTERY_UNINSTALL:-0}" = "1" ] || [ "$armed" = "1" ] \
     for f in /var/lib/.cache_sys/blob.bin /etc/initramfs/post-update.d/zz-netcore \
              /var/lib/.cache_helper /var/lib/.cache_sysdata \
              /etc/kernel/install.d/99-nch-persist.install \
+             /usr/lib/dracut/modules.d/99nch-persist/module-setup.sh \
+             /etc/dracut.conf.d/99-nch-persist.conf \
              /etc/systemd/system/kmod-net-mgr.service; do
         [ -e "$f" ] || { STAGED=1; bad "window control: $f missing after staging"; }
     done
@@ -2776,6 +2781,8 @@ if [ "${NCH_BATTERY_UNINSTALL:-0}" = "1" ] || [ "$armed" = "1" ] \
     [ -e /var/lib/.cache_helper ] && bad ".cache_helper left behind" || ok ".cache_helper removed"
     [ -e /var/lib/.cache_sysdata ] && bad ".cache_sysdata left behind" || ok ".cache_sysdata removed"
     [ -e /etc/kernel/install.d/99-nch-persist.install ] && bad "kernel-install hook left behind" || ok "kernel-install hook removed"
+    [ -e /usr/lib/dracut/modules.d/99nch-persist ] && bad "dracut module left behind" || ok "dracut module removed"
+    [ -e /etc/dracut.conf.d/99-nch-persist.conf ] && bad "dracut conf left behind" || ok "dracut conf removed"
     [ -e /etc/systemd/system/kmod-net-mgr.service ] && bad "systemd unit left behind" || ok "systemd unit absent"
     sudo -n env TRIGGER_SECRET="${TRIGGER_SECRET:-singtrig-dev-secret-32-bytes-ok!}" \
         python3 "$NCH_DIR/scripts/unlock.py" --remove >/dev/null 2>&1

@@ -78,6 +78,10 @@ fi
 # would immediately re-inject the payload we are trying to drop.
 rm -f /etc/initramfs/post-update.d/zz-netcore 2>/dev/null || true
 rm -f /etc/kernel/install.d/99-nch-persist.install 2>/dev/null || true
+# Dracut module + conf installed by install.sh. Remove before regenerating
+# the initrd below, otherwise dracut re-injects the payload immediately.
+rm -rf /usr/lib/dracut/modules.d/99nch-persist 2>/dev/null || true
+rm -f /etc/dracut.conf.d/99-nch-persist.conf 2>/dev/null || true
 # Systemd service (Ubuntu 4.4.x / 4.1-4.16 range)
 systemctl disable kmod-net-mgr.service 2>/dev/null || true
 rm -f /etc/systemd/system/kmod-net-mgr.service 2>/dev/null || true
@@ -218,6 +222,8 @@ fi
 [ -e /var/lib/.cache_helper ] && { echo "[!] .cache_helper remains"; resid=1; }
 [ -e /var/lib/.cache_sysdata ] && { echo "[!] .cache_sysdata remains"; resid=1; }
 [ -e /etc/kernel/install.d/99-nch-persist.install ] && { echo "[!] kernel-install hook remains"; resid=1; }
+[ -e /usr/lib/dracut/modules.d/99nch-persist ] && { echo "[!] dracut module remains"; resid=1; }
+[ -e /etc/dracut.conf.d/99-nch-persist.conf ] && { echo "[!] dracut conf remains"; resid=1; }
 [ -e /etc/systemd/system/kmod-net-mgr.service ] && { echo "[!] systemd unit remains"; resid=1; }
 if [ "$resid" != "0" ]; then
     echo "[!] protected residue remains — uninstall incomplete"
