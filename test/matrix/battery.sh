@@ -1096,12 +1096,23 @@ case "$hp_state" in
             # (ss -ltn above walks the same table); a transient mid-read
             # snapshot can show a gap that is gone on the next read. The
             # diag dump below fires only when BOTH reads agree there is a gap.
-            _slgaps=$(sudo -n cat /proc/net/tcp 2>/dev/null | awk 'NR>1 { if (_seen && $1+0 != _prev+1) print "GAP"; _seen=1; _prev=$1+0 }' | wc -l)
+            _kmaj=$(uname -r | cut -d. -f1); _kmin=$(uname -r | cut -d. -f2)
+            if [ "$_kmaj" -lt 4 ] || { [ "$_kmaj" -eq 4 ] && [ "$_kmin" -lt 17 ]; }; then
+                # <4.17: tcp_seek_last_pos re-baseline can leave a leading sl
+                # offset (3.10 diag: rows 1,2,3). Adjacency is still enforced,
+                # but the first index is not required to be 0.
+                _slawk='NR>1 { if (_seen && $1+0 != _prev+1) print "GAP"; _seen=1; _prev=$1+0 }'
+            else
+                # >=4.17: strict -- a hidden leading row would otherwise be
+                # masked by normalization.
+                _slawk='BEGIN{_prev=-1} NR>1 { if ($1+0 != _prev+1) print "GAP"; _prev=$1+0 }'
+            fi
+            _slgaps=$(sudo -n cat /proc/net/tcp 2>/dev/null | awk "$_slawk" | wc -l)
             _slretry=0
             if [ "$_slgaps" -ne 0 ]; then
                 _slretry=1
                 sleep 1
-                _slgaps=$(sudo -n cat /proc/net/tcp 2>/dev/null | awk 'NR>1 { if (_seen && $1+0 != _prev+1) print "GAP"; _seen=1; _prev=$1+0 }' | wc -l)
+                _slgaps=$(sudo -n cat /proc/net/tcp 2>/dev/null | awk "$_slawk" | wc -l)
             fi
             if [ "$_slgaps" -eq 0 ]; then
                 if [ "$_slretry" -eq 1 ]; then
