@@ -34,12 +34,10 @@ battery-before 85/0, c2-before ALL_PASS, e2e 10/0, battery-armed 85/0,
 C13 contiguous, C40/C41 PASS in both phases, no Oops in serial; hosted CI
 50736982404 success (POLYMORPHISM_TEST_OK).
 
-Open items:
-- [ ] AGENTIC_GH_TOKEN / AGENTIC_HELDOUT_TARBALL_B64 secrets unset (only needed
-      if branch protection is ever enabled).
-- [x] kernel P2 resolved round 17 (no code change) — see HISTORY.md.
-- [x] persistence P2/P3 resolved round 18 (1 P2 fixed) — see HISTORY.md.
-- [x] C2 P3 resolved round 19 — see HISTORY.md.
+No open code items. All research backlog items are closed (below); the only
+deferred item is the AGENTIC_GH_TOKEN / AGENTIC_HELDOUT_TARBALL_B64 secrets
+pair — it only matters if branch protection is ever enabled (the workflows
+already fall back to GITHUB_TOKEN), so it stays out of the loop until then.
 
 ## Research backlog — closed (evidence in HISTORY.md)
 - [x] PTY revshell command history (C40): loader env verified
