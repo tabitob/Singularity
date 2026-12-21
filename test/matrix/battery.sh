@@ -787,7 +787,8 @@ echo "=== C42: PID probe oracles, all-signal kill gate, descendant exemption ===
 # control sibling guards against over-hiding. Separately, a hidden parent
 # must still be able to signal its own hidden child (real descendant).
 if command -v python3 >/dev/null 2>&1; then
-    _pidout=$(timeout 25 python3 - <<'PYPROBE' 2>&1
+    _pidrc=0
+    _pidout=$(timeout 25 python3 - 2>&1 <<'PYPROBE'
 import ctypes, os, signal, sys, time
 libc = ctypes.CDLL(None, use_errno=True)
 def sc(nr, *args):
@@ -851,16 +852,29 @@ for p in (pid, ctl):
     except OSError:
         pass
 PYPROBE
-    )
+    ) || _pidrc=$?
     _pidn=0
+    _piddesc=0
     while IFS= read -r _line; do
+        _payload=""
         case "$_line" in
-            OK\ *)  ok "C42 PID: ${_line#OK }"; _pidn=$((_pidn+1)) ;;
-            BAD\ *) bad "C42 PID: ${_line#BAD }"; _pidn=$((_pidn+1)) ;;
+            OK\ *)  _payload="${_line#OK }"; ok "C42 PID: $_payload" ;;
+            BAD\ *) _payload="${_line#BAD }"; bad "C42 PID: $_payload" ;;
+            *) continue ;;
+        esac
+        _pidn=$((_pidn+1))
+        case "$_payload" in
+            descendant-kill|descendant-kill\ *) _piddesc=1 ;;
         esac
     done <<< "$_pidout"
-    if [ "$_pidn" -eq 0 ]; then
-        bad "C42 PID probes produced no result: $(printf '%s' "$_pidout" | head -c 200)"
+    if [ "$_pidrc" -ne 0 ]; then
+        bad "C42 PID probe runner exited rc=$_pidrc (timeout or Python failure)"
+    fi
+    if [ "$_pidn" -ne 9 ]; then
+        bad "C42 expected 9 PID probe results, got $_pidn: $(printf '%s' "$_pidout" | head -c 200)"
+    fi
+    if [ "$_piddesc" -ne 1 ]; then
+        bad "C42 descendant-kill result missing; descendant exemption not exercised"
     fi
 else
     bad "C42 PID probes not exercised: python3 missing"
