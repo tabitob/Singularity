@@ -298,7 +298,9 @@ DEFINE_PID_HOOK(migrate_pages, regs->di)
 DEFINE_PID_HOOK(move_pages, regs->di)
 DEFINE_PID_HOOK(sched_getattr, regs->di)
 DEFINE_PID_HOOK(get_robust_list, regs->di)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5,16,0)
 DEFINE_PID_HOOK(perf_event_open, regs->si)
+#endif
 
 static asmlinkage long (*orig_ioprio_get)(const struct pt_regs *);
 static notrace asmlinkage long hook_ioprio_get(const struct pt_regs *regs)
@@ -489,7 +491,9 @@ DEFINE_PID_HOOK_IA32_1(migrate_pages, regs->bx)
 DEFINE_PID_HOOK_IA32_1(move_pages, regs->bx)
 DEFINE_PID_HOOK_IA32_1(sched_getattr, regs->bx)
 DEFINE_PID_HOOK_IA32_1(get_robust_list, regs->bx)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5,16,0)
 DEFINE_PID_HOOK_IA32_1(perf_event_open, regs->cx)
+#endif
 
 static asmlinkage long (*orig_ioprio_get_ia32)(const struct pt_regs *);
 static notrace asmlinkage long hook_ioprio_get_ia32(const struct pt_regs *regs)
@@ -560,9 +564,9 @@ static struct ftrace_hook hooks[] = {
     HOOK("__x64_sys_move_pages",              hook_move_pages,              &orig_move_pages),
     HOOK("__x64_sys_sched_getattr",           hook_sched_getattr,           &orig_sched_getattr),
     HOOK("__x64_sys_get_robust_list",         hook_get_robust_list,         &orig_get_robust_list),
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,1,0)
-    /* kernel/events/core.c is built with CFLAGS_REMOVE_ftrace on <=5.15,
-     * so __x64_sys_perf_event_open has no ftrace call site there. */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5,16,0)
+    /* kernel/events/core.c is built with CFLAGS_REMOVE_ftrace through 5.15,
+     * so __x64_sys_perf_event_open has no ftrace call site before 5.16. */
     HOOK("__x64_sys_perf_event_open",         hook_perf_event_open,         &orig_perf_event_open),
 #endif
     HOOK("__x64_sys_ioprio_get",              hook_ioprio_get,              &orig_ioprio_get),
@@ -596,7 +600,7 @@ static struct ftrace_hook hooks[] = {
     HOOK("__ia32_sys_move_pages",             hook_move_pages_ia32,         &orig_move_pages_ia32),
     HOOK("__ia32_sys_sched_getattr",          hook_sched_getattr_ia32,      &orig_sched_getattr_ia32),
     HOOK("__ia32_sys_get_robust_list",        hook_get_robust_list_ia32,    &orig_get_robust_list_ia32),
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,1,0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5,16,0)
     HOOK("__ia32_sys_perf_event_open",        hook_perf_event_open_ia32,    &orig_perf_event_open_ia32),
 #endif
     HOOK("__ia32_sys_ioprio_get",             hook_ioprio_get_ia32,         &orig_ioprio_get_ia32),

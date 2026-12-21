@@ -822,10 +822,10 @@ for name, fn in (
     emit(name, fn(), -3)  # -ESRCH
 # perf_event_open lives in kernel/events/core.c, which is compiled without
 # ftrace instrumentation through 5.15; the ftrace hook is only installed on
-# >=6.1 (kprobes cover <4.17). Mark that subtest n/a on 4.17..6.0 only.
+# >=5.16 (kprobes cover <4.17). Mark that subtest n/a on 4.17..5.15 only.
 _uver = tuple(int(x) for x in os.uname().release.split('.')[:2] if x.isdigit())
-if (4, 17) <= _uver < (6, 1):
-    print("OK perf_event_open n/a uninstrumented kernel/events/core.c on <6.1")
+if (4, 17) <= _uver < (5, 16):
+    print("OK perf_event_open n/a uninstrumented kernel/events/core.c on <5.16")
 else:
     emit("perf_event_open", sc(298, ctypes.create_string_buffer(128), pid, -1, -1, 0), -3)
 # sched_getattr (nr 315) appeared in 3.14; on 3.10 the optional hook is

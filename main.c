@@ -364,6 +364,14 @@ static int __init nch_init(void)
 
 fail:
     pr_warn("net: init err (%d/%d)\n", stage, ret);
+#ifndef SELFDEF_OFF
+    if (stage >= 2)
+        selfdefense_exit();
+# if LINUX_VERSION_CODE >= KERNEL_VERSION(4,17,0)
+    else if (stage >= 1)
+        sd_bootstrap_kprobe_unhook();
+# endif
+#endif
 #ifndef CORE_MIN
     if (stage >= 23)
         pid_probes_exit();
@@ -431,14 +439,6 @@ fail:
     }
     if (stage >= 3)
         reset_tainted_exit();
-#endif
-#ifndef SELFDEF_OFF
-    if (stage >= 2)
-        selfdefense_exit();
-# if LINUX_VERSION_CODE >= KERNEL_VERSION(4,17,0)
-    else if (stage >= 1)
-        sd_bootstrap_kprobe_unhook();
-# endif
 #endif
 #ifndef LKRG_OFF
     if (stage >= 1)
