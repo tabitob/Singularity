@@ -888,6 +888,131 @@ else
     bad "C42 PID probes not exercised: python3 missing"
 fi
 
+echo "=== C43: fsnotify hides hidden-pattern events ==="
+_fsn_kver=$(uname -r | cut -d. -f1-2)
+if [ "$(printf '%s\n5.9\n' "$_fsn_kver" | sort -V | head -1)" = "5.9" ]; then
+    if command -v python3 >/dev/null 2>&1; then
+        _fsn_out=$(NCH_FSN_NS="$_NCH_NS" python3 - <<'PY'
+import ctypes, os, select, struct, sys, time
+ns = os.environ["NCH_FSN_NS"]
+ctl = "/tmp/nch_fsn_ctl_%s" % ns
+hid = "/tmp/jira_fsn_%s" % ns
+ctl_name = os.path.basename(ctl)
+hid_name = os.path.basename(hid)
+libc = ctypes.CDLL(None, use_errno=True)
+libc.inotify_init1.argtypes = [ctypes.c_int]
+libc.inotify_init1.restype = ctypes.c_int
+libc.inotify_add_watch.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
+libc.inotify_add_watch.restype = ctypes.c_int
+fd = libc.inotify_init1(0x800)  # O_NONBLOCK
+if fd < 0:
+    print("ERR inotify_init1 errno=%d" % ctypes.get_errno()); sys.exit(0)
+mask = 0x100 | 0x20 | 0x8 | 0x4  # CREATE|OPEN|CLOSE_WRITE|ATTRIB
+wd = libc.inotify_add_watch(fd, b"/tmp", mask)
+if wd < 0:
+    print("ERR inotify_add_watch errno=%d" % ctypes.get_errno()); sys.exit(0)
+for path in (ctl, hid):
+    try:
+        f = os.open(path, os.O_CREAT | os.O_WRONLY, 0o600)
+        os.write(f, b"x")
+        os.close(f)
+    except OSError as e:
+        print("ERR create %s errno=%d" % (os.path.basename(path), e.errno))
+        sys.exit(0)
+names = set()
+deadline = time.time() + 0.5
+while time.time() < deadline:
+    r, _, _ = select.select([fd], [], [], 0.05)
+    if not r:
+        continue
+    try:
+        buf = os.read(fd, 65536)
+    except BlockingIOError:
+        continue
+    if not buf:
+        break
+    off = 0
+    while off + 16 <= len(buf):
+        _wd, _mask, _cookie, nlen = struct.unpack_from("iIII", buf, off)
+        nm = buf[off + 16:off + 16 + nlen].split(b"\0", 1)[0].decode("utf-8", "replace")
+        if nm:
+            names.add(nm)
+        off += 16 + nlen
+os.close(fd)
+try:
+    os.unlink(ctl)
+except OSError:
+    pass
+print("ctl=%d hid=%d" % (ctl_name in names, hid_name in names))
+PY
+) || _fsn_out="ERR runner"
+        case "$_fsn_out" in
+            "ctl=1 hid=0")
+                ok "C43: fsnotify drops hidden-name events, control visible" ;;
+            *)
+                bad "C43: fsnotify leak/missing: $_fsn_out" ;;
+        esac
+    else
+        bad "C43: fsnotify not exercised: python3 missing"
+    fi
+else
+    ok "C43: fsnotify n/a on kernel $_fsn_kver (<5.9, hook gated by signature)"
+fi
+
+echo "=== C44: chdir hides hidden directories ==="
+if command -v python3 >/dev/null 2>&1; then
+    _chdir_out=$(NCH_CHDIR_NS="$_NCH_NS" python3 - <<'PY'
+import ctypes, os, sys
+ns = os.environ["NCH_CHDIR_NS"]
+hid = "/tmp/jira_chdir_%s" % ns
+ctl = "/tmp/nch_chdir_%s" % ns
+kver = tuple(int(x) for x in os.uname().release.split("-")[0].split(".")[:2])
+libc = ctypes.CDLL(None, use_errno=True)
+def sc(nr, *args):
+    ctypes.set_errno(0)
+    r = libc.syscall(nr, *args)
+    return ctypes.get_errno() if r < 0 else 0
+rh = sc(83, hid.encode(), 0o755)
+rc = sc(83, ctl.encode(), 0o755)
+if rc != 0:
+    print("ERR mkdir ctl=%d" % rc); sys.exit(0)
+cc = sc(80, ctl.encode())
+if rh == 0:
+    ch = sc(80, hid.encode())
+    sc(80, b"/tmp")
+    try:
+        os.rmdir(ctl)
+    except OSError:
+        pass
+    print("chdir_hid=%d chdir_ctl=%d" % (ch, cc))
+elif rh in (1, 2, 13, 17) and kver < (4, 17):
+    sc(80, b"/tmp")
+    try:
+        os.rmdir(ctl)
+    except OSError:
+        pass
+    print("mkdir_refused=%d chdir_ctl=%d" % (rh, cc))
+else:
+    sc(80, b"/tmp")
+    try:
+        os.rmdir(ctl)
+    except OSError:
+        pass
+    print("ERR mkdir hid=%d ctl=%d" % (rh, rc))
+PY
+) || _chdir_out="ERR runner"
+    case "$_chdir_out" in
+        "chdir_hid=2 chdir_ctl=0")
+            ok "C44: chdir hidden dir ENOENT, control dir succeeds" ;;
+        mkdir_refused=*" chdir_ctl=0")
+            ok "C44: hidden mkdir refused by older backend, control chdir succeeds ($_chdir_out)" ;;
+        *)
+            bad "C44: chdir probe wrong: $_chdir_out" ;;
+    esac
+else
+    bad "C44: chdir not exercised: python3 missing"
+fi
+
 echo "=== C15: initrd stat camouflage (ino/size/ctime + fstat) ==="
 I=""
 for _cand in "/boot/initrd.img-$(uname -r)" \
@@ -2912,7 +3037,7 @@ from initrd_inject import split_initrd, DEC
 from cpio_edit import ARTIFACTS
 NAMES = [n.encode() for n in ARTIFACTS]
 paths = sorted(glob.glob('/boot/initrd.img-*') + glob.glob('/boot/initramfs-*.img')
-                   + glob.glob('/boot/*/*/initrd'))
+                   + glob.glob('/boot/*/*/initrd') + glob.glob('/boot/*/*/*/initrd'))
 if not paths:
     sys.exit(1)
 bad = []

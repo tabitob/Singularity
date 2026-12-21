@@ -1,23 +1,73 @@
 #!/usr/bin/env python3
 """Static regression ratchet for audit/critic findings.
 
-Runs in the fast CI gate before the kernel build. Each check pins a concrete
-bug class found in the deep review so a later refactor cannot silently
-reintroduce it. Failures are hard errors: this is a ratchet, not a report.
+Runs in the fast CI gate (`make audit` and ci/hosted-build.sh) before the
+kernel build. Each check pins a concrete bug class or test-coverage contract
+so a later refactor cannot silently reintroduce an old defect or delete the
+tests that guard it. Failures are hard errors: this is a ratchet, not a
+report.
 """
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 FAILURES = []
+SEEN = []
+
+# Keep this manifest in sync with check() calls below. If a check is deleted
+# (or a new one is added without updating the manifest) the ratchet fails.
+REQUIRED_CHECKS = (
+    "shell syntax",
+    "python syntax",
+    "required files present",
+    "Makefile build graph complete",
+    "version gates use KERNEL_VERSION",
+    "core.h 6.2 ftrace_regs gate",
+    "core.h 6.4 mod_mem gate",
+    "ftrace_helper 6.2 gate",
+    "hide_module typetab 5.3 gate",
+    "selfdefense core_layout page walk",
+    "mod_tree config guard",
+    "mod_tree latch protocol",
+    "hiding_directory cached unlock",
+    "dirent reclen validated before d_name copy",
+    "fdinfo pid_task RCU lifetime",
+    "vector helper present",
+    "vector hook coverage",
+    "dbus iov bounds + nofault",
+    "chdir and fchdir hooks present",
+    "fsnotify hook present and cached",
+    "pid kill oracle + descendant gate",
+    "audit pid= boundary",
+    "create accounting hidden-only",
+    "tainted_mask width",
+    "hidden_live_count dedup",
+    "hosted-build syntax loops + make audit",
+    "ci workflow gate cannot be disabled",
+    "workflow path filters + push suite default",
+    "cells cover supported kernels",
+    "guest-run regression does not skip",
+    "run-cell battery runs regression",
+    "battery harness integrity",
+    "battery required cases present",
+    "battery C43/C44 version guards",
+    "battery C7 unique fixture",
+    "battery C19 BLS initrd rescan",
+    "uninstall BLS initrd residue scan",
+    "trigger config parser",
+    "obfuscator rewrites MODULE_NAME",
+)
 
 
 def text(rel):
     return (ROOT / rel).read_text(encoding="utf-8", errors="replace")
 
 
-def check(name, ok, detail=""):
+def check(name, ok, detail="", record=True):
+    if record:
+        SEEN.append(name)
     if ok:
         print(f"[ratchet] PASS {name}")
     else:
@@ -25,8 +75,144 @@ def check(name, ok, detail=""):
         FAILURES.append(name)
 
 
+def collect_shell_files():
+    out = set()
+    for root_name in ("ci", "lab", "test", "persist", "dropper", "deployer", "loader"):
+        base = ROOT / root_name
+        if base.is_dir():
+            out.update(base.rglob("*.sh"))
+    return sorted(out)
+
+
+def collect_python_files():
+    out = set()
+    for root_name in ("scripts", "persist", "server", "ci", "obfuscator", "dropper", "deployer"):
+        base = ROOT / root_name
+        if not base.is_dir():
+            continue
+        for p in base.rglob("*.py"):
+            rel = p.relative_to(ROOT)
+            if rel.parts[:2] == ("server", "cs_work"):
+                continue
+            if "__pycache__" in rel.parts:
+                continue
+            out.add(p)
+    return sorted(out)
+
+
+def makefile_objs(mk):
+    lines = mk.splitlines()
+    start = None
+    for i, line in enumerate(lines):
+        if "$(MODULE_NAME)-objs" in line and ":=" in line:
+            start = i
+            break
+    if start is None:
+        return None
+    chunks = []
+    i = start
+    while i < len(lines):
+        line = lines[i].rstrip()
+        if line.endswith("\\"):
+            chunks.append(line[:-1])
+            i += 1
+            continue
+        chunks.append(line)
+        break
+    joined = " ".join(chunks)
+    if ":=" not in joined:
+        return None
+    return joined.split(":=", 1)[1].split()
+
+
 def main():
-    # 1. Version gates must use KERNEL_VERSION(), never raw 5+ digit literals.
+    # 1. Syntax check every project shell and Python file. CI also runs its
+    #    own loop; doing it inside make audit prevents bypassing the gate.
+    shell_fail = []
+    for p in collect_shell_files():
+        r = subprocess.run(["bash", "-n", str(p)], capture_output=True,
+                           text=True)
+        if r.returncode != 0:
+            shell_fail.append(f"{p.relative_to(ROOT)}: {r.stderr.strip()[:160]}")
+    check("shell syntax", not shell_fail, "; ".join(shell_fail[:5]))
+
+    py_fail = []
+    for p in collect_python_files():
+        try:
+            compile(p.read_text(encoding="utf-8", errors="replace"), str(p), "exec")
+        except SyntaxError as e:
+            py_fail.append(f"{p.relative_to(ROOT)}:{e.lineno}: {e.msg}")
+    # Shell heredocs hide Python from py_compile; compile quoted Python
+    # heredocs too so a syntax error inside a battery probe fails fast CI.
+    heredoc_re = re.compile(r"<<'([A-Za-z0-9_]+)'[^\n]*\n(.*?)\n\1(?:\n|$)", re.S)
+    for p in collect_shell_files():
+        src = p.read_text(encoding="utf-8", errors="replace")
+        for m in heredoc_re.finditer(src):
+            if not m.group(1).startswith("PY"):
+                continue
+            lineno = src[:m.start()].count("\n") + 1
+            try:
+                compile(m.group(2), f"{p.relative_to(ROOT)}:{lineno}", "exec")
+            except SyntaxError as e:
+                py_fail.append(f"{p.relative_to(ROOT)}:{lineno}: {e.msg}")
+    check("python syntax", not py_fail, "; ".join(py_fail[:5]))
+
+    # 2. Required files: tests, runners, audits and build glue must exist and
+    #    be non-empty, so an AI cannot silently delete the tests or CI entrypoint.
+    required_files = [
+        ".github/workflows/ci.yml",
+        ".github/workflows/matrix-armed-hosted.yml",
+        "Makefile", "main.c", "include/core.h",
+        "ftrace/ftrace_helper.h", "ftrace/ftrace_helper.c",
+        "ftrace/kprobe_helper.h", "ftrace/kprobe_helper.c",
+        "modules/hiding_directory.c", "modules/hiding_tcp.c",
+        "modules/clear_taint_dmesg.c", "modules/pid_probes.c",
+        "modules/hiding_chdir.c", "modules/hiding_notify.c", "modules/open.c",
+        "ci/hosted-build.sh", "ci/guest-run.sh", "ci/run-cell.sh",
+        "ci/run-hosted-cell.sh", "ci/prepare-cell.sh", "ci/prepare-config.sh",
+        "ci/cells-hosted.txt",
+        "test/matrix/battery.sh", "test/sysprobe.c",
+        "test/polymorphism_test.sh", "test/e2e_test.sh",
+        "test/update_e2e.sh", "test/c2_negative_vm.sh",
+        "test/matrix/6.8/Makefile",
+        "test/regression/f4_mmap_writepipe_bypass_regression.sh",
+        "test/regression/loop5_f2_statfs_ffree_counter_regression.sh",
+        "test/regression/loop9_f2_locks_show_container_regression.sh",
+        "scripts/static_ratchet.py", "scripts/syscall_surface.py",
+        "scripts/unlock.py", "scripts/trigger.py",
+        "obfuscator/name_randomizer.py", "obfuscator/ko_fragmenter.py",
+        "persist/install.sh", "persist/uninstall.sh", "persist/strip_initrd.sh",
+        "persist/initrd_inject.py", "persist/cpio_edit.py",
+    ]
+    missing_files = [rel for rel in required_files
+                     if not (ROOT / rel).is_file() or (ROOT / rel).stat().st_size == 0]
+    check("required files present", not missing_files, ", ".join(missing_files[:8]))
+
+    # 3. Kbuild object list must cover every modules/*.c and reference only
+    #    existing sources with no duplicate objects.
+    makefile = text("Makefile")
+    tokens = makefile_objs(makefile) or []
+    literal_objs = [t for t in tokens if not t.startswith("$(")]
+    expected_objs = {"main.o"} | {
+        f"modules/{p.stem}.o" for p in (ROOT / "modules").glob("*.c")
+    }
+    missing_objs = sorted(expected_objs - set(literal_objs))
+    extra_objs = sorted(set(literal_objs) - expected_objs)
+    bad_objs = [o for o in literal_objs if not (ROOT / (o[:-2] + ".c")).is_file()]
+    check(
+        "Makefile build graph complete",
+        tokens
+        and not missing_objs and not extra_objs and not bad_objs
+        and len(literal_objs) == len(set(literal_objs))
+        and tokens.count("$(NCH_HOOK_OBJ)") == 1
+        and "ftrace/ftrace_helper.o" in makefile
+        and "ftrace/kprobe_helper.o" in makefile
+        and (ROOT / "ftrace/ftrace_helper.o").with_suffix(".c").is_file()
+        and (ROOT / "ftrace/kprobe_helper.o").with_suffix(".c").is_file(),
+        f"missing={missing_objs[:4]} extra={extra_objs[:4]} bad={bad_objs[:4]}",
+    )
+
+    # 4. Version gates must use KERNEL_VERSION(), never raw 5+ digit literals.
     raw_gate = re.compile(r"LINUX_VERSION_CODE\s*(?:>=|<=|==|!=|>|<)\s*[0-9]{5,}")
     hits = []
     for ext in ("*.c", "*.h"):
@@ -47,7 +233,7 @@ def main():
     check("ftrace_helper 6.2 gate", "KERNEL_VERSION(6,2,0)" in text("ftrace/ftrace_helper.h"))
     check("hide_module typetab 5.3 gate", "KERNEL_VERSION(5,3,0)" in text("modules/hide_module.c"))
 
-    # 2. selfdefense must populate physical pages for core_layout backports too.
+    # 5. selfdefense must populate physical pages for core_layout backports too.
     sd = text("modules/selfdefense.c")
     check(
         "selfdefense core_layout page walk",
@@ -55,8 +241,8 @@ def main():
         in sd,
     )
 
-    # 3. mod_tree erase must be compiled only with CONFIG_MODULES_TREE_LOOKUP and
-    #    must bump the latch seqcount before every rb_erase.
+    # 6. mod_tree erase must be compiled only with CONFIG_MODULES_TREE_LOOKUP and
+    #    must bump the latch seqcount once per tree before the guarded erase.
     mt = text("modules/mod_tree_hide.c")
     check(
         "mod_tree config guard",
@@ -73,7 +259,7 @@ def main():
         in mt,
     )
 
-    # 4. Directory hiding must use the atomic-safe cached unlock state and validate
+    # 7. Directory hiding must use the atomic-safe cached unlock state and validate
     #    each dirent's reclen before copying d_name.
     hd = text("modules/hiding_directory.c")
     check("hiding_directory cached unlock", "nch_unlock_query() nch_unlock_cached_state()" in hd
@@ -88,7 +274,7 @@ def main():
         and body.find("offset + (long)reclen > result") < body.find("memcpy(namebuf"),
     )
 
-    # 5. fdinfo hooks must pin task_struct for the pid_task lifetime.
+    # 8. fdinfo hooks must pin task_struct for the pid_task lifetime.
     hi = text("modules/hidden_inodes.c")
     fdinfo_hits = list(re.finditer(r"task = pid_task\(find_vpid\(pid\), PIDTYPE_PID\);", hi))
     check(
@@ -97,7 +283,8 @@ def main():
         and all("rcu_read_lock();" in hi[max(0, m.start() - 200):m.start()] for m in fdinfo_hits),
     )
 
-    # 6. readv/preadv hooks must filter all iovecs, not only the first.
+    # 9. readv/preadv hooks must filter all iovecs, not only the first;
+    #    available_filter_functions early serve must use compat-aware iovec.
     ct = text("modules/clear_taint_dmesg.c")
     check(
         "vector helper present",
@@ -118,70 +305,205 @@ def main():
         and "filter_kmsg_line(iov_copy->iov_base" not in ct,
     )
 
-    # 7. D-Bus kretprobe must bound iov copies and disable page faults.
+    # 10. D-Bus kretprobe must bound iov copies and disable page faults.
     ht = text("modules/hiding_tcp.c")
     check(
         "dbus iov bounds + nofault",
         "if (iov.iov_len < (size_t)ret)" in ht and ht.count("pagefault_disable();") >= 3,
     )
 
-    # 8. Audit pid parser must not match the pid= substring inside ppid=.
+    # 11. chdir/fchdir and fsnotify hooks must stay present on both backends.
+    hc = text("modules/hiding_chdir.c")
+    check(
+        "chdir and fchdir hooks present",
+        all(s in hc for s in (
+            '"__x64_sys_chdir"', '"__x64_sys_fchdir"',
+            '"__ia32_sys_chdir"', '"__ia32_sys_fchdir"',
+            '"sys_chdir"', '"sys_fchdir"',
+        )),
+    )
+    hn = text("modules/hiding_notify.c")
+    check(
+        "fsnotify hook present and cached",
+        "LINUX_VERSION_CODE >= KERNEL_VERSION(5,9,0)" in hn
+        and "nch_unlock_cached_state()" in hn
+        and 'HOOK("fsnotify", hook_fsnotify' in hn
+        and "file_name && notify_name_hidden" in hn,
+    )
+
+    # 12. PID probes must hide every kill signal but preserve hidden-descendant
+    #     signaling; kill and ia32/kprobe hooks must exist.
+    pp = text("modules/pid_probes.c")
+    check(
+        "pid kill oracle + descendant gate",
+        "Any signal number is the same existence oracle" in pp
+        and "pid_is_descendant_of_current" in pp
+        and 'HOOK("__x64_sys_kill"' in pp
+        and "hook_kill_ia32" in pp
+        and "hook_kill_kp" in pp,
+    )
+
+    # 13. Audit pid parser must not match the pid= substring inside ppid=.
     aud = text("modules/audit.c")
     check("audit pid= boundary", '/* "ppid=" contains "pid="; only accept a standalone pid= token. */' in aud)
 
-    # 9. Create hooks must register the hidden inode only for hidden names.
+    # 14. Create hooks must register the hidden inode only for hidden names.
     op = text("modules/open.c")
     check("create accounting hidden-only", op.count("if (r == 0 && should_hide_path_at(") >= 4)
 
-    # 10. tainted_mask is unsigned int on all supported kernels.
+    # 15. tainted_mask is unsigned int on all supported kernels.
     rt = text("modules/reset_tainted.c")
     check("tainted_mask width", "static unsigned int *taint_mask_ptr" in rt)
 
-    # 11. hidden_live_count must not double-count child PIDs recorded in both tables.
+    # 16. hidden_live_count must not double-count child PIDs recorded in both tables.
     hp = text("modules/hidden_pids.c")
     check("hidden_live_count dedup", "task_newtask records the child in both tables; count it once." in hp)
 
-    # 12. Fast CI gate: syntax-check every shell/python file and run this ratchet.
+    # 17. Fast CI gate: syntax loops, make audit (both static + syscall gates),
+    #     polymorphism test and release build must stay wired.
     hb = text("ci/hosted-build.sh")
-    makefile = text("Makefile")
     check(
-        "hosted-build all syntax loops + make audit",
+        "hosted-build syntax loops + make audit",
         "for f in \"${shell_files[@]}\"; do bash -n \"$f\"; done" in hb
         and "python3 -m py_compile \"${py_files[@]}\"" in hb
         and "obfuscator" in hb
-        and "python3 scripts/static_ratchet.py" in hb
-        and "python3 $(NCH_DIR)/scripts/static_ratchet.py" in makefile,
+        and 'make audit KDIR="$kdir"' in hb
+        and "bash test/polymorphism_test.sh" in hb
+        and 'make release TARGET_KVER="$kver" KDIR="$kdir" RELEASE_ALLOW_DEFAULT=1' in hb
+        and "python3 $(NCH_DIR)/scripts/static_ratchet.py" in makefile
+        and "python3 $(NCH_DIR)/scripts/syscall_surface.py" in makefile,
+    )
+
+    # 18. The always-on fast workflow must not be skippable or soft-failing.
+    ci = text(".github/workflows/ci.yml")
+    check(
+        "ci workflow gate cannot be disabled",
+        "run: bash ci/hosted-build.sh" in ci
+        and "continue-on-error" not in ci
+        and "if: false" not in ci
+        and "push:" in ci and "pull_request:" in ci,
     )
 
     wf = text(".github/workflows/matrix-armed-hosted.yml")
     check(
         "workflow path filters + push suite default",
-        "'scripts/**'" in wf
-        and "'obfuscator/**'" in wf
+        all(p in wf for p in (
+            "'modules/**'", "'include/**'", "'Makefile'", "'ci/*.sh'",
+            "'test/**'", "'scripts/**'", "'obfuscator/**'",
+        ))
         and "INPUT_SUITE: ${{ github.event.inputs.suite || '' }}" in wf
-        and "types: [labeled, synchronize, opened]" in wf,
+        and "types: [labeled, synchronize, opened]" in wf
+        and "bash ci/run-hosted-cell.sh" in wf
+        and "continue-on-error" not in wf,
     )
 
-    # 13. Battery C7 must use the unique fixture, never a stale fixed path.
+    cells_text = text("ci/cells-hosted.txt")
+    cells = set()
+    for line in cells_text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if ":" in line:
+            cells.add(line.split(":", 1)[0])
+    check(
+        "cells cover supported kernels",
+        {"3.10", "4.4", "5.4", "5.10", "5.15", "6.1", "6.8", "6.12"} <= cells,
+        f"missing={sorted({'3.10','4.4','5.4','5.10','5.15','6.1','6.8','6.12'} - cells)}",
+    )
+
+    # 19. Guest runner: a missing/empty regression suite must fail, not skip.
+    gr = text("ci/guest-run.sh")
+    check(
+        "guest-run regression does not skip",
+        'echo "ERROR: no test/regression directory; regression phase cannot be empty" >&2' in gr
+        and 'echo "ERROR: no regression tests present under test/regression" >&2' in gr
+        and "skipping regression phase" not in gr
+        and 'run_test "$LABEL" test/matrix/battery.sh' in gr
+        and "test/matrix/6.8" in gr,
+    )
+
+    # 20. Default push suite (battery) must also run the armed regression files.
+    rcell = text("ci/run-cell.sh")
+    battery_block = re.search(r"\n    battery\)\n(.*?)\n        ;;", rcell, re.S)
+    check(
+        "run-cell battery runs regression",
+        bool(battery_block)
+        and "phase regression regression-armed" in battery_block.group(1)
+        and "phase battery battery-armed" in battery_block.group(1),
+    )
+
+    # 21. Battery harness integrity: helpers must count pass/fail, skip must be
+    #     a failure, no early exit 0, and final exit status is FAIL count.
     batt = text("test/matrix/battery.sh")
+    harness_ok = (
+        "PASS=0; FAIL=0" in batt
+        and re.search(r'ok\(\)\s*\{\s*echo "PASS: \$1";\s*PASS=\$\(\(PASS\+1\)\);\s*\}', batt)
+        is not None
+        and re.search(r'bad\(\)\s*\{\s*echo "FAIL: \$1";\s*FAIL=\$\(\(FAIL\+1\)\);\s*\}', batt)
+        is not None
+        and re.search(r'skip\(\)\s*\{\s*bad "not exercised: \$1";\s*\}', batt) is not None
+        and batt.rstrip().endswith("exit $FAIL")
+        and re.search(r"(?m)^\s*exit\s+0\b", batt) is None
+    )
+    check("battery harness integrity", harness_ok)
+
+    expected_cases = {
+        "C1", "C2", "C3", "C4", "C5", "C5b", "C6", "C6b", "C6c", "C7", "C8",
+        "C9", "C10", "C11", "C12", "C13", "C13b", "C13c", "C13d", "C13e",
+        "C14", "C15", "C16", "C17", "C18", "C19", "C22", "C23", "C23-ia32",
+        "C24", "C25", "C26", "C27", "C28", "C29", "C30", "C31", "C31b",
+        "C32", "C33", "C34", "C35", "C36", "C37", "C38", "C39", "C40",
+        "C41", "C42", "C43", "C44",
+    }
+    found_cases = set(re.findall(r'^\s*echo "=== (C[^":]+):', batt, re.M))
+    check(
+        "battery required cases present",
+        expected_cases <= found_cases,
+        f"missing={sorted(expected_cases - found_cases)}",
+    )
+
+    # 22. Battery C7 must use the unique fixture, never a stale fixed path.
     check("battery C7 unique fixture", 'stat "$_j6" >/dev/null' in batt)
 
-    # 13b. Uninstall must strip/re-scan the BLS /boot/<id>/<kver>/initrd layout.
+    # 22b. C43 must stay >=5.9-gated and C44 must tolerate pre-4.17 mkdir denial.
+    check(
+        "battery C43/C44 version guards",
+        "5.9" in batt
+        and "ctl=1 hid=0" in batt
+        and "kver < (4, 17)" in batt
+        and "mkdir_refused" in batt,
+    )
+
+    # 23. Battery C19 must re-scan the BLS ESP initrd layout too.
+    check(
+        "battery C19 BLS initrd rescan",
+        "glob.glob('/boot/*/*/*/initrd')" in batt,
+    )
+
+    # 24. Uninstall must strip/re-scan the BLS /boot/<id>/<kver>/initrd layout.
     uninst = text("persist/uninstall.sh")
     check(
         "uninstall BLS initrd residue scan",
         uninst.count("/boot/*/*/*/initrd") >= 2,
     )
 
-    # 14. Trigger magic parser must accept ?=, := and = in config.mk.
+    # 25. Trigger magic parser must accept ?=, := and = in config.mk.
     trig = text("scripts/trigger.py")
     check("trigger config parser", r"(?:\?=|:=|=)" in trig)
 
-    # 15. Source obfuscator must rewrite MODULE_NAME, not a dead obj-m literal.
+    # 26. Source obfuscator must rewrite MODULE_NAME, not a dead obj-m literal.
     nr = text("obfuscator/name_randomizer.py")
     check(
         "obfuscator rewrites MODULE_NAME",
         "re.sub(r'^MODULE_NAME" in nr and "MODULE_NAME :=" in nr,
+    )
+
+    check(
+        "ratchet manifest",
+        set(SEEN) == set(REQUIRED_CHECKS),
+        f"missing={sorted(set(REQUIRED_CHECKS) - set(SEEN))} "
+        f"extra={sorted(set(SEEN) - set(REQUIRED_CHECKS))}",
+        record=False,
     )
 
     if FAILURES:

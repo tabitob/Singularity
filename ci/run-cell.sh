@@ -138,6 +138,7 @@ case "${SUITE}" in
         phase battery battery-before
         phase install
         reboot_guest
+        phase regression regression-armed
         phase battery battery-armed
         ;;
     regression)

@@ -228,8 +228,8 @@ case "$PHASE" in
     regression)
         load_config
         if [ ! -d "${TREE}/test/regression" ]; then
-            echo "WARNING: no test/regression directory; skipping regression phase" >&2
-            exit 0
+            echo "ERROR: no test/regression directory; regression phase cannot be empty" >&2
+            exit 1
         fi
         tests=()
         for t in "${TREE}"/test/regression/*.sh; do
@@ -241,8 +241,8 @@ case "$PHASE" in
             tests+=("test/regression/${base}.sh")
         done
         if [ "${#tests[@]}" -eq 0 ]; then
-            echo "WARNING: no regression tests present under test/regression; skipping regression phase" >&2
-            exit 0
+            echo "ERROR: no regression tests present under test/regression" >&2
+            exit 1
         fi
         ensure_services
         ensure_armed
