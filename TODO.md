@@ -417,6 +417,19 @@ Open (tracked, not blockers):
   tw addresses directly (no sock-only fields), and hooked_tcp4/6_seq_show
   dispatch on sk_state == TCP_TIME_WAIT (sk_state lives in sock_common,
   valid for both). 6.8 and 6.12 release builds green after the fix.
+- Follow-up (13250ac): non-sock seq rows (3.10 OPENREQ request_sock,
+  4.4+ TCP_NEW_SYN_RECV) now return to the original show untouched
+  (version-gated; TCP_NEW_SYN_RECV is an enum, #ifdef never sees it).
+  C13's sl contiguity awk no longer assumes the first index is 0 -- but
+  only below 4.17 (6b5e092): 3.10's leading sl offset is a
+  tcp_seek_last_pos re-baseline artifact, and >=4.17 keeps the strict
+  first-row==0 check so normalization can't mask a hidden leading row.
+  Verified: release builds green against 3.10 EL7 headers, 6.8, 6.12.
+- **Final matrix verdict (run 50736982326 on 6b5e092): 8/8 cells green**
+  (3.10/4.4/5.4/5.10/5.15/6.1/6.8/6.12). 3.10 cell: battery-before 85/0,
+  c2-before ALL_PASS, e2e 10/0, battery-armed 85/0, C13 contiguous,
+  C40/C41 PASS in both phases, no Oops in serial. ci run 50736982404
+  success (POLYMORPHISM_TEST_OK).
 - 3.10 matrix red on run 50724867661 (d0d7cc4) is NOT a battery/C23-ia32
   stall: battery-before 79/0 and c2-before ALL_PASS; after `=== PASS
   install ===` the guest reboot hung with `NMI watchdog: BUG: soft
