@@ -46,12 +46,23 @@ notrace int child_pid_count(void)
 notrace int hidden_live_count(void)
 {
     unsigned long flags;
-    int i, live = 0;
+    int i, j, live = 0;
 
     rcu_read_lock();
     spin_lock_irqsave(&hidden_pids_lock, flags);
     for (i = 0; i < hidden_count; i++) {
-        if (hidden_pids[i] > 0 && pid_task(find_vpid(hidden_pids[i]), PIDTYPE_PID))
+        bool in_child = false;
+        if (hidden_pids[i] <= 0 ||
+            !pid_task(find_vpid(hidden_pids[i]), PIDTYPE_PID))
+            continue;
+        /* task_newtask records the child in both tables; count it once. */
+        for (j = 0; j < child_count; j++) {
+            if (child_pids[j] == hidden_pids[i]) {
+                in_child = true;
+                break;
+            }
+        }
+        if (!in_child)
             live++;
     }
     for (i = 0; i < child_count; i++) {

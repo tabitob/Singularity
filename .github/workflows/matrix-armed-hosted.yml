@@ -50,8 +50,11 @@ name: armed-matrix-hosted
       # (e.g. the C29 ctypes buffer fix) must still run the matrix that
       # exercises it, or a broken test ships unverified.
       - 'test/**'
+      - 'scripts/**'
+      - 'obfuscator/**'
+      - '.github/**'
   pull_request:
-    types: [labeled, synchronize]
+    types: [labeled, synchronize, opened]
 
 permissions:
   contents: read
@@ -76,7 +79,7 @@ jobs:
       - id: matrix
         env:
           INPUT_CELLS: ${{ github.event.inputs.cells || '' }}
-          INPUT_SUITE: ${{ github.event.inputs.suite || 'all' }}
+          INPUT_SUITE: ${{ github.event.inputs.suite || '' }}
         run: |
           set -euo pipefail
           cells="${INPUT_CELLS:-}"

@@ -554,9 +554,9 @@ fi
 rm -rf /tmp/jira_c6c_new 2>/dev/null || true
 
 echo "=== C7: stat hide ==="
-stat /tmp/jira_hidden >/dev/null 2>&1 && bad "stat succeeded on hidden" || ok "stat ENOENT on hidden"
+stat "$_j6" >/dev/null 2>&1 && bad "stat succeeded on hidden" || ok "stat ENOENT on hidden"
 stat -c %n /tmp/control_file >/dev/null 2>&1 && ok "control file stat OK" || bad "control stat failed"
-rm -f /tmp/jira_hidden /tmp/control_file
+rm -f "$_j6" /tmp/control_file
 
 echo "=== C9: kill -59 no longer escalates (feature removed v9.x) ==="
 # The kill -59 / become_root trigger was REMOVED (CHANGELOG: "README drops the

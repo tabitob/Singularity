@@ -63,7 +63,11 @@ for out, seed in ((a, None), (b, None), (c, 4242), (d, 4242)):
     run_randomizer(out, seed)
 
 def module_name(d):
-    m = re.search(r"obj-m \+= (\S+)\.o", open(os.path.join(d, "Makefile")).read())
+    t = open(os.path.join(d, "Makefile")).read()
+    m = re.search(r"^MODULE_NAME\s*[?:+]?=\s*(\S+)", t, re.M)
+    if m:
+        return m.group(1)
+    m = re.search(r"obj-m \+= (\S+)\.o", t)
     return m.group(1) if m else ""
 
 def function_names(d):

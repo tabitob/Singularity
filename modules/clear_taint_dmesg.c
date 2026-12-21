@@ -1772,6 +1772,147 @@ notrace static ssize_t filter_kmsg_line(char __user *user_buf, ssize_t bytes_rea
     return ret;
 }
 
+/* Filter a kernel buffer in place, keeping only complete non-sensitive
+ * lines (same semantics as filter_buffer_content). */
+static notrace size_t filter_kernel_lines(char *buf, size_t len)
+{
+    char *line_start = buf, *line_end;
+    size_t out = 0;
+
+    while ((line_end = strchr(line_start, '\n'))) {
+        size_t line_len = (size_t)(line_end - line_start);
+        char saved = *line_end;
+
+        *line_end = '\0';
+        if (!line_contains_sensitive_info(line_start)) {
+            if (out != (size_t)(line_start - buf))
+                memmove(buf + out, line_start, line_len);
+            out += line_len;
+            buf[out++] = '\n';
+        }
+        *line_end = saved;
+        line_start = line_end + 1;
+    }
+    return out;
+}
+
+/* Gather readv/preadv iovecs, filter the whole logical buffer, then scatter
+ * the filtered bytes back. The old code only copied the first iovec and
+ * ignored the rest, so multi-iovec reads leaked sensitive lines or wrote
+ * orig_res bytes into a shorter first iovec. compat=true is the 8-byte
+ * ia32 iovec layout (u32 base, u32 len). */
+static notrace ssize_t filter_iov_content(void __user *uiov, unsigned long iovcnt,
+                                          ssize_t orig_res, bool is_kmsg,
+                                          bool compat)
+{
+    void *iovbuf = NULL, *kbuf = NULL;
+    size_t total, esz, off = 0;
+    unsigned long i;
+    ssize_t ret = orig_res;
+
+    if (!uiov || orig_res <= 0 || iovcnt == 0 || iovcnt > 1024)
+        return orig_res;
+
+    total = (size_t)orig_res;
+    if (total > MAX_CAP)
+        total = MAX_CAP;
+    esz = compat ? 8 : sizeof(struct iovec);
+
+    iovbuf = kvmalloc(iovcnt * esz, GFP_KERNEL);
+    if (!iovbuf)
+        return orig_res;
+    if (copy_from_user(iovbuf, uiov, iovcnt * esz)) {
+        kvfree(iovbuf);
+        return orig_res;
+    }
+    kbuf = kvmalloc(total + 1, GFP_KERNEL);
+    if (!kbuf) {
+        kvfree(iovbuf);
+        return orig_res;
+    }
+
+    for (i = 0; i < iovcnt && off < total; i++) {
+        u64 base = 0, len = 0;
+        size_t n;
+        char *slot = (char *)iovbuf + i * esz;
+
+        if (compat) {
+            u32 cbase, clen;
+            memcpy(&cbase, slot, 4);
+            memcpy(&clen, slot + 4, 4);
+            base = cbase;
+            len = clen;
+        } else {
+            struct iovec kv;
+            memcpy(&kv, slot, sizeof(kv));
+            base = (u64)(unsigned long)kv.iov_base;
+            len = kv.iov_len;
+        }
+        if (!base || !len)
+            continue;
+        n = (size_t)len;
+        if (n > total - off)
+            n = total - off;
+        if (copy_from_user((char *)kbuf + off,
+                           (void __user *)(unsigned long)base, n)) {
+            kvfree(kbuf);
+            kvfree(iovbuf);
+            return orig_res;
+        }
+        off += n;
+    }
+    if (off < total) {
+        kvfree(kbuf);
+        kvfree(iovbuf);
+        return orig_res;
+    }
+    ((char *)kbuf)[total] = '\0';
+
+    if (is_kmsg) {
+        ret = line_contains_sensitive_info((char *)kbuf) ? 0 : (ssize_t)total;
+    } else {
+        ret = (ssize_t)filter_kernel_lines((char *)kbuf, total);
+    }
+    if (ret > 0) {
+        size_t out_off = 0, remain = (size_t)ret;
+        for (i = 0; i < iovcnt && remain; i++) {
+            u64 base = 0, len = 0;
+            size_t n;
+            char *slot = (char *)iovbuf + i * esz;
+
+            if (compat) {
+                u32 cbase, clen;
+                memcpy(&cbase, slot, 4);
+                memcpy(&clen, slot + 4, 4);
+                base = cbase;
+                len = clen;
+            } else {
+                struct iovec kv;
+                memcpy(&kv, slot, sizeof(kv));
+                base = (u64)(unsigned long)kv.iov_base;
+                len = kv.iov_len;
+            }
+            if (!base || !len)
+                continue;
+            n = (size_t)len;
+            if (n > remain)
+                n = remain;
+            if (copy_to_user((void __user *)(unsigned long)base,
+                             (char *)kbuf + out_off, n)) {
+                ret = -EFAULT;
+                break;
+            }
+            out_off += n;
+            remain -= n;
+        }
+        if (ret > 0 && remain)
+            ret = -EFAULT;
+    }
+    kvfree(kbuf);
+    kvfree(iovbuf);
+    return ret;
+}
+
 static notrace asmlinkage ssize_t hook_read(const struct pt_regs *regs) {
     struct file *file;
     const char *filename;
@@ -2513,42 +2654,9 @@ static notrace noinline asmlinkage ssize_t hook_preadv(const struct pt_regs *reg
     }
 
     is_kmsg = is_kmsg_device(filename);
-    if (is_kmsg) {
-        /* HARDENED_USERCOPY (Ubuntu 5.4/5.15): stack buffers passed to
-         * copy_from_user in ftrace-hooked functions fail the frame-based
-         * object-size check. Use kmalloc'd memory. */
-        struct iovec *iov_copy = kmalloc(sizeof(*iov_copy), GFP_KERNEL);
-        if (!iov_copy) {
-            fput(file);
-            return orig_res;
-        }
-        if (copy_from_user(iov_copy, iov, sizeof(*iov_copy))) {
-            kfree(iov_copy);
-            fput(file);
-            return orig_res;
-        }
-        filtered = filter_kmsg_line(iov_copy->iov_base, orig_res);
-        kfree(iov_copy);
-        fput(file);
-        return filtered;
-    }
-
-    {
-        struct iovec *iov_copy = kmalloc(sizeof(*iov_copy), GFP_KERNEL);
-        if (!iov_copy) {
-            fput(file);
-            return orig_res;
-        }
-        if (copy_from_user(iov_copy, iov, sizeof(*iov_copy))) {
-            kfree(iov_copy);
-            fput(file);
-            return orig_res;
-        }
-        filtered = filter_buffer_content(iov_copy->iov_base, orig_res);
-        kfree(iov_copy);
-        fput(file);
-        return filtered;
-    }
+    filtered = filter_iov_content(iov, regs->dx, orig_res, is_kmsg, false);
+    fput(file);
+    return filtered;
 }
 
 /* v8.6 (L4): preadv2 (syscall 327) was in no hook table — an EDR reading
@@ -2606,23 +2714,9 @@ static notrace noinline asmlinkage ssize_t hook_preadv2(const struct pt_regs *re
     }
 
     is_kmsg = is_kmsg_device(filename);
-    {
-        struct iovec *iov_copy = kmalloc(sizeof(*iov_copy), GFP_KERNEL);
-        if (!iov_copy) {
-            fput(file);
-            return orig_res;
-        }
-        if (copy_from_user(iov_copy, iov, sizeof(*iov_copy))) {
-            kfree(iov_copy);
-            fput(file);
-            return orig_res;
-        }
-        filtered = is_kmsg ? filter_kmsg_line(iov_copy->iov_base, orig_res)
-                           : filter_buffer_content(iov_copy->iov_base, orig_res);
-        kfree(iov_copy);
-        fput(file);
-        return filtered;
-    }
+    filtered = filter_iov_content(iov, regs->dx, orig_res, is_kmsg, false);
+    fput(file);
+    return filtered;
 }
 
 static notrace noinline asmlinkage ssize_t hook_preadv_ia32(const struct pt_regs *regs) {
@@ -2677,42 +2771,9 @@ static notrace noinline asmlinkage ssize_t hook_preadv_ia32(const struct pt_regs
     }
 
     is_kmsg = is_kmsg_device(filename);
-    if (is_kmsg) {
-        /* HARDENED_USERCOPY (Ubuntu 5.4/5.15): stack buffers passed to
-         * copy_from_user in ftrace-hooked functions fail the frame-based
-         * object-size check. Use kmalloc'd memory. */
-        struct iovec *iov_copy = kmalloc(sizeof(*iov_copy), GFP_KERNEL);
-        if (!iov_copy) {
-            fput(file);
-            return orig_res;
-        }
-        if (copy_from_user(iov_copy, iov, sizeof(*iov_copy))) {
-            kfree(iov_copy);
-            fput(file);
-            return orig_res;
-        }
-        filtered = filter_kmsg_line(iov_copy->iov_base, orig_res);
-        kfree(iov_copy);
-        fput(file);
-        return filtered;
-    }
-
-    {
-        struct iovec *iov_copy = kmalloc(sizeof(*iov_copy), GFP_KERNEL);
-        if (!iov_copy) {
-            fput(file);
-            return orig_res;
-        }
-        if (copy_from_user(iov_copy, iov, sizeof(*iov_copy))) {
-            kfree(iov_copy);
-            fput(file);
-            return orig_res;
-        }
-        filtered = filter_buffer_content(iov_copy->iov_base, orig_res);
-        kfree(iov_copy);
-        fput(file);
-        return filtered;
-    }
+    filtered = filter_iov_content(iov, regs->dx, orig_res, is_kmsg, true);
+    fput(file);
+    return filtered;
 }
 static notrace noinline asmlinkage ssize_t hook_preadv2_ia32(const struct pt_regs *regs) {
     struct file *file;
@@ -2766,42 +2827,9 @@ static notrace noinline asmlinkage ssize_t hook_preadv2_ia32(const struct pt_reg
     }
 
     is_kmsg = is_kmsg_device(filename);
-    if (is_kmsg) {
-        /* HARDENED_USERCOPY (Ubuntu 5.4/5.15): stack buffers passed to
-         * copy_from_user in ftrace-hooked functions fail the frame-based
-         * object-size check. Use kmalloc'd memory. */
-        struct iovec *iov_copy = kmalloc(sizeof(*iov_copy), GFP_KERNEL);
-        if (!iov_copy) {
-            fput(file);
-            return orig_res;
-        }
-        if (copy_from_user(iov_copy, iov, sizeof(*iov_copy))) {
-            kfree(iov_copy);
-            fput(file);
-            return orig_res;
-        }
-        filtered = filter_kmsg_line(iov_copy->iov_base, orig_res);
-        kfree(iov_copy);
-        fput(file);
-        return filtered;
-    }
-
-    {
-        struct iovec *iov_copy = kmalloc(sizeof(*iov_copy), GFP_KERNEL);
-        if (!iov_copy) {
-            fput(file);
-            return orig_res;
-        }
-        if (copy_from_user(iov_copy, iov, sizeof(*iov_copy))) {
-            kfree(iov_copy);
-            fput(file);
-            return orig_res;
-        }
-        filtered = filter_buffer_content(iov_copy->iov_base, orig_res);
-        kfree(iov_copy);
-        fput(file);
-        return filtered;
-    }
+    filtered = filter_iov_content(iov, regs->dx, orig_res, is_kmsg, true);
+    fput(file);
+    return filtered;
 }
 
 static notrace noinline asmlinkage ssize_t hook_readv(const struct pt_regs *regs) {
@@ -2856,42 +2884,9 @@ static notrace noinline asmlinkage ssize_t hook_readv(const struct pt_regs *regs
     }
 
     is_kmsg = is_kmsg_device(filename);
-    if (is_kmsg) {
-        /* HARDENED_USERCOPY (Ubuntu 5.4/5.15): stack buffers passed to
-         * copy_from_user in ftrace-hooked functions fail the frame-based
-         * object-size check. Use kmalloc'd memory. */
-        struct iovec *iov_copy = kmalloc(sizeof(*iov_copy), GFP_KERNEL);
-        if (!iov_copy) {
-            fput(file);
-            return orig_res;
-        }
-        if (copy_from_user(iov_copy, iov, sizeof(*iov_copy))) {
-            kfree(iov_copy);
-            fput(file);
-            return orig_res;
-        }
-        filtered = filter_kmsg_line(iov_copy->iov_base, orig_res);
-        kfree(iov_copy);
-        fput(file);
-        return filtered;
-    }
-
-    {
-        struct iovec *iov_copy = kmalloc(sizeof(*iov_copy), GFP_KERNEL);
-        if (!iov_copy) {
-            fput(file);
-            return orig_res;
-        }
-        if (copy_from_user(iov_copy, iov, sizeof(*iov_copy))) {
-            kfree(iov_copy);
-            fput(file);
-            return orig_res;
-        }
-        filtered = filter_buffer_content(iov_copy->iov_base, orig_res);
-        kfree(iov_copy);
-        fput(file);
-        return filtered;
-    }
+    filtered = filter_iov_content(iov, regs->dx, orig_res, is_kmsg, false);
+    fput(file);
+    return filtered;
 }
 
 static notrace noinline asmlinkage ssize_t hook_readv_ia32(const struct pt_regs *regs) {
@@ -2946,42 +2941,9 @@ static notrace noinline asmlinkage ssize_t hook_readv_ia32(const struct pt_regs 
     }
 
     is_kmsg = is_kmsg_device(filename);
-    if (is_kmsg) {
-        /* HARDENED_USERCOPY (Ubuntu 5.4/5.15): stack buffers passed to
-         * copy_from_user in ftrace-hooked functions fail the frame-based
-         * object-size check. Use kmalloc'd memory. */
-        struct iovec *iov_copy = kmalloc(sizeof(*iov_copy), GFP_KERNEL);
-        if (!iov_copy) {
-            fput(file);
-            return orig_res;
-        }
-        if (copy_from_user(iov_copy, iov, sizeof(*iov_copy))) {
-            kfree(iov_copy);
-            fput(file);
-            return orig_res;
-        }
-        filtered = filter_kmsg_line(iov_copy->iov_base, orig_res);
-        kfree(iov_copy);
-        fput(file);
-        return filtered;
-    }
-
-    {
-        struct iovec *iov_copy = kmalloc(sizeof(*iov_copy), GFP_KERNEL);
-        if (!iov_copy) {
-            fput(file);
-            return orig_res;
-        }
-        if (copy_from_user(iov_copy, iov, sizeof(*iov_copy))) {
-            kfree(iov_copy);
-            fput(file);
-            return orig_res;
-        }
-        filtered = filter_buffer_content(iov_copy->iov_base, orig_res);
-        kfree(iov_copy);
-        fput(file);
-        return filtered;
-    }
+    filtered = filter_iov_content(iov, regs->dx, orig_res, is_kmsg, true);
+    fput(file);
+    return filtered;
 }
 
 static notrace int hook_sched_debug_show(struct seq_file *m, void *v) {

@@ -793,7 +793,7 @@ static notrace asmlinkage long hook_utimensat_time3232(const struct pt_regs *reg
         if (nch_create_blocked(AT_FDCWD, p)) \
             return -ENOENT; \
         r = orig_##nm(regs); \
-        if (r == 0) \
+        if (r == 0 && should_hide_path_at(AT_FDCWD, p)) \
             nch_ino_add_path(AT_FDCWD, p); \
         return r; \
     }
@@ -807,7 +807,7 @@ static notrace asmlinkage long hook_utimensat_time3232(const struct pt_regs *reg
         if (nch_create_blocked(d, p)) \
             return -ENOENT; \
         r = orig_##nm(regs); \
-        if (r == 0) \
+        if (r == 0 && should_hide_path_at(d, p)) \
             nch_ino_add_path(d, p); \
         return r; \
     }
@@ -984,7 +984,7 @@ static notrace asmlinkage long hook_x64_symlinkat(const struct pt_regs *regs)
     if (nch_create_blocked(d, p))
         return -ENOENT;
     r = orig_x64_symlinkat(regs);
-    if (r == 0)
+    if (r == 0 && should_hide_path_at(d, p))
         nch_ino_add_path(d, p);
     return r;
 }
@@ -998,7 +998,7 @@ static notrace asmlinkage long hook_ia32_symlinkat(const struct pt_regs *regs)
     if (nch_create_blocked(d, p))
         return -ENOENT;
     r = orig_ia32_symlinkat(regs);
-    if (r == 0)
+    if (r == 0 && should_hide_path_at(d, p))
         nch_ino_add_path(d, p);
     return r;
 }

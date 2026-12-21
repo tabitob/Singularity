@@ -203,7 +203,24 @@ static notrace pid_t extract_pid_from_audit_msg(const char *data, size_t len)
         return -1;
     
     data_end = data + len;
-    pid_start = find_substring_safe(data, len, "pid=", 4);
+    /* "ppid=" contains "pid="; only accept a standalone pid= token. */
+    pid_start = NULL;
+    {
+        const char *scan = data;
+        size_t remaining = len;
+        while (remaining >= 4) {
+            const char *hit = find_substring_safe(scan, remaining, "pid=", 4);
+            if (!hit)
+                break;
+            if (hit == data || hit[-1] == ' ' || hit[-1] == '\t' ||
+                hit[-1] == ':' || hit[-1] == '(' || hit[-1] == ',') {
+                pid_start = hit;
+                break;
+            }
+            scan = hit + 4;
+            remaining = (size_t)(data_end - scan);
+        }
+    }
     if (!pid_start)
         return -1;
     

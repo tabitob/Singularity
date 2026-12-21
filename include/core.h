@@ -23,7 +23,7 @@ const char *nch_c2_ip(void);
 
 /* struct fd lost its ->file member in 6.12 (fd_file() replaces it).
  * One name for both kernels; defined after fs.h/version.h are visible. */
-#if LINUX_VERSION_CODE >= 396288   /* 6.12.0 */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,12,0)
 #define NCH_FD_FILE(fdv) fd_file(fdv)
 #else
 #define NCH_FD_FILE(fdv) ((fdv).file)
@@ -33,7 +33,7 @@ const char *nch_c2_ip(void);
  * core_layout landed in upstream 4.5 but was backported to Ubuntu 4.4.x.
  * The Makefile probes include/linux/module.h and sets -DNCH_HAVE_CORE_LAYOUT
  * when the struct field exists regardless of version number. */
-#if LINUX_VERSION_CODE >= 393728   /* 6.4.0 */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,4,0)
 #define NCH_HAVE_MOD_MEM 1
 #define NCH_TEXT_BASE(m) ((unsigned long)(m)->mem[MOD_TEXT].base)
 #define NCH_TEXT_SIZE(m) ((unsigned long)(m)->mem[MOD_TEXT].size)
@@ -47,9 +47,9 @@ const char *nch_c2_ip(void);
 #endif
 
 /* Setting the instruction pointer from a ftrace callback:
- *   >=6.6 : ftrace_regs_set_instruction_pointer()
- *   6.1-6.5: struct ftrace_regs wraps a struct pt_regs (->regs.ip) */
-#if LINUX_VERSION_CODE >= 394240   /* 6.6.0 */
+ *   >=6.2 : ftrace_regs_set_instruction_pointer()
+ *   6.1   : struct ftrace_regs wraps a struct pt_regs (->regs.ip) */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,2,0)
 #define NCH_SET_IP(fregs, ip) ftrace_regs_set_instruction_pointer((fregs), (ip))
 #else
 #define NCH_SET_IP(fregs, ip) do { struct pt_regs *__r = ftrace_get_regs(fregs); __r->ip = (unsigned long)(ip); } while (0)

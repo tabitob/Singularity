@@ -143,8 +143,14 @@ def main():
     mk = os.path.join(dst, 'Makefile')
     if os.path.exists(mk):
         text = open(mk).read()
-        text = text.replace('obj-m += singularity.o', f'obj-m += {mod_name}.o')
-        text = re.sub(r'singularity-objs', f'{mod_name}-objs', text)
+        # The build keys off MODULE_NAME; only renaming the legacy obj-m
+        # literal left the fresh kernel module named net_core_helper.
+        text = re.sub(r'^MODULE_NAME\s*[?:+]?=\s*\S+',
+                      f'MODULE_NAME := {mod_name}', text, flags=re.M)
+        if 'MODULE_NAME :=' not in text:
+            text = f'MODULE_NAME := {mod_name}\n' + text
+        text = text.replace('obj-m += singularity.o', f'obj-m += $(MODULE_NAME).o')
+        text = re.sub(r'singularity-objs', '$(MODULE_NAME)-objs', text)
         open(mk, 'w').write(text)
 
     print(f"[+] module name: {mod_name}")

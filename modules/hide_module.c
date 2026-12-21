@@ -157,7 +157,7 @@ static void __remove_symbols_from_kallsyms(struct module *mod)
     mod->kallsyms->num_symtab = 0;
     mod->kallsyms->symtab = NULL;
     mod->kallsyms->strtab = NULL;
-#if LINUX_VERSION_CODE >= 393728   /* 6.4: typetab added */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5,3,0)   /* typetab added in 5.3 */
     mod->kallsyms->typetab = NULL;
 #endif
 #else

@@ -34,6 +34,9 @@ extern void rb_erase(struct rb_node *, struct rb_root *);
 
 notrace static bool mod_tree_remove_self(void)
 {
+#if !defined(CONFIG_MODULES_TREE_LOOKUP) || LINUX_VERSION_CODE < KERNEL_VERSION(4,4,0)
+    return false;
+#else
     static struct latch_tree_root *mod_tree_ptr;
     struct module *mod = THIS_MODULE;
 
@@ -95,6 +98,7 @@ notrace static bool mod_tree_remove_self(void)
             struct rb_node *n = &mod->core_layout.mtn.node.node[i];
             if (n->__rb_parent_color == 0 && root->rb_node != n)
                 continue;
+            raw_write_seqcount_latch(&mod_tree_ptr->seq);
             rb_erase(n, root);
         }
 
@@ -107,6 +111,7 @@ notrace static bool mod_tree_remove_self(void)
                 struct rb_node *n = &mod->data_layout.mtn.node.node[i];
                 if (n->__rb_parent_color == 0 && root->rb_node != n)
                     continue;
+                raw_write_seqcount_latch(&mod_data_tree_ptr->seq);
                 rb_erase(n, root);
             }
         }
@@ -128,6 +133,7 @@ notrace static bool mod_tree_remove_self(void)
             struct rb_node *n = &mod->mtn_core.node.node[i];
             if (n->__rb_parent_color == 0 && root->rb_node != n)
                 continue;
+            raw_write_seqcount_latch(&mod_tree_ptr->seq);
             rb_erase(n, root);
         }
     }
@@ -137,6 +143,7 @@ notrace static bool mod_tree_remove_self(void)
 #endif
 
     return true;
+#endif
 }
 
 /* called from module_hide_current() after the list_del steps */

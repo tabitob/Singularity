@@ -613,7 +613,7 @@ static void sd_init_mod_pages(void)
 
     sd_mod_phys_count = 0;
 
-#if LINUX_VERSION_CODE >= 393728
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,4,0)
     {
         enum mod_mem_type s;
         for (s = 0; s < MOD_MEM_NUM_TYPES; s++) {
@@ -633,6 +633,12 @@ static void sd_init_mod_pages(void)
 #elif defined(NCH_HAVE_CORE_LAYOUT)
     va   = (unsigned long)THIS_MODULE->core_layout.base;
     size = THIS_MODULE->core_layout.size;
+    for (offset = 0; offset < size && sd_mod_phys_count < SD_MAX_MOD_PAGES;
+         offset += PAGE_SIZE) {
+        pg = vmalloc_to_page((void *)(va + offset));
+        if (pg)
+            sd_mod_phys_pages[sd_mod_phys_count++] = page_to_phys(pg) & PAGE_MASK;
+    }
 #else
     /* vanilla <4.5 without backport (CentOS 7, RHEL 3.10) */
     va   = (unsigned long)THIS_MODULE->module_core;

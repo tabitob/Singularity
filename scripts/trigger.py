@@ -25,7 +25,7 @@ def _config_magic():
     try:
         import pathlib, re
         cfg = pathlib.Path(__file__).resolve().parent.parent / "config.mk"
-        m = re.search(r"^ICMP_MAGIC_PAYLOAD\s*\?=\s*(\S+)", cfg.read_text(), re.M)
+        m = re.search(r"^ICMP_MAGIC_PAYLOAD\s*(?:\?=|:=|=)\s*(\S+)", cfg.read_text(), re.M)
         if m:
             return m.group(1)
     except OSError:

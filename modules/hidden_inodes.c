@@ -17,6 +17,7 @@
 #include <linux/filelock.h>
 #endif
 #include <linux/seq_file.h>
+#include <linux/rcupdate.h>
 
 /*
  * Per-superblock hidden-inode accounting.
@@ -654,6 +655,7 @@ static notrace int hooked_seq_fdinfo_open(struct inode *inode,
         kstrtouint(pid_name, 10, &pid))
         return real_seq_fdinfo_open(inode, file);   /* not an fdinfo leaf */
 
+    rcu_read_lock();
     task = pid_task(find_vpid(pid), PIDTYPE_PID);
     if (task) {
         task_lock(task);
@@ -667,6 +669,7 @@ static notrace int hooked_seq_fdinfo_open(struct inode *inode,
         }
         task_unlock(task);
     }
+    rcu_read_unlock();
     if (target) {
         hit = nch_hidden_ino_hit_verified(file_inode(target));
         /* loop20 F-4: the inode table only catches files the create
@@ -713,6 +716,7 @@ static notrace int hook_seq_fdinfo_open_kp(struct pt_regs *regs)
         kstrtouint(pid_name, 10, &pid))
         return 0;
 
+    rcu_read_lock();
     task = pid_task(find_vpid(pid), PIDTYPE_PID);
     if (task) {
         task_lock(task);
@@ -726,6 +730,7 @@ static notrace int hook_seq_fdinfo_open_kp(struct pt_regs *regs)
         }
         task_unlock(task);
     }
+    rcu_read_unlock();
     if (target) {
         hit = nch_hidden_ino_hit_verified(file_inode(target));
         /* Same name fallback as the ftrace backend (loop20 F-4). */

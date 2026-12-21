@@ -1421,27 +1421,46 @@ static int dbus_recvmsg_ret(struct kretprobe_instance *ri,
     }
     sockfd_put(sock);
 
-    /* Navigate msghdr → first iov → data buffer. */
-    if (!d->umsg || copy_from_user(&kmsg, d->umsg, sizeof(kmsg)) != 0)
+    /* Navigate msghdr → first iov → data buffer.  kretprobe context has
+     * preemption disabled: disable page faults around every user access. */
+    pagefault_disable();
+    if (!d->umsg || copy_from_user(&kmsg, d->umsg, sizeof(kmsg)) != 0) {
+        pagefault_enable();
         return 0;
-    if (kmsg.msg_iovlen < 1 || !kmsg.msg_iov)
+    }
+    if (kmsg.msg_iovlen < 1 || !kmsg.msg_iov) {
+        pagefault_enable();
         return 0;
-    if (copy_from_user(&iov, kmsg.msg_iov, sizeof(iov)) != 0)
+    }
+    if (copy_from_user(&iov, kmsg.msg_iov, sizeof(iov)) != 0) {
+        pagefault_enable();
         return 0;
+    }
+    pagefault_enable();
     if (!iov.iov_base || iov.iov_len == 0)
+        return 0;
+    /* Never read past the first iovec; a multi-iov D-Bus message is left
+     * untouched (fail open) instead of copying ret bytes from iov_base. */
+    if (iov.iov_len < (size_t)ret)
         return 0;
 
     kbuf = kmalloc(ret, GFP_ATOMIC);
     if (!kbuf)
         return 0;
 
+    pagefault_disable();
     if (copy_from_user(kbuf, iov.iov_base, ret)) {
+        pagefault_enable();
         kfree(kbuf);
         return 0;
     }
+    pagefault_enable();
 
-    if (nch_filter_dbus_msg(kbuf, ret))
+    if (nch_filter_dbus_msg(kbuf, ret)) {
+        pagefault_disable();
         (void)copy_to_user(iov.iov_base, kbuf, ret);
+        pagefault_enable();
+    }
 
     kfree(kbuf);
     return 0;
