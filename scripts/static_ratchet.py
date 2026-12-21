@@ -45,6 +45,7 @@ REQUIRED_CHECKS = (
     "tainted_mask width",
     "hidden_live_count dedup",
     "hosted-build syntax loops + make audit",
+    "hosted-cell uses resilient apt refresh",
     "ci workflow gate cannot be disabled",
     "workflow path filters + push suite default",
     "cells cover supported kernels",
@@ -183,6 +184,7 @@ def main():
         "modules/hiding_chdir.c", "modules/hiding_notify.c", "modules/open.c",
         "ci/hosted-build.sh", "ci/guest-run.sh", "ci/run-cell.sh",
         "ci/run-hosted-cell.sh", "ci/prepare-cell.sh", "ci/prepare-config.sh",
+        "ci/apt-update.sh",
         "ci/cells-hosted.txt",
         "test/matrix/battery.sh", "test/sysprobe.c",
         "test/polymorphism_test.sh", "test/e2e_test.sh",
@@ -391,6 +393,7 @@ def main():
         "for f in \"${shell_files[@]}\"; do bash -n \"$f\"; done" in hb
         and "python3 -m py_compile \"${py_files[@]}\"" in hb
         and "obfuscator" in hb
+        and "bash ci/apt-update.sh" in hb
         and 'make audit KDIR="$kdir"' in hb
         and "bash test/polymorphism_test.sh" in hb
         and 'make release TARGET_KVER="$kver" KDIR="$kdir" RELEASE_ALLOW_DEFAULT=1' in hb
@@ -447,6 +450,8 @@ def main():
     )
 
     # 20. Default push suite (battery) must also run the armed regression files.
+    rhost = text("ci/run-hosted-cell.sh")
+    check("hosted-cell uses resilient apt refresh", "bash ci/apt-update.sh" in rhost)
     rcell = text("ci/run-cell.sh")
     battery_block = re.search(r"\n    battery\)\n(.*?)\n        ;;", rcell, re.S)
     check(

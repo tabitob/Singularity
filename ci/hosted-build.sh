@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-sudo apt-get update -qq
+sudo bash ci/apt-update.sh
 sudo apt-get install -yq --no-install-recommends build-essential linux-headers-generic python3
 
 kdir=$(ls -d /usr/src/linux-headers-*-generic 2>/dev/null | sort -V | tail -1)

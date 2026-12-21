@@ -15,7 +15,7 @@ export LABROOT QEMU_ACCEL="${QEMU_ACCEL:-kvm}"
 
 cd "$REPO_ROOT"
 
-sudo apt-get update -qq
+sudo bash ci/apt-update.sh
 sudo apt-get install -yq --no-install-recommends \
     qemu-system-x86 qemu-utils genisoimage wget openssh-client
 
