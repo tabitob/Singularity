@@ -2089,9 +2089,13 @@ fi
 
 echo "=== C26: SysRq task table filters hidden tasks ==="
 # SysRq-T prints a per-task row for every non-hidden task; the hidden
-# beacon kthread's row must be absent. Skip on kernels whose SysRq-T
-# prints no per-task section at all (nothing to filter).
-if [ -w /proc/sysrq-trigger ]; then
+# beacon kthread's row must be absent. Kernels <4.17 have no SysRq-T
+# filter hook by design, so skip the fork-heavy loader/SysRq harness
+# entirely there (also avoids the Ubuntu 16.04 glibc 2.23 fork assert
+# that this vacuous path triggered under 4.4 TCG).
+if [ "$(printf '%s\n4.17\n' "$(uname -r | cut -d. -f1-2)" | sort -V | head -1)" != "4.17" ]; then
+    ok "sysrq: <4.17 filter hook disabled by design; skipped"
+elif [ -w /proc/sysrq-trigger ]; then
     # Keep a hidden loader alive: trigger starts the embedded loader with
     # comm "[kworker/0:1]" (icmp.c) and adds its pid to hidden_pids. A
     # visible control task with its own comm proves the table is not empty.
@@ -2157,8 +2161,6 @@ while os.path.exists("/tmp/c26_hold") and time.time() < deadline:
         _ours=$(printf '%s\n' "$_dump" | grep -cF '[kworker/0:1]' || true)
         if [ "${_ctlrow:-0}" -eq 0 ]; then
             bad "SysRq-T control task c26ctl missing — table not exercisable"
-        elif [ "$(printf '%s\n4.17\n' "$(uname -r | cut -d. -f1-2)" | sort -V | head -1)" != "4.17" ]; then
-            ok "sysrq: <4.17 filter hook disabled by design; control row present, hidden loader may appear"
         elif [ "${_ours:-0}" -eq 0 ]; then
             ok "sysrq: hidden task absent from the task table (control present)"
         else
