@@ -115,3 +115,23 @@ Claims become findings only after deterministic Oracle verification on clean vs 
 
 ### Audit netlink (backlog only)
 - auditd is absent on CI; raw NETLINK_AUDIT suppression needs a custom helper. Keep in backlog.
+
+
+## Research notes — 2026-12-21T10:47:18Z
+
+## Newly identified surfaces (research round)
+
+### Tracing / tracefs
+- `/sys/kernel/tracing/kprobe_events`, `set_ftrace_filter`, and `enabled_functions` can expose module-origin kprobe entries or enabled filters naming hooked symbols (`audit_log_start`, `netlink_unicast`, `bpf_ringbuf_*`). While armed, no module-name or module-origin probe entry may appear. Probe: `research_tracing_kprobe_events_footprint`.
+
+### BPF/BTF
+- Raw `bpf(BPF_BTF_GET_NEXT_ID)` walk: the module filters its own `nch_hidden_btf_id`, but the walk must be verified to skip it deterministically. Probe: `research_kernel_visibility_btf_id_walk` (stability check across two identical walks; a hidden id that flips in/out between runs is a leak).
+
+### Process visibility / fd inheritance
+- A socket fd inherited by a visible process after fork from a hidden-lineage child can expose `socket:[inode]` in `/proc/<visible>/fd/N` while the `/proc/net/unix` row is suppressed: the inode is a stable identifier that survives PID hiding. Probe: `research_process_visibility_fd_socket_inode` (fork-based approximation; SCM_RIGHTS variant needs a helper binary, kept in backlog).
+
+### Compat / ia32 (backlog only)
+- CI VM has no 32-bit libc/busybox; `bc_stat_fix_compat`/`bc_stat_fix64_ia32` paths are untestable without a 32-bit static binary. Do not propose a vacuous probe.
+
+### Audit netlink (backlog only)
+- auditd is absent on CI; raw NETLINK_AUDIT suppression needs a custom helper. Keep in backlog.
