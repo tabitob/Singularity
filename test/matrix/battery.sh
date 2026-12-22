@@ -872,8 +872,19 @@ pair("rt_tgsigqueueinfo", lambda p: sc(297, p, p, 0, _sigbuf),
      lambda p: sc(297, p, p, 0, _sigbuf))
 pair("prlimit64", lambda p: sc(302, p, 0, 0, 0),
      lambda p: sc(302, p, 0, 0, 0))
-pair("ptrace", lambda p: sc(101, 1, p, 0, 0),
-     lambda p: sc(101, 1, p, 0, 0))
+def _ptrace_attach_probe(p):
+    # PTRACE_PEEKDATA returns -ESRCH for any unattached PID, so use
+    # PTRACE_ATTACH (16): it succeeds on a visible child and is denied
+    # with -ESRCH for a hidden target; detach immediately on success.
+    r = sc(101, 16, p, 0, 0)
+    if r == 0:
+        try:
+            os.waitpid(p, os.WUNTRACED)
+        except OSError:
+            pass
+        sc(101, 17, p, 0, 0)  # PTRACE_DETACH
+    return r
+pair("ptrace", _ptrace_attach_probe, _ptrace_attach_probe)
 pair("process_vm_readv", lambda p: sc(310, p, 0, 0, 0, 0, 0),
      lambda p: sc(310, p, 0, 0, 0, 0, 0))
 pair("process_vm_writev", lambda p: sc(311, p, 0, 0, 0, 0, 0),
