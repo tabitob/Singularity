@@ -34,6 +34,12 @@ name: agentic-loop
         default: false
   schedule:
     - cron: "17 3 * * 1"
+  # Per-push agentic gate: run the runtime Red/Oracle/Blue loop after the fast
+  # gate (ci) succeeds on main. Skips docs-only pushes via the paths filter.
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
 
 permissions:
   contents: write
@@ -46,13 +52,20 @@ concurrency:
 
 jobs:
   research:
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.skip_research }}
+    if: >-
+      ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') &&
+      (github.event_name != 'workflow_dispatch' || !inputs.skip_research) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      run: ${{ steps.guard.outputs.run || 'true' }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          # workflow_run events fire on the default branch ref: check out the
+          # exact SHA the fast gate validated, not the latest main.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -64,7 +77,29 @@ jobs:
           git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
       - name: Install Python dependencies
         run: python3 -m pip install --quiet pyyaml
+      - name: Classify push for the agent gate
+        id: guard
+        if: ${{ github.event_name == 'workflow_run' }}
+        env:
+          GH_TOKEN: ${{ secrets.AGENTIC_GH_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          sha="${{ github.event.workflow_run.head_sha }}"
+          run=true
+          author=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}" --jq .author.login || echo "")
+          files=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}" --jq '.files[].filename' || echo "")
+          if [ "$author" = "github-actions[bot]" ] || [ "$author" = "app/github-actions" ]; then
+            echo "push ${sha} authored by ${author}: skipping the loop to avoid a self-retrigger cascade"
+            run=false
+          elif ! echo "$files" | grep -qE '^(modules/|ftrace/|include/|main\.c|Makefile|persist/|loader/|dropper/|deployer/|server/|ci/|lab/|test/|scripts/|obfuscator/|research/)'; then
+            echo "push is docs/config only: skipping the agent gate"
+            run=false
+          else
+            echo "push touches agent-relevant code: proceeding"
+          fi
+          echo "run=${run}" >> "$GITHUB_OUTPUT"
       - name: Run Research / R&D agent
+        if: ${{ github.event_name != 'workflow_run' || steps.guard.outputs.run == 'true' }}
         env:
           AGENT_LLM_API_KEY: ${{ secrets.AGENT_LLM_API_KEY }}
           AGENT_LLM_BASE_URL: ${{ vars.AGENT_LLM_BASE_URL }}
@@ -89,6 +124,7 @@ jobs:
             ci/agentic/probes/proposed
             artifacts/agentic
       - name: Commit research updates to a draft PR
+        if: ${{ github.event_name != 'workflow_run' }}
         env:
           GH_TOKEN: ${{ secrets.AGENTIC_GH_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
@@ -136,13 +172,21 @@ jobs:
 
   adversarial:
     needs: research
-    if: ${{ always() && (github.event_name != 'workflow_dispatch' || !inputs.skip_adversarial) && (needs.research.result == 'success' || needs.research.result == 'skipped') }}
+    if: >-
+      ${{ always() &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') &&
+      (github.event_name != 'workflow_dispatch' || !inputs.skip_adversarial) &&
+      needs.research.outputs.run != 'false' &&
+      (needs.research.result == 'success' || needs.research.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          # workflow_run events fire on the default branch ref: check out the
+          # exact SHA the fast gate validated, not the latest main.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -225,12 +269,19 @@ jobs:
           AGENTIC_SUITE: ${{ inputs.suite || 'battery' }}
         run: |
           set -euo pipefail
+          # Cap the per-push cost of the chained gate; a manual/scheduled run
+          # keeps the harness defaults.
+          extra=()
+          if [ "${GITHUB_EVENT_NAME:-}" = "workflow_run" ]; then
+            extra=(--probe-timeout 30 --wait-timeout 300)
+          fi
           python3 ci/agentic/harness.py --mode loop \
             --cell "${AGENTIC_CELL}" \
             --kernel "${AGENTIC_KERNEL}" \
             --suite "${AGENTIC_SUITE}" \
             --base-snapshot ci-clean \
-            --artifacts artifacts/agentic
+            --artifacts artifacts/agentic \
+            "${extra[@]}"
       - name: Collect serial log
         if: always()
         env:
