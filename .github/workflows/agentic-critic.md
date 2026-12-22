@@ -1,17 +1,15 @@
 ---
-# GitHub Agentic Workflows (gh-aw) six-axis critic (tokenportal custom endpoint).
+# GitHub Agentic Workflows (gh-aw) six-axis critic (OraAIOraUri custom endpoint).
 #
 # Required custom OpenAI-compatible endpoint/key (no OpenAI fallback):
-#   gh variable set AGENT_LLM_BASE_URL --body "https://tokenportal.id/v1"
-#   gh variable set AGENT_LLM_MODEL --body "deepseek-v4.1-flash-unli"
+#   gh variable set AGENT_LLM_BASE_URL --body "https://orai.aptiq85.top/v1"
+#   gh variable set AGENT_LLM_MODEL --body "deepseek-v4.1-flash-1214-ultrafast-router-long"
 #   gh aw secrets set AGENT_LLM_API_KEY --value "<primary key>"
 #
 # AGENT_LLM_BASE_URL points at an OpenAI Responses API (/responses) compatible
-# endpoint. gh-aw/AWF supports one credential per provider, so tokenportal2
-# fallback key rotation is only implemented in the agentic-loop harness
-# (AGENT_LLM_API_KEY_FALLBACK); this workflow uses the primary key plus an
-# ordered same-provider model fallback chain. network.allowed must remain a
-# literal endpoint hostname.
+# endpoint. gh-aw/AWF supports one credential per provider; this workflow uses
+# the primary key plus an ordered same-provider model fallback chain.
+# network.allowed must remain a literal endpoint hostname.
 on:
   workflow_dispatch:
   schedule: weekly on friday
@@ -23,16 +21,14 @@ permissions:
 
 engine:
   id: codex
-  model: ${{ vars.AGENT_LLM_MODEL || 'deepseek-v4.1-flash-unli' }}
+  model: ${{ vars.AGENT_LLM_MODEL || 'deepseek-v4.1-flash-1214-ultrafast-router-long' }}
   model-catalog: false
   fallback-models:
-    - grok-47-unli
-    - qwen3.8-27b-unli
-    - glm-53-flash-unli
-    - deepseek-v4-flash-unli
-    - mimo-v26-flash-unli
-    - nemotron-3-super-unli
-    - auto-unli
+    - deepseek-v4.1-flash-1214-standard-long
+    - glm-5.3-flash-ultrafast-long
+    - qwen4-max-long
+    - kimi-k3.1-pro-ultrafast-long
+    - auto-long
   env:
     OPENAI_BASE_URL: ${{ vars.AGENT_LLM_BASE_URL }}
     OPENAI_API_KEY: ${{ secrets.AGENT_LLM_API_KEY }}
@@ -41,7 +37,7 @@ engine:
 network:
   allowed:
     - defaults
-    - tokenportal.id
+    - orai.aptiq85.top
 
 tools:
   bash: true

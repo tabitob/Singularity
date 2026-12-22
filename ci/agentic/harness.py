@@ -11,11 +11,14 @@ Modes
             (exit 1 when Oracle detects any confirmed/probable leak)
 
 Environment
-  AGENT_LLM_API_KEY            required for model calls (primary)
-  AGENT_LLM_API_KEY_FALLBACK   optional second key tried on auth/rate-limit/5xx
+  AGENT_LLM_API_KEY            required for model calls (primary provider)
   AGENT_LLM_BASE_URL           default http://127.0.0.1:11434/v1
   AGENT_LLM_MODEL              default gpt-4.1-mini
-  AGENT_LLM_FALLBACK_MODELS    optional comma-separated model fallback chain
+  AGENT_LLM_FALLBACK_MODELS    optional comma-separated primary-provider model fallback chain
+  AGENT_LLM_FALLBACK_BASE_URL  optional second provider base URL
+  AGENT_LLM_FALLBACK_API_KEY   optional second provider key #1
+  AGENT_LLM_FALLBACK_API_KEY_2 optional second provider key #2
+  AGENT_LLM_FALLBACK_PROVIDER_MODELS comma-separated second-provider model chain
 """
 from __future__ import annotations
 
@@ -33,6 +36,7 @@ import sys
 import textwrap
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -172,17 +176,48 @@ class LLM:
     def __init__(self, *, api_key: str, base_url: str, model: str,
                  fallback_api_keys: Optional[List[str]] = None,
                  fallback_models: Optional[List[str]] = None,
+                 fallback_provider_base_url: str = "",
+                 fallback_provider_api_keys: Optional[List[str]] = None,
+                 fallback_provider_models: Optional[List[str]] = None,
                  timeout: int = 180, retries: int = 3, temperature: float = 0.2,
                  reasoning_effort: Optional[str] = "none") -> None:
-        keys = [api_key] + list(fallback_api_keys or [])
-        self.api_keys = list(dict.fromkeys(k for k in keys if k))
-        if not self.api_keys:
+        def dedupe(items: Iterable[Any]) -> List[str]:
+            return list(dict.fromkeys(
+                str(item).strip() for item in items if str(item).strip()
+            ))
+
+        def provider_name(url: str) -> str:
+            return urllib.parse.urlparse(url).hostname or url
+
+        primary_keys = dedupe([api_key] + list(fallback_api_keys or []))
+        if not primary_keys:
             raise ValueError("at least one LLM API key is required")
-        models = [model] + list(fallback_models or [])
-        self.models = list(dict.fromkeys(m for m in models if m))
-        self.api_key = self.api_keys[0]
-        self.base_url = base_url.rstrip("/")
-        self.model = self.models[0]
+        primary_models = dedupe([model] + list(fallback_models or []))
+        if not primary_models:
+            raise ValueError("at least one LLM model is required")
+        self._providers: List[Dict[str, Any]] = [{
+            "name": provider_name(base_url),
+            "base_url": base_url.rstrip("/"),
+            "api_keys": primary_keys,
+            "models": primary_models,
+        }]
+        fb_base = (fallback_provider_base_url or "").strip()
+        fb_keys = dedupe(fallback_provider_api_keys or [])
+        fb_models = dedupe(fallback_provider_models or [])
+        if fb_base and fb_keys:
+            if not fb_models:
+                raise ValueError("fallback provider requires at least one model")
+            self._providers.append({
+                "name": provider_name(fb_base),
+                "base_url": fb_base.rstrip("/"),
+                "api_keys": fb_keys,
+                "models": fb_models,
+            })
+        self.base_url = self._providers[0]["base_url"]
+        self.api_keys = primary_keys
+        self.models = primary_models
+        self.api_key = primary_keys[0]
+        self.model = primary_models[0]
         self.timeout = timeout
         self.retries = max(1, int(retries))
         self.temperature = temperature
@@ -193,8 +228,10 @@ class LLM:
         self.last_content_chars = 0
         self.json_mode_supported: Optional[bool] = None
         self.stream_supported = True
+        self._active_provider_idx = 0
         self._active_key_idx = 0
         self._active_model_idx = 0
+        self._provider_state = [[0, 0] for _ in self._providers]
 
     @staticmethod
     def _ordered_indices(count: int, start: int) -> List[int]:
@@ -206,9 +243,9 @@ class LLM:
         low = (detail or "").lower()
         return any(hint in low for hint in cls.MODEL_ERROR_HINTS)
 
-    def _chat_once(self, payload: Dict[str, Any], api_key: str) -> str:
+    def _chat_once(self, payload: Dict[str, Any], api_key: str, base_url: str) -> str:
         req = urllib.request.Request(
-            f"{self.base_url}/chat/completions",
+            f"{base_url.rstrip('/')}/chat/completions",
             data=json.dumps(payload).encode(),
             headers={
                 "Content-Type": "application/json",
@@ -289,121 +326,162 @@ class LLM:
         use_json_mode = bool(json_mode and self.json_mode_supported is not False)
         use_stream = self.stream_supported
         last_err = ""
-        model_order = self._ordered_indices(len(self.models), self._active_model_idx)
-        for model_pos, mi in enumerate(model_order):
-            model = self.models[mi]
-            for pass_no in range(1, self.retries + 1):
-                key_order = self._ordered_indices(len(self.api_keys), self._active_key_idx)
-                auth_failures = 0
-                rate_limited = False
-                transient_failure = False
+        provider_order = self._ordered_indices(
+            len(self._providers), self._active_provider_idx
+        )
+        initial_provider = provider_order[0]
+        for provider_pos, pi in enumerate(provider_order):
+            prov = self._providers[pi]
+            pbase = prov["base_url"]
+            pname = prov["name"]
+            pkeys = prov["api_keys"]
+            pmodels = prov["models"]
+            model_start, key_start = self._provider_state[pi]
+            model_order = self._ordered_indices(len(pmodels), model_start)
+            for model_pos, mi in enumerate(model_order):
+                model = pmodels[mi]
                 model_failure = False
-                for key_pos, ki in enumerate(key_order):
-                    key = self.api_keys[ki]
-                    payload: Dict[str, Any] = {
-                        "model": model,
-                        "temperature": self.temperature,
-                        "max_tokens": max_tokens,
-                        "messages": messages,
-                    }
-                    if use_stream:
-                        payload["stream"] = True
-                    if use_json_mode:
-                        payload["response_format"] = {"type": "json_object"}
-                    if use_reasoning:
-                        payload["reasoning_effort"] = self.reasoning_effort
-                    while True:
-                        try:
-                            content = self._chat_once(payload, key)
-                            self._active_model_idx = mi
-                            self._active_key_idx = ki
-                            self.model = model
-                            self.api_key = key
-                            if model_pos > 0 or key_pos > 0:
-                                log(
-                                    "LLM fallback active: "
-                                    f"model={model} key_slot={ki + 1}/{len(self.api_keys)}"
-                                )
-                            return content
-                        except urllib.error.HTTPError as exc:
-                            detail = ""
+                provider_auth_failed = False
+                for pass_no in range(1, self.retries + 1):
+                    key_order = self._ordered_indices(len(pkeys), key_start)
+                    auth_failures = 0
+                    rate_limited = False
+                    transient_failure = False
+                    model_failure = False
+                    for key_pos, ki in enumerate(key_order):
+                        key = pkeys[ki]
+                        payload: Dict[str, Any] = {
+                            "model": model,
+                            "temperature": self.temperature,
+                            "max_tokens": max_tokens,
+                            "messages": messages,
+                        }
+                        if use_stream:
+                            payload["stream"] = True
+                        if use_json_mode:
+                            payload["response_format"] = {"type": "json_object"}
+                        if use_reasoning:
+                            payload["reasoning_effort"] = self.reasoning_effort
+                        while True:
                             try:
-                                detail = exc.read().decode("utf-8", "replace")[:300]
-                            except Exception:
-                                pass
-                            last_err = f"HTTPError: {exc} {detail}"
-                            low_detail = detail.lower()
-                            if exc.code == 400 and use_reasoning and (
-                                "reasoning_effort" in low_detail
-                                or "reasoning effort" in low_detail
-                            ):
-                                use_reasoning = False
-                                payload.pop("reasoning_effort", None)
-                                log(f"LLM endpoint rejected reasoning_effort (HTTP 400); retrying without it: {detail[:160]}")
-                                continue
-                            if exc.code == 400 and use_json_mode and (
-                                "response_format" in low_detail
-                                or "json_object" in low_detail
-                                or "json mode" in low_detail
-                            ):
-                                self.json_mode_supported = False
-                                use_json_mode = False
-                                payload.pop("response_format", None)
-                                log(f"LLM endpoint rejected response_format (HTTP 400); retrying without it: {detail[:160]}")
-                                continue
-                            if exc.code == 400 and use_stream and "stream" in low_detail:
-                                use_stream = False
-                                self.stream_supported = False
-                                payload.pop("stream", None)
-                                log(f"LLM endpoint rejected streaming (HTTP 400); retrying without it: {detail[:160]}")
-                                continue
-                            if exc.code in (401, 403):
-                                auth_failures += 1
-                            elif exc.code == 429:
-                                auth_failures += 1
-                                rate_limited = True
-                            elif exc.code == 408 or exc.code >= 500:
+                                content = self._chat_once(payload, key, pbase)
+                                self._active_provider_idx = pi
+                                self._provider_state[pi] = [mi, ki]
+                                self._active_model_idx = mi
+                                self._active_key_idx = ki
+                                self.base_url = pbase
+                                self.model = model
+                                self.api_key = key
+                                if (
+                                    pi != initial_provider
+                                    or model_pos > 0
+                                    or key_pos > 0
+                                ):
+                                    log(
+                                        "LLM fallback active: "
+                                        f"provider={pname} model={model} "
+                                        f"key_slot={ki + 1}/{len(pkeys)}"
+                                    )
+                                return content
+                            except urllib.error.HTTPError as exc:
+                                detail = ""
+                                try:
+                                    detail = exc.read().decode("utf-8", "replace")[:300]
+                                except Exception:
+                                    pass
+                                last_err = f"HTTPError: {exc} {detail}"
+                                low_detail = detail.lower()
+                                if exc.code == 400 and use_reasoning and (
+                                    "reasoning_effort" in low_detail
+                                    or "reasoning effort" in low_detail
+                                ):
+                                    use_reasoning = False
+                                    payload.pop("reasoning_effort", None)
+                                    log(f"LLM endpoint rejected reasoning_effort (HTTP 400); retrying without it: {detail[:160]}")
+                                    continue
+                                if exc.code == 400 and use_json_mode and (
+                                    "response_format" in low_detail
+                                    or "json_object" in low_detail
+                                    or "json mode" in low_detail
+                                ):
+                                    self.json_mode_supported = False
+                                    use_json_mode = False
+                                    payload.pop("response_format", None)
+                                    log(f"LLM endpoint rejected response_format (HTTP 400); retrying without it: {detail[:160]}")
+                                    continue
+                                if exc.code == 400 and use_stream and "stream" in low_detail:
+                                    use_stream = False
+                                    self.stream_supported = False
+                                    payload.pop("stream", None)
+                                    log(f"LLM endpoint rejected streaming (HTTP 400); retrying without it: {detail[:160]}")
+                                    continue
+                                if exc.code in (401, 403):
+                                    auth_failures += 1
+                                elif exc.code == 429:
+                                    auth_failures += 1
+                                    rate_limited = True
+                                elif exc.code == 408 or exc.code >= 500:
+                                    transient_failure = True
+                                elif exc.code == 404 or (
+                                    exc.code in (400, 422)
+                                    and self._is_model_error(detail)
+                                ):
+                                    model_failure = True
+                                else:
+                                    # Generic request errors (context too long,
+                                    # malformed payload) fail identically on every
+                                    # model/provider, so do not burn fallback chains.
+                                    raise RuntimeError(f"LLM request failed: {last_err}")
+                                break
+                            except (urllib.error.URLError, OSError, KeyError, ValueError, http.client.HTTPException) as exc:
+                                last_err = f"{type(exc).__name__}: {exc}"
+                                if isinstance(exc, ValueError) and str(exc).startswith("empty content"):
+                                    log(f"LLM response diagnostic: {last_err}")
                                 transient_failure = True
-                            elif exc.code == 404 or (
-                                exc.code in (400, 422)
-                                and self._is_model_error(detail)
-                            ):
-                                model_failure = True
-                            else:
-                                # Generic request errors (context too long,
-                                # malformed payload) fail identically on every
-                                # model, so do not burn the fallback chain.
-                                raise RuntimeError(f"LLM request failed: {last_err}")
-                            break
-                        except (urllib.error.URLError, OSError, KeyError, ValueError, http.client.HTTPException) as exc:
-                            last_err = f"{type(exc).__name__}: {exc}"
-                            if isinstance(exc, ValueError) and str(exc).startswith("empty content"):
-                                log(f"LLM response diagnostic: {last_err}")
-                            transient_failure = True
+                                break
+                        if model_failure:
                             break
                     if model_failure:
+                        if model_pos + 1 < len(model_order):
+                            log(
+                                f"LLM model fallback: provider={pname} "
+                                f"{model} unavailable ({last_err[:160]})"
+                            )
                         break
+                    if auth_failures == len(key_order):
+                        if rate_limited and pass_no < self.retries:
+                            time.sleep(min(30, 2 ** pass_no))
+                            continue
+                        provider_auth_failed = True
+                        break
+                    if transient_failure:
+                        if model_pos + 1 < len(model_order):
+                            log(
+                                f"LLM model fallback: provider={pname} "
+                                f"{model} failed transiently ({last_err[:160]})"
+                            )
+                            break
+                        if pass_no < self.retries:
+                            time.sleep(min(30, 2 ** pass_no))
+                            continue
+                        break
+                    raise RuntimeError(
+                        f"LLM request ended in unexpected state: {last_err}"
+                    )
                 if model_failure:
-                    if model_pos + 1 < len(model_order):
-                        log(f"LLM model fallback: {model} unavailable ({last_err[:160]})")
+                    continue
+                if provider_auth_failed:
                     break
-                if transient_failure:
-                    if model_pos + 1 < len(model_order):
-                        log(f"LLM model fallback: {model} failed transiently ({last_err[:160]})")
-                        break
-                    if pass_no < self.retries:
-                        time.sleep(min(30, 2 ** pass_no))
-                        continue
-                    break
-                if auth_failures == len(key_order):
-                    if rate_limited and pass_no < self.retries:
-                        time.sleep(min(30, 2 ** pass_no))
-                        continue
-                    raise RuntimeError(f"LLM credentials exhausted after {pass_no} pass(es): {last_err}")
-                raise RuntimeError(f"LLM request ended in unexpected state: {last_err}")
+            if provider_pos + 1 < len(provider_order):
+                next_name = self._providers[provider_order[provider_pos + 1]]["name"]
+                log(
+                    f"LLM provider fallback: {pname} unavailable "
+                    f"({last_err[:160]}) -> {next_name}"
+                )
         raise RuntimeError(
-            f"LLM call failed after {len(self.models)} model(s) and "
-            f"{len(self.api_keys)} key(s): {last_err}"
+            f"LLM call failed after {len(self._providers)} provider(s), "
+            f"{sum(len(p['models']) for p in self._providers)} model(s), and "
+            f"{sum(len(p['api_keys']) for p in self._providers)} key(s): {last_err}"
         )
 
 
@@ -1955,13 +2033,18 @@ def make_llm(args: argparse.Namespace) -> LLM:
     key = os.environ.get("AGENT_LLM_API_KEY", "")
     if not key:
         raise SystemExit("AGENT_LLM_API_KEY is required for model-driven modes")
-    fallback_key = os.environ.get("AGENT_LLM_API_KEY_FALLBACK", "")
+    fallback_provider_keys = [
+        os.environ.get("AGENT_LLM_FALLBACK_API_KEY", ""),
+        os.environ.get("AGENT_LLM_FALLBACK_API_KEY_2", ""),
+    ]
     return LLM(
         api_key=key,
-        fallback_api_keys=[fallback_key] if fallback_key else None,
         fallback_models=_csv_env("AGENT_LLM_FALLBACK_MODELS"),
         base_url=os.environ.get("AGENT_LLM_BASE_URL", "http://127.0.0.1:11434/v1"),
         model=os.environ.get("AGENT_LLM_MODEL", args.model or "gpt-4.1-mini"),
+        fallback_provider_base_url=os.environ.get("AGENT_LLM_FALLBACK_BASE_URL", ""),
+        fallback_provider_api_keys=fallback_provider_keys,
+        fallback_provider_models=_csv_env("AGENT_LLM_FALLBACK_PROVIDER_MODELS"),
     )
 
 
@@ -2256,10 +2339,15 @@ def dry_run(args: argparse.Namespace) -> int:
         "results_dir_writable": os.access(out, os.W_OK),
         "llm_env": {
             "api_key_set": bool(os.environ.get("AGENT_LLM_API_KEY")),
-            "fallback_api_key_set": bool(os.environ.get("AGENT_LLM_API_KEY_FALLBACK")),
             "base_url": os.environ.get("AGENT_LLM_BASE_URL", "http://127.0.0.1:11434/v1"),
             "model": os.environ.get("AGENT_LLM_MODEL", args.model or "gpt-4.1-mini"),
             "fallback_models": _csv_env("AGENT_LLM_FALLBACK_MODELS"),
+            "fallback_base_url": os.environ.get("AGENT_LLM_FALLBACK_BASE_URL", ""),
+            "fallback_api_keys_set": sum(
+                bool(os.environ.get(name))
+                for name in ("AGENT_LLM_FALLBACK_API_KEY", "AGENT_LLM_FALLBACK_API_KEY_2")
+            ),
+            "fallback_provider_models": _csv_env("AGENT_LLM_FALLBACK_PROVIDER_MODELS"),
         },
     }
     (out / "plan.json").write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n")
