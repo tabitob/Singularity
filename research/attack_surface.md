@@ -155,3 +155,23 @@ Claims become findings only after deterministic Oracle verification on clean vs 
 
 ### Audit netlink (backlog only)
 - auditd is absent on CI; raw NETLINK_AUDIT suppression needs a custom helper. Keep in backlog.
+
+
+## Research notes — 2026-12-22T10:59:21Z
+
+## Newly identified surfaces (research round)
+
+### BPF map key filtering on raw syscall path
+- `hook_bpf` intercepts `BPF_MAP_LOOKUP_ELEM`/`BPF_MAP_UPDATE_ELEM` and reads the first 4 bytes of the user key, returning `-ENOENT` for lookup and `0` for update when the key equals a hidden PID. This is a separate path from the helper-level `bpf_map_lookup_elem` hooks. Probe: `research_kernel_visibility_bpf_map_key_pid` (requires CAP_BPF/CAP_SYS_ADMIN; exit 3 if absent).
+
+### BPF BTF id walk stability
+- `hook_bpf` filters `BPF_BTF_GET_NEXT_ID` by advancing `start_id` past `nch_hidden_btf_id` and blocks `BPF_BTF_GET_FD_BY_ID` with `-ENOENT`. Two consecutive walks must return identical id sets while armed; a hidden id that flips in/out between walks is a leak. Probe: `research_kernel_visibility_btf_id_walk`.
+
+### tracefs/ftrace hook footprint
+- The module installs ftrace hooks on `audit_log_start`, `netlink_unicast`, `bpf_ringbuf_*`, `perf_event_output`, `bpf_iter_run_prog`, `__x64_sys_bpf` and others. `/sys/kernel/tracing/kprobe_events`, `enabled_functions`, `set_ftrace_filter` and `/sys/kernel/debug/dynamic_debug/control` may name module-origin probes or module symbols. Probe: `research_tracing_kprobe_events_footprint`.
+
+### Compat/ia32 (backlog only)
+- CI VM has no 32-bit libc/busybox; `bc_stat_fix_compat`/`bc_stat_fix64_ia32` paths are untestable without a 32-bit static binary. Do not propose a vacuous probe.
+
+### Audit netlink (backlog only)
+- auditd is absent on CI; raw NETLINK_AUDIT suppression needs a custom helper. Keep in backlog.

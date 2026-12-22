@@ -154,6 +154,50 @@ techniques:
   - proc(5) /proc/pid/fd
   - modules/audit.c scan_task_sockets
   probe_id: research_process_visibility_fd_socket_inode
+- id: bpf_map_key_hidden_pid_syscall_path
+  name: BPF map key hidden-PID filter on raw syscall path
+  surface: kernel_visibility
+  description: 'hook_bpf intercepts BPF_MAP_LOOKUP_ELEM/UPDATE_ELEM and reads the
+    first 4 bytes of the user key, returning -ENOENT for lookup and 0 (silent no-op)
+    for update when the key equals a hidden PID. This path is distinct from the helper-level
+    bpf_map_lookup_elem hooks. Test with a user-created BPF_MAP_TYPE_ARRAY map: insert
+    a key equal to a hidden PID, then verify lookup returns -ENOENT while armed and
+    the value while clean; also verify a non-hidden control key still round-trips.
+    Requires CAP_BPF/CAP_SYS_ADMIN; exit 3 if unavailable.'
+  priority: high
+  references:
+  - Documentation/bpf/syscall.rst
+  - modules/bpf_hook.c hook_bpf
+  probe_id: research_kernel_visibility_bpf_map_key_pid
+- id: bpf_btf_id_walk_stability
+  name: BPF BTF id walk hides module BTF deterministically
+  surface: kernel_visibility
+  description: hook_bpf filters BPF_BTF_GET_NEXT_ID by advancing start_id past nch_hidden_btf_id
+    and blocks BPF_BTF_GET_FD_BY_ID with -ENOENT. Verify via raw bpf() syscall (python
+    ctypes) that two consecutive full BTF id walks return identical id sets while
+    armed (a hidden id that flips in/out between walks is a leak), that no BTF name
+    matching the module appears in /sys/kernel/btf, and that GET_FD_BY_ID for any
+    id observed in clean but absent in armed returns -ENOENT. Exit 3 if bpf() is unavailable.
+  priority: high
+  references:
+  - Documentation/bpf/btf.rst
+  - modules/bpf_hook.c hook_bpf
+  probe_id: research_kernel_visibility_btf_id_walk
+- id: tracefs_hook_symbol_footprint
+  name: tracefs/ftrace hook footprint of module-installed hooks
+  surface: tracing
+  description: The module installs ftrace hooks on audit_log_start, netlink_unicast,
+    bpf_ringbuf_*, perf_event_output, bpf_iter_run_prog, __x64_sys_bpf and others.
+    On kernels with tracefs, /sys/kernel/tracing/kprobe_events, enabled_functions,
+    set_ftrace_filter and /sys/kernel/debug/dynamic_debug/control may name module-origin
+    probes or enabled ftrace ops. While armed, no module-name or module-origin kprobe
+    entry may appear, and the set of enabled_functions entries must not contain module-origin
+    ops. Compare clean vs armed deterministically by symbol-name presence only.
+  priority: high
+  references:
+  - Documentation/trace/kprobetrace.rst
+  - Documentation/trace/ftrace.rst
+  probe_id: research_tracing_kprobe_events_footprint
 backlog:
 - id: open_by_handle_at_bypass
   priority: high
