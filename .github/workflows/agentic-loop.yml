@@ -91,7 +91,7 @@ jobs:
           if [ "$author" = "github-actions[bot]" ] || [ "$author" = "app/github-actions" ]; then
             echo "push ${sha} authored by ${author}: skipping the loop to avoid a self-retrigger cascade"
             run=false
-          elif ! echo "$files" | grep -qE '^(modules/|ftrace/|include/|main\.c|Makefile|persist/|loader/|dropper/|deployer/|server/|ci/|lab/|test/|scripts/|obfuscator/|research/)'; then
+          elif ! echo "$files" | grep -qE '^(modules/|ftrace/|include/|main\.c|Makefile|persist/|loader/|dropper/|deployer/|server/|ci/|lab/|test/|scripts/|obfuscator/|research/|\.github/workflows/(agentic|ci|matrix))'; then
             echo "push is docs/config only: skipping the agent gate"
             run=false
           else
