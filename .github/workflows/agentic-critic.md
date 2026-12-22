@@ -36,6 +36,10 @@ engine:
     OPENAI_API_KEY: ${{ secrets.AGENT_LLM_FALLBACK_API_KEY }}
     CODEX_API_KEY: ${{ secrets.AGENT_LLM_FALLBACK_API_KEY }}
 
+# tokenportal does not report prompt-cache hits; AWF counts every request as
+# a cache miss and blocks at the default limit of 5.
+max-turn-cache-misses: 1000
+
 network:
   allowed:
     - defaults
