@@ -257,3 +257,6 @@ backlog:
   priority: low
   note: Compare stat/read latency distributions for hidden-pattern vs control names;
     hard to make deterministic without timing output, keep as backlog.
+- id: _proc_locks_and_vmallocinfo
+  priority: medium
+  note: Cross-check locks and vmallocinfo for hidden process/module footprints.
