@@ -70,6 +70,8 @@ gh variable set AGENT_LLM_FALLBACK_MODELS --body "deepseek-v4.1-flash-1214-stand
 gh variable set AGENT_LLM_FALLBACK_BASE_URL --body "https://tokenportal.id/v1"
 gh variable set AGENT_LLM_FALLBACK_PROVIDER_MODELS --body "deepseek-v4.1-flash-unli,grok-47-unli,qwen3.8-27b-unli,glm-53-flash-unli,deepseek-v4-flash-unli,mimo-v26-flash-unli,nemotron-3-super-unli,auto-unli"
 ```
+`AGENT_LLM_FALLBACK_BASE_URL` and `AGENT_LLM_FALLBACK_PROVIDER_MODELS` are read by `agentic-loop` only; `agentic-critic` uses only the primary OraAIOraUri endpoint/model/key.
+
 Repo secrets:
 - `AGENT_LLM_API_KEY` — OraAIOraUri key (used by both workflows).
 - `AGENT_LLM_FALLBACK_API_KEY` / `AGENT_LLM_FALLBACK_API_KEY_2` — the two tokenportal fallback keys, rotated by `ci/agentic/harness.py` on auth/rate-limit/5xx/timeout failures in `agentic-loop` only.
