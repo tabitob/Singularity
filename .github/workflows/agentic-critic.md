@@ -1,13 +1,14 @@
 ---
 # GitHub Agentic Workflows (gh-aw) six-axis critic.
 #
-# Custom OpenAI-compatible endpoint/key:
+# Required custom OpenAI-compatible endpoint/key (no OpenAI fallback):
 #   gh variable set AGENT_LLM_BASE_URL --body "https://<host>/v1"
-#   gh variable set AGENT_LLM_MODEL --body "<model>"
+#   gh variable set AGENT_LLM_MODEL --body "<model>"        # optional; default gpt-4.1-mini
 #   gh aw secrets set AGENT_LLM_API_KEY --value "<key>"
 #
-# gh-aw validates network.allowed as literal domains at compile time, so
-# replace llm.example.com with the hostname from AGENT_LLM_BASE_URL and
+# AGENT_LLM_BASE_URL must point at an OpenAI Responses API (/responses)
+# compatible endpoint. gh-aw validates network.allowed as literal domains at
+# compile time, so replace llm.example.com with the endpoint hostname and
 # recompile: gh aw compile agentic-critic --approve
 on:
   workflow_dispatch:
@@ -61,7 +62,7 @@ You are the automated read-only critic for the Singularity kernel rootkit reposi
 3. **C2/relay**: protocol auth, key/nonce handling, request validation, resource limits.
 4. **Persistence**: initrd/dracut/systemd residue, rollback, in-place image writes.
 5. **Tests/CI**: vacuous probes, missing controls, stale expected counts, workflow wiring.
-6. **Docs/claims**: stale statements vs actual code and current CI evidence (armed matrix 8/8 battery green, fast CI green).
+6. **Docs/claims**: stale statements vs actual code and current CI evidence. Derive CI evidence from repository files/artifacts; distinguish push-triggered battery-only matrix runs from full-suite runs and never assume a green status.
 
 ## Output contract
 

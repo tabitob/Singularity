@@ -14,10 +14,10 @@ push to main
        8 cells × battery: 3.10 4.4 5.4 5.10 5.15 6.1 6.8 6.12
        (max-parallel 4; suite=all on dispatch, battery on push)
 
-  Docs/TODO-only pushes (no kernel-adjacent paths) run `ci` alone:
-  one build-static job, ~1-2 min. That is expected — a matrix run is
-  only meaningful for code the cells exercise. Latest full-matrix
-  example: 9 jobs (prepare + 8 armed cells).
+  Docs/TODO-only pushes (no path-filter match) run `ci` alone: one
+  build-static job, ~1-2 min. Note `.github/**` IS in the matrix path
+  filter, so workflow/README changes under `.github/` still trigger the
+  full armed matrix. Latest full-matrix example: 9 jobs (prepare + 8 cells).
 
 pull_request
   ├─ ci                         every PR
@@ -64,7 +64,7 @@ runners are online; hosted matrix is the only active path.
 
 `agentic-critic.md` is compiled to `agentic-critic.lock.yml` with `gh aw compile agentic-critic --approve`; commit both files (plus `.github/aw/actions-lock.json` and `.gitattributes`).
 
-1. Set the custom OpenAI-compatible endpoint, model, and key:
+1. Set the required custom OpenAI-compatible endpoint, optional model, and key (no OpenAI fallback):
    ```bash
    gh variable set AGENT_LLM_BASE_URL --body "https://<host>/v1"
    gh variable set AGENT_LLM_MODEL --body "<model>"

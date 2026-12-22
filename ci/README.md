@@ -1,19 +1,19 @@
 # CI
 
-Six workflows, three gates plus two agentic pipelines plus the PR autoland gate:
+Six workflows, two gates plus three agentic workflows plus the PR autoland gate:
 
 | Workflow | Runner | Triggers | What it runs |
 |---|---|---|---|
 | `ci.yml` (fast gate) | `ubuntu-24.04` hosted | every push, every PR | syntax checks (`bash -n`, `py_compile`, agentic dry-run), current-kernel `make release`, artifact presence |
-| `matrix-armed-hosted.yml` (multi-kernel gate) | `ubuntu-24.04` hosted | push to `main` touching `modules/ include/ main.c Makefile ci/ lab/` (suite `battery`), PR label `ci/armed-hosted`, weekly cron, manual dispatch | downloads cloud image, disposable cell, in-guest build, suite — one job per kernel in `ci/cells-hosted.txt` (3.10…6.12, max 4 parallel) |
-| `matrix-armed.yml` (deep gate, self-hosted) | labels `self-hosted,linux,x64,singularity-lab` | weekly cron, manual dispatch, PR label `ci/armed` | reusable per-cell build inside persistent guest, battery/c2/e2e/update, persistence install + reboot |
+| `matrix-armed-hosted.yml` (multi-kernel gate) | `ubuntu-24.04` hosted | push to `main` matching the path filter (suite `battery`, `.github/**` included), PR label `ci/armed-hosted`, manual dispatch | downloads cloud image, disposable cell, in-guest build, suite — one job per kernel in `ci/cells-hosted.txt` (3.10…6.12, max 4 parallel) |
 | `agentic-loop.yml` (autonomous R&D) | `ubuntu-24.04` hosted | manual dispatch (`target/cell/suite`), weekly cron Mon 03:17 UTC | research job proposes probes (draft PR auto-merged), adversarial job runs Red/Oracle/Blue in armed VM, auto-lands validated `agentic/auto-*` patch PRs, files issues for unpatched leaks |
+| `agentic-critic.lock.yml` (gh-aw critic) | `ubuntu-24.04` hosted | manual dispatch, weekly Friday (`agentic-critic.md`) | read-only six-axis critic via GitHub Agentic Workflows; opens one `[agentic-critic]` issue on findings; custom endpoint via `AGENT_LLM_BASE_URL`/`AGENT_LLM_API_KEY` |
 | `agentic-probe-run.yml` (debug tool) | `ubuntu-24.04` hosted | manual dispatch only | runs one base64 probe script inside an armed hosted VM |
 | `auto-approve.yml` (PR autoland gate) | `ubuntu-24.04` hosted | `agentic/*` PRs opened/synchronized/labeled, manual dispatch | approves machine-authored `agentic/*` PRs with `AGENTIC_GH_TOKEN` (path-guarded to the agentic allowlist) and arms auto-merge; no-op without the PAT — the agentic loop's `gh pr merge --auto` is the primary land mechanism |
 
 Status notes:
-- **Self-hosted pool is currently offline** (no runners registered): `matrix-armed.yml` has no `push` trigger for exactly this reason — a push run would sit queued forever with only its prepare job visible. It runs on weekly cron, manual dispatch, or the `ci/armed` PR label. The hosted matrix is the active multi-kernel gate on every push.
-- Workflow-file-only pushes do not trigger the matrices (path filter excludes `.github/`); the next push touching kernel/ci/lab code does.
+- **Self-hosted pool is currently offline**: the self-hosted `matrix-armed.yml` was removed; `matrix-armed-hosted.yml` is the only active multi-kernel gate.
+- `.github/**` is included in `matrix-armed-hosted.yml`'s push path filter, so workflow/README pushes under `.github/` trigger the full matrix; pushes outside all path filters run `ci` alone.
 - `main` has no branch protection, so merges never wait on a human review; if protection is ever enabled, `auto-approve.yml` covers the review requirement for `agentic/*` PRs.
 
 ## Free GitHub-hosted VM gate (start here)
