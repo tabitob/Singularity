@@ -2,6 +2,18 @@
   "version": 1,
   "probes": [
     {
+      "id": "research_kernel_visibility_bpf_map_key_pid",
+      "surface": "kernel_visibility",
+      "syscall": "bpf",
+      "description": "A BPF array map keyed by a hidden PID must not be readable via BPF_MAP_LOOKUP_ELEM while armed (returns -ENOENT), while a non-hidden control key round-trips in both modes. Clean mode must return the stored value for the hidden-PID key. Exits 3 if bpf() is unavailable or CAP_BPF/CAP_SYS_ADMIN is missing.",
+      "oracle_mode": "assert",
+      "severity": "high",
+      "probe_timeout": 45,
+      "suspected_file": "modules/bpf_hook.c",
+      "suspected_line": 1,
+      "script": "research_kernel_visibility_bpf_map_key_pid.sh"
+    },
+    {
       "id": "research_kernel_visibility_btf_id_walk",
       "surface": "kernel_visibility",
       "syscall": "bpf",
