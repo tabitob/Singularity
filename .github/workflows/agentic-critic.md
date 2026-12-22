@@ -1,15 +1,17 @@
 ---
-# GitHub Agentic Workflows (gh-aw) six-axis critic.
+# GitHub Agentic Workflows (gh-aw) six-axis critic (tokenportal custom endpoint).
 #
 # Required custom OpenAI-compatible endpoint/key (no OpenAI fallback):
-#   gh variable set AGENT_LLM_BASE_URL --body "https://<host>/v1"
-#   gh variable set AGENT_LLM_MODEL --body "<model>"        # optional; default gpt-4.1-mini
-#   gh aw secrets set AGENT_LLM_API_KEY --value "<key>"
+#   gh variable set AGENT_LLM_BASE_URL --body "https://tokenportal.id/v1"
+#   gh variable set AGENT_LLM_MODEL --body "deepseek-v4.1-flash-unli"
+#   gh aw secrets set AGENT_LLM_API_KEY --value "<primary key>"
 #
-# AGENT_LLM_BASE_URL must point at an OpenAI Responses API (/responses)
-# compatible endpoint. gh-aw validates network.allowed as literal domains at
-# compile time, so replace llm.example.com with the endpoint hostname and
-# recompile: gh aw compile agentic-critic --approve
+# AGENT_LLM_BASE_URL points at an OpenAI Responses API (/responses) compatible
+# endpoint. gh-aw/AWF supports one credential per provider, so tokenportal2
+# fallback key rotation is only implemented in the agentic-loop harness
+# (AGENT_LLM_API_KEY_FALLBACK); this workflow uses the primary key plus an
+# ordered same-provider model fallback chain. network.allowed must remain a
+# literal endpoint hostname.
 on:
   workflow_dispatch:
   schedule: weekly on friday
@@ -21,8 +23,16 @@ permissions:
 
 engine:
   id: codex
-  model: ${{ vars.AGENT_LLM_MODEL || 'gpt-4.1-mini' }}
+  model: ${{ vars.AGENT_LLM_MODEL || 'deepseek-v4.1-flash-unli' }}
   model-catalog: false
+  fallback-models:
+    - grok-47-unli
+    - qwen3.8-27b-unli
+    - glm-53-flash-unli
+    - deepseek-v4-flash-unli
+    - mimo-v26-flash-unli
+    - nemotron-3-super-unli
+    - auto-unli
   env:
     OPENAI_BASE_URL: ${{ vars.AGENT_LLM_BASE_URL }}
     OPENAI_API_KEY: ${{ secrets.AGENT_LLM_API_KEY }}
@@ -31,7 +41,7 @@ engine:
 network:
   allowed:
     - defaults
-    - llm.example.com
+    - tokenportal.id
 
 tools:
   bash: true

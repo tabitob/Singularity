@@ -1,5 +1,7 @@
-# AUTONOMOUS R&D LOOP: research job proposes probes (auto-merged PR), adversarial job runs Red/Oracle/Blue
-# in an armed VM, auto-lands validated module patches (agentic/auto-* PRs) and files issues for unpatched leaks.
+# AUTONOMOUS R&D LOOP + DETECTION GATE: research job proposes probes (auto-merged PR), adversarial job runs
+# an agentic Red/Oracle/Blue loop in an armed VM, auto-lands validated module patches (agentic/auto-* PRs),
+# and files issues for unpatched leaks. Any Oracle-detected leak (confirmed_leak/probable) makes this workflow
+# fail (gate.json) so CI/CD stays red until the rootkit is fixed/enhanced and a later run proves it clean.
 # Triggers: manual dispatch (target/cell/suite), weekly cron Monday 03:17 UTC.
 name: agentic-loop
 
@@ -64,8 +66,10 @@ jobs:
       - name: Run Research / R&D agent
         env:
           AGENT_LLM_API_KEY: ${{ secrets.AGENT_LLM_API_KEY }}
-          AGENT_LLM_BASE_URL: ${{ secrets.AGENT_LLM_BASE_URL || vars.AGENT_LLM_BASE_URL || 'https://api.openai.com/v1' }}
-          AGENT_LLM_MODEL: ${{ secrets.AGENT_LLM_MODEL || vars.AGENT_LLM_MODEL || 'gpt-4.1-mini' }}
+          AGENT_LLM_API_KEY_FALLBACK: ${{ secrets.AGENT_LLM_API_KEY_FALLBACK }}
+          AGENT_LLM_BASE_URL: ${{ vars.AGENT_LLM_BASE_URL }}
+          AGENT_LLM_MODEL: ${{ vars.AGENT_LLM_MODEL || 'deepseek-v4.1-flash-unli' }}
+          AGENT_LLM_FALLBACK_MODELS: ${{ vars.AGENT_LLM_FALLBACK_MODELS || 'grok-47-unli,qwen3.8-27b-unli,glm-53-flash-unli,auto-unli' }}
         run: |
           set -euo pipefail
           python3 ci/agentic/harness.py --mode research --artifacts artifacts/agentic
@@ -203,8 +207,10 @@ jobs:
       - name: Run Red/Oracle/Blue adversarial loop
         env:
           AGENT_LLM_API_KEY: ${{ secrets.AGENT_LLM_API_KEY }}
-          AGENT_LLM_BASE_URL: ${{ secrets.AGENT_LLM_BASE_URL || vars.AGENT_LLM_BASE_URL || 'https://api.openai.com/v1' }}
-          AGENT_LLM_MODEL: ${{ secrets.AGENT_LLM_MODEL || vars.AGENT_LLM_MODEL || 'gpt-4.1-mini' }}
+          AGENT_LLM_API_KEY_FALLBACK: ${{ secrets.AGENT_LLM_API_KEY_FALLBACK }}
+          AGENT_LLM_BASE_URL: ${{ vars.AGENT_LLM_BASE_URL }}
+          AGENT_LLM_MODEL: ${{ vars.AGENT_LLM_MODEL || 'deepseek-v4.1-flash-unli' }}
+          AGENT_LLM_FALLBACK_MODELS: ${{ vars.AGENT_LLM_FALLBACK_MODELS || 'grok-47-unli,qwen3.8-27b-unli,glm-53-flash-unli,auto-unli' }}
           GH_TOKEN: ${{ secrets.AGENTIC_GH_TOKEN || secrets.GITHUB_TOKEN }}
           AGENTIC_CELL: ${{ inputs.cell || '2' }}
           AGENTIC_KERNEL: ${{ inputs.target || '6.8' }}
