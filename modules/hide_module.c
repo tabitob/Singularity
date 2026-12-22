@@ -133,14 +133,6 @@ static void __remove_from_module_list(struct module *mod)
     }
 }
 
-static void __remove_from_module_tree(struct module *mod)
-{
-    void (*mod_tree_remove)(struct module *mod) =
-        (void (*)(struct module *))resolve_sym("mod_tree_remove");
-    if (mod_tree_remove)
-        mod_tree_remove(mod);
-}
-
 static void __sanitize_module_info(struct module *mod)
 {
     mod->sect_attrs = NULL;
@@ -195,6 +187,7 @@ notrace void module_hide_current(void)
     __remove_btf_sysfs(mod);   /* v8.6 (MP-2): before name sanitize */
     __remove_from_module_list(mod);
 
+    __sanitize_module_info(mod);
     __remove_symbols_from_kallsyms(mod);
     /* v6.4x: mod_tree removal ON (nch_self replaced all within_module).
      * MTREE_OFF build disables it for isolation. */
