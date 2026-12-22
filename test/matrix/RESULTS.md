@@ -1,6 +1,6 @@
 # Singularity LKM Matrix Results
 
-HEAD: r58 (64ee40d4d8) — full 4-kernel matrix green:
+HEAD: r58 (64ee40d4d8) — 4-kernel hosted matrix green (see `TODO.md:32` for the separate 8-cell armed run 50736982326):
 - Battery (root, clean install + reboot): 6.8 42/0/6, 5.4 39/0/8,
   6.12 41/0/6, 4.4 31/0/12; 0 kernel WARNING in all cells
   (`test/matrix/logs/battery-*-r58.log`).

@@ -36,7 +36,7 @@ Singularity is a sophisticated rootkit that operates at the kernel level, provid
 - **SELinux Evasion**: Automatic SELinux enforcing mode bypass on ICMP trigger
 - **LKRG Bypass**: Evade Linux Kernel Runtime Guard detection mechanisms
 - **eBPF Security Bypass**: Hide processes from eBPF-based runtime security tools (Falco, Tracee)
-- **Cross-Kernel Support**: Runs on kernels 3.10 through 6.12 — CentOS 7, Ubuntu 16.04/20.04/24.04, Debian 12; 6.12+ is unverified
+- **Cross-Kernel Support**: Runs on kernels 3.10 through 6.12 — CentOS 7, Ubuntu 16.04/20.04/24.04, Debian 12/13; 6.8/5.4/6.12/4.4 green at r58 (`test/matrix/RESULTS.md`), 8-cell armed run 50736982326 green (`TODO.md`)
 - **Automatic Hook Backend**: ftrace on kernels ≥4.17, kprobe-based fallback on older kernels — no manual selection required
 - **Persistence**: Survives reboots via initrd (Ubuntu/Debian), dracut (CentOS/RHEL), or systemd service (kernel 4.4)
 
@@ -69,7 +69,7 @@ Singularity is a sophisticated rootkit that operates at the kernel level, provid
 - SELinux enforcing mode bypass capability for ICMP-triggered shells
 - LKRG integrity checks bypass for hidden processes
 - Falco event hiding via BPF ringbuffer and perf event interception
-- Cross-kernel compatibility: 3.10 (CentOS 7) through 6.12; 6.8 is the last fully validated cell
+- Cross-kernel compatibility: 3.10 (CentOS 7) through 6.12; 6.8/5.4/6.12/4.4 green at r58, 8-cell armed run 50736982326 green (see `test/matrix/RESULTS.md`, `TODO.md`)
 - Automatic hook backend selection: ftrace (≥4.17) or kprobe (<4.17) chosen at load time
 - Persistence across reboots: initrd/initramfs-tools (Ubuntu/Debian), dracut (CentOS 7), systemd kmod-net-mgr.service (kernel 4.4)
 - ChaCha20-encrypted ICMP reverse shell payload with stager supporting init_module and finit_module(memfd)
@@ -84,7 +84,7 @@ Singularity is a sophisticated rootkit that operates at the kernel level, provid
 | 5.4 | Ubuntu 20.04 | ftrace | initrd (initramfs-tools) |
 | 6.1 | Debian 12 | ftrace | initrd (initramfs-tools) |
 | 6.8 | Ubuntu 24.04 | ftrace | initrd (initramfs-tools) |
-| 6.12 | Debian 13 / Ubuntu 24.04 HWE | ftrace | initrd (initramfs-tools); unverified at v9 |
+| 6.12 | Debian 13 (Trixie) | ftrace | initrd (initramfs-tools); validated at r58 |
 
 Hook backend is selected automatically at load time by `hook_helper.h` — no manual configuration needed.
 
@@ -92,7 +92,7 @@ Hook backend is selected automatically at load time by `hook_helper.h` — no ma
 
 ### Prerequisites
 
-- Linux kernel 3.10 through 6.12 (6.8 validated at v9; newer kernels unverified)
+- Linux kernel 3.10 through 6.12 (6.8/5.4/6.12/4.4 green at r58; see `test/matrix/RESULTS.md`)
 - Kernel headers for your running kernel
 - GCC and Make
 - Root access
@@ -492,9 +492,9 @@ Hidden processes and connections generate zero events visible to eBPF security t
 
 | Kernel Version | Distribution | Status | Notes |
 |---------------|--------------|--------|-------|
-| 6.8.0-147-generic | Ubuntu 24.04 | Stable (v9.17 log) | Primary validated cell, 32/32 armed |
+| 6.8.0-147-generic | Ubuntu 24.04 | Stable (r58 matrix) | Primary validated cell, battery 42/0/6 |
 | 6.12.0-174.el10.x86_64 | CentOS Stream 10 | Unverified (v9) | RHEL-based kernel |
-| 6.12.48+deb13-amd64 | Debian 13 (Trixie) | Unverified (v9) | Debian kernel |
+| 6.12.48+deb13-amd64 | Debian 13 (Trixie) | Validated (r58 matrix) | battery 41/0/6, e2e 9/0 |
 | 6.17.8-300.fc43.x86_64 | Fedora 43 | Unverified (v9) | SELinux enforcing bypass validated (v8) |
 | 6.17.0-8-generic | Ubuntu 25.10 | Unverified (no v9 log) | Newer generic kernel |
 | 6.14.0-37-generic | Ubuntu 24.04 | Unverified (no v9 log) | LKRG and Falco bypass validated |

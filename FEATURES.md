@@ -1,8 +1,8 @@
 # Fitur net_core_helper — status verifikasi
 
-Legenda bukti: **B** = sel battery (`test/matrix/battery.sh`, log r45), **P** = `test/matrix/6.8/feature-proofs-*.log` (r46 = `feature-proofs-v9.19-r46-all10.log`), **C** = `feature-coverage-*.log`, **H** = probe manual (dicatat di `HISTORY.md`).
+Legenda bukti: **B** = sel battery (`test/matrix/battery.sh`, log r58 di `test/matrix/logs/`), **P** = `test/matrix/6.8/feature-proofs-*.log` (terbaru = `feature-proofs-v9.19-r46-all10.log`), **C** = `feature-coverage-*.log`, **H** = probe manual (dicatat di `HISTORY.md`).
 
-Run terakhir (VM 112, kernel 6.8.0-147-generic): unarmed **43 pass / 0 fail / 3 skip**; armed (setelah initrd inject) **44 pass / 1 fail / 4 skip** — 1 fail itu pre-flight "kcore absent", yaitu modul bekerja.
+Run terakhir (r58, kernel 6.8.0-147-generic): battery **42 pass / 0 fail / 6 skip** (`test/matrix/logs/battery-6.8-r58.log`); matriks 4-kernel r58 hijau, 8-cell armed run 50736982326 hijau (`TODO.md:32`).
 
 ## 1. Proven — fitur bekerja, ada bukti armed-VM
 
@@ -84,5 +84,4 @@ Run terakhir (VM 112, kernel 6.8.0-147-generic): unarmed **43 pass / 0 fail / 3 
 | Teruji tapi terhalang environment lab | 1 |
 | Belum teruji langsung (alasan jelas) | 0 |
 | Sel battery | 26 sel (C1–C26, sebagian multi-assertion) |
-| Run armed (r48, inode-accounting build) | 43 pass, 0 fail, 3 skip |
-| Run armed | 44 pass, 1 fail (pre-flight kcore), 4 skip |
+| Run armed (r58, 6.8) | 42 pass, 0 fail, 6 skip (`battery-6.8-r58.log`) |
