@@ -198,6 +198,21 @@ techniques:
   - Documentation/trace/kprobetrace.rst
   - Documentation/trace/ftrace.rst
   probe_id: research_tracing_kprobe_events_footprint
+- id: tracefs_hook_footprint
+  name: tracefs/ftrace hook footprint
+  surface: tracing
+  description: The module installs ftrace hooks on audit_log_start, netlink_unicast,
+    bpf_ringbuf_*, perf_event_output, bpf_iter_run_prog, __x64_sys_bpf and others.
+    On kernels with tracefs, /sys/kernel/tracing/kprobe_events, enabled_functions,
+    set_ftrace_filter and /sys/kernel/debug/dynamic_debug/control may name module-origin
+    probes or enabled ftrace ops. While armed, no module-name or module-origin kprobe
+    entry may appear, and the set of enabled_functions entries must not contain module-origin
+    ops. Compare clean vs armed deterministically by symbol-name presence only.
+  priority: high
+  references:
+  - Documentation/trace/kprobetrace.rst
+  - Documentation/trace/ftrace.rst
+  probe_id: research_tracing_kprobe_events_footprint
 backlog:
 - id: open_by_handle_at_bypass
   priority: high
