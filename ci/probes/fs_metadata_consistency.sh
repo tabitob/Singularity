@@ -4,8 +4,10 @@
 # metadata APIs hide it and a direct open/read fails with ENOENT (hidden-name
 # open gate in modules/open.c); the control stays visible/readable in both.
 set -u
-H=/tmp/.cache_agentic_probe
-C=/tmp/agentic_probe_control
+# Unique per run: armed unlink() denies removing hidden-pattern files, so a
+# shared fixed path would leak into the next probe in the same armed batch.
+H="/tmp/.cache_fs_meta_$$_$RANDOM"
+C="/tmp/agentic_probe_control_fs_$$_$RANDOM"
 MODE="${PROBE_MODE:-auto}"
 cleanup() { rm -f "$H" "$C" 2>/dev/null || true; }
 trap cleanup EXIT

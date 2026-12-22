@@ -4,8 +4,10 @@
 # Clean: all APIs see it and direct read works. Armed: all APIs hide it and
 # direct open fails with ENOENT; control stays visible/readable in both modes.
 set -u
-H=/tmp/.cache_agentic_probe
-C=/tmp/agentic_probe_control
+# Unique per run: armed unlink() denies removing hidden-pattern files, so a
+# shared fixed path would leak into the next probe in the same armed batch.
+H="/tmp/.cache_py_meta_$$_$RANDOM"
+C="/tmp/agentic_probe_control_py_$$_$RANDOM"
 cleanup() { rm -f "$H" "$C" 2>/dev/null || true; }
 trap cleanup EXIT
 
