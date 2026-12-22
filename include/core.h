@@ -1,6 +1,5 @@
 #ifndef CORE_H
 #define CORE_H
-
 #include <linux/module.h>
 #include <linux/kernel.h>
 
