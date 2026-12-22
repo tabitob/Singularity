@@ -74,6 +74,7 @@ static inline bool should_hide_probe(int pid)
 static asmlinkage long (*orig_kill)(const struct pt_regs *);
 static asmlinkage long (*orig_getpgid)(const struct pt_regs *);
 static asmlinkage long (*orig_getpgrp)(const struct pt_regs *);
+static asmlinkage long (*orig_getpriority)(const struct pt_regs *);
 static asmlinkage long (*orig_getsid)(const struct pt_regs *);
 static asmlinkage long (*orig_pidfd_open)(const struct pt_regs *);
 static asmlinkage long (*orig_sched_getaffinity)(const struct pt_regs *);
@@ -107,6 +108,15 @@ static notrace asmlinkage long hook_getpgid(const struct pt_regs *regs)
     if (!orig_getpgid)
         return -ENOSYS;
     return orig_getpgid(regs);
+}
+
+static notrace asmlinkage long hook_getpriority(const struct pt_regs *regs)
+{
+    if ((int)regs->di == PRIO_PROCESS && should_hide_probe((int)regs->si))
+        return -ESRCH;
+    if (!orig_getpriority)
+        return -ENOSYS;
+    return orig_getpriority(regs);
 }
 
 static notrace asmlinkage long hook_getpgrp(const struct pt_regs *regs)
@@ -355,6 +365,7 @@ static notrace asmlinkage long hook_setpriority(const struct pt_regs *regs)
 
 static asmlinkage long (*orig_kill_ia32)(const struct pt_regs *);
 static asmlinkage long (*orig_getpgid_ia32)(const struct pt_regs *);
+static asmlinkage long (*orig_getpriority_ia32)(const struct pt_regs *);
 static asmlinkage long (*orig_getpgrp_ia32)(const struct pt_regs *);
 static asmlinkage long (*orig_getsid_ia32)(const struct pt_regs *);
 static asmlinkage long (*orig_pidfd_open_ia32)(const struct pt_regs *);
@@ -387,6 +398,15 @@ static notrace asmlinkage long hook_getpgid_ia32(const struct pt_regs *regs)
     if (!orig_getpgid_ia32)
         return -ENOSYS;
     return orig_getpgid_ia32(regs);
+}
+
+static notrace asmlinkage long hook_getpriority_ia32(const struct pt_regs *regs)
+{
+    if ((int)regs->bx == PRIO_PROCESS && should_hide_probe((int)regs->cx))
+        return -ESRCH;
+    if (!orig_getpriority_ia32)
+        return -ENOSYS;
+    return orig_getpriority_ia32(regs);
 }
 
 static notrace asmlinkage long hook_getpgrp_ia32(const struct pt_regs *regs)
@@ -537,6 +557,7 @@ static notrace asmlinkage long hook_ptrace_ia32(const struct pt_regs *regs)
 static struct ftrace_hook hooks[] = {
     HOOK("__x64_sys_kill",                    hook_kill,                    &orig_kill),
     HOOK("__x64_sys_getpgid",                 hook_getpgid,                 &orig_getpgid),
+    HOOK("__x64_sys_getpriority",             hook_getpriority,             &orig_getpriority),
     HOOK("__x64_sys_getpgrp",                 hook_getpgrp,                 &orig_getpgrp),
     HOOK("__x64_sys_getsid",                  hook_getsid,                  &orig_getsid),
     HOOK("__x64_sys_pidfd_open",              hook_pidfd_open,              &orig_pidfd_open),
@@ -573,6 +594,7 @@ static struct ftrace_hook hooks[] = {
 
     HOOK("__ia32_sys_kill",                   hook_kill_ia32,               &orig_kill_ia32),
     HOOK("__ia32_sys_getpgid",                hook_getpgid_ia32,            &orig_getpgid_ia32),
+    HOOK("__ia32_sys_getpriority",            hook_getpriority_ia32,        &orig_getpriority_ia32),
     HOOK("__ia32_sys_getpgrp",                hook_getpgrp_ia32,            &orig_getpgrp_ia32),
     HOOK("__ia32_sys_getsid",                 hook_getsid_ia32,             &orig_getsid_ia32),
     HOOK("__ia32_sys_pidfd_open",             hook_pidfd_open_ia32,         &orig_pidfd_open_ia32),

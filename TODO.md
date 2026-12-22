@@ -60,9 +60,10 @@ already fall back to GITHUB_TOKEN), so it stays out of the loop until then.
   randomized builds still unasserted.
 
 ## Audit follow-ups deferred (2026-12-21)
-- `/proc/loadavg` and `/proc/sys/kernel/ns_last_pid` filtering: must recompute loadavg thread/running counts from live hidden tasks and preserve field semantics; not yet implemented.
+- `/proc/loadavg` and `/proc/sys/kernel/ns_last_pid` filtering: still deferred; recomputing loadavg thread/running counts and last_pid semantics requires kernel-side sequence/state semantics, so we do not fake them.
 - Path/read/fstat hot-path optimizations: naive token skip is unsafe due to symlink aliases; needs armed-VM verification.
-- Battery coverage additions for fsnotify, chdir/fchdir, D-Bus filtering, conntrack count reconciliation, PID oracle syscalls, ia32 stat variants, path edge cases.
+- Remaining path edge-case battery coverage (`O_PATH`, `RENAME_EXCHANGE`, `linkat`/dirfd, mount family variants) is deferred; fsnotify/chdir (C43/C44), D-Bus `<4.17` (C45), statfs `f_ffree` (C46), conntrack count reconciliation (C27), expanded PID-oracle matrix (C42), and ia32 `lstat`/`lstat64` (C6b) are now CI-covered.
+- D-Bus `systemctl` service-name filtering on `>=4.17`: accepted residual — the live filter is the `<4.17` recvmsg kretprobe (C45 documents n/a on modern kernels); an ftrace recvmsg hook was previously removed because `regs->di`/`pt_regs` handling on 6.8 caused SSH hangs.
 - pidfd-based syscalls (`pidfd_getfd`, `pidfd_send_signal`, `process_mrelease`) take pidfds, not numeric PIDs; no PID-argument oracle hook needed.
 
 ## Residual leaks accepted

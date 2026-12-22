@@ -1,7 +1,9 @@
 /* sysprobe.c — raw-ABI probes for the battery (built on the host, static).
  *
  *   sysprobe oldstat <path>     ia32 syscall 106 (int 0x80) -> rc (expect -2)
+ *   sysprobe oldlstat <path>    ia32 syscall 107 (int 0x80) -> rc (expect -2)
  *   sysprobe stat64 <path>      ia32 syscall 195 -> st_size decimal
+ *   sysprobe lstat64 <path>     ia32 syscall 196 -> st_size decimal
  *   sysprobe fstat64 <path>     ia32 syscall 197 (fd from a native open)
  *   sysprobe write32 <text>     ia32 syscall 4 on fd 1 -> rc (hash subst probe)
  *   sysprobe n2h32 <path>       ia32 syscall 341 -> handle bytes printed
@@ -272,7 +274,7 @@ int main(int argc, char **argv)
 {
     if (argc < 3) {
         fprintf(stderr,
-                "usage: %s oldstat|stat64|fstat64|getdents78|getdents64|fanotify32|write32|n2h32|obh32 <arg>\n",
+                "usage: %s oldstat|oldlstat|stat64|lstat64|fstat64|getdents78|getdents64|fanotify32|write32|n2h32|obh32 <arg>\n",
                 argv[0]);
         return 2;
     }
@@ -283,12 +285,32 @@ int main(int argc, char **argv)
         printf("%ld\n", rc);
         return 0;
     }
+    if (strcmp(argv[1], "oldlstat") == 0) {
+        long rc;
+        snprintf(i32_path, sizeof(i32_path), "%s", argv[2]);
+        rc = i32(107, (long)i32_path, (long)i32_buf, 0);
+        printf("%ld\n", rc);
+        return 0;
+    }
     if (strcmp(argv[1], "stat64") == 0) {
         struct i32_stat64 *st = (void *)i32_buf;
         long rc;
         snprintf(i32_path, sizeof(i32_path), "%s", argv[2]);
         memset(i32_buf, 0, sizeof(i32_buf));
         rc = i32(195, (long)i32_path, (long)i32_buf, 0);
+        if (rc < 0) {
+            printf("ERR %ld\n", rc);
+            return 0;
+        }
+        printf("%lld\n", (long long)st->st_size);
+        return 0;
+    }
+    if (strcmp(argv[1], "lstat64") == 0) {
+        struct i32_stat64 *st = (void *)i32_buf;
+        long rc;
+        snprintf(i32_path, sizeof(i32_path), "%s", argv[2]);
+        memset(i32_buf, 0, sizeof(i32_buf));
+        rc = i32(196, (long)i32_path, (long)i32_buf, 0);
         if (rc < 0) {
             printf("ERR %ld\n", rc);
             return 0;

@@ -54,6 +54,7 @@ REQUIRED_CHECKS = (
     "battery harness integrity",
     "battery required cases present",
     "battery C43/C44 version guards",
+    "battery expanded coverage anchors",
     "battery C7 unique fixture",
     "battery C19 BLS initrd rescan",
     "uninstall BLS initrd residue scan",
@@ -355,7 +356,9 @@ def main():
         and "pid_is_descendant_of_current" in pp
         and 'HOOK("__x64_sys_kill"' in pp
         and "hook_kill_ia32" in pp
-        and "hook_kill_kp" in pp,
+        and "hook_kill_kp" in pp
+        and 'HOOK("__x64_sys_getpriority"' in pp
+        and 'HOOK("__ia32_sys_getpriority"' in pp,
     )
 
     # 13. Audit pid parser must not match the pid= substring inside ppid=.
@@ -482,7 +485,7 @@ def main():
         "C14", "C15", "C16", "C17", "C18", "C19", "C22", "C23", "C23-ia32",
         "C24", "C25", "C26", "C27", "C28", "C29", "C30", "C31", "C31b",
         "C32", "C33", "C34", "C35", "C36", "C37", "C38", "C39", "C40",
-        "C41", "C42", "C43", "C44",
+        "C41", "C42", "C43", "C44", "C45", "C46",
     }
     found_cases = set(re.findall(r'^\s*echo "=== (C[^":]+):', batt, re.M))
     check(
@@ -501,6 +504,23 @@ def main():
         and "ctl=1 hid=0" in batt
         and "kver < (4, 17)" in batt
         and "mkdir_refused" in batt,
+    )
+
+    # 22c. Expanded CI coverage: D-Bus (<4.17 recvmsg filter), statfs
+    # f_ffree invariant, full PID-oracle matrix, conntrack count
+    # reconciliation, and ia32 lstat/lstat64.
+    spr = text("test/sysprobe.c")
+    check(
+        "battery expanded coverage anchors",
+        "=== C45: D-Bus service-name filter" in batt
+        and 'prctl(15, b"systemctl"' in batt
+        and "filtered=1 control=1 len=64" in batt
+        and "=== C46: statfs f_ffree invariant" in batt
+        and "conntrack count reconciled" in batt
+        and 'pair("getpgid"' in batt
+        and 'pair("pidfd_open"' in batt
+        and "oldlstat" in spr
+        and "lstat64" in spr,
     )
 
     # 23. Battery C19 must re-scan the BLS ESP initrd layout too.
