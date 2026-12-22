@@ -44,8 +44,8 @@ pull_request_target
 |---|---|---|
 | `ci` | `ci.yml` | Fast gate: build current-kernel release + static checks on every push/PR. |
 | `armed-matrix-hosted` | `matrix-armed-hosted.yml` | Multi-kernel gate: per-cell armed VM suite on GitHub-hosted runners. The kernel-compatibility verdict. |
-| `agentic-loop` | `agentic-loop.yml` | Autonomous R&D + detection gate: research job proposes probes (PR), adversarial job runs an agentic Red/Oracle/Blue loop in an armed VM, validated patches autoland. Any `confirmed_leak`/`probable` finding fails the workflow (`gate.json`) so CI/CD stays red until fixed and re-verified clean. Uses tokenportal primary/fallback keys and model fallback chain. |
-| `agentic-critic` | `agentic-critic.md` + `.lock.yml` | GitHub Agentic Workflows (gh-aw) read-only six-axis critic: runs static checks, opens one `[agentic-critic]` issue when findings exist. Uses tokenportal via Codex engine with primary key + ordered same-provider model fallback chain. |
+| `agentic-loop` | `agentic-loop.yml` | Autonomous R&D + detection gate: research job proposes probes (PR), adversarial job runs an agentic Red/Oracle/Blue loop in an armed VM via the custom harness (`ci/agentic/harness.py`), validated patches autoland. Any `confirmed_leak`/`probable` finding fails the workflow (`gate.json`) so CI/CD stays red until fixed and re-verified clean. Uses OraAIOraUri primary with ordered model chain, tokenportal fallback provider with two API keys. |
+| `agentic-critic` | `agentic-critic.md` + `.lock.yml` | GitHub Agentic Workflows (gh-aw) read-only six-axis critic: static checks only (no QEMU/armed VM, hence no custom harness), opens one `[agentic-critic]` issue when findings exist. Uses OraAIOraUri via Codex engine with primary key + ordered same-provider model fallback chain. |
 | `agentic-probe-run` | `agentic-probe-run.yml` | Debug tool: run one probe script in an armed hosted VM. |
 | `auto-approve` | `auto-approve.yml` | Merges machine-authored `agentic/*` PRs (path-guarded). |
 
@@ -60,19 +60,21 @@ runners are online; hosted matrix is the only active path.
 - `agentic-loop` / `agentic-probe-run`: per-ref, cancel-in-progress.
 - `agentic-critic`: gh-aw manages concurrency in the compiled lock file.
 
-## tokenportal custom endpoint setup (agentic workflows)
+## LLM endpoint setup (agentic workflows)
 
 Repo variables (set once):
 ```bash
-gh variable set AGENT_LLM_BASE_URL --body "https://tokenportal.id/v1"
-gh variable set AGENT_LLM_MODEL --body "deepseek-v4.1-flash-unli"
-gh variable set AGENT_LLM_FALLBACK_MODELS --body "grok-47-unli,qwen3.8-27b-unli,glm-53-flash-unli,deepseek-v4-flash-unli,mimo-v26-flash-unli,nemotron-3-super-unli,auto-unli"
+gh variable set AGENT_LLM_BASE_URL --body "https://orai.aptiq85.top/v1"
+gh variable set AGENT_LLM_MODEL --body "deepseek-v4.1-flash-1214-ultrafast-router-long"
+gh variable set AGENT_LLM_FALLBACK_MODELS --body "deepseek-v4.1-flash-1214-standard-long,glm-5.3-flash-ultrafast-long,qwen4-max-long,kimi-k3.1-pro-ultrafast-long,auto-long"
+gh variable set AGENT_LLM_FALLBACK_BASE_URL --body "https://tokenportal.id/v1"
+gh variable set AGENT_LLM_FALLBACK_PROVIDER_MODELS --body "deepseek-v4.1-flash-unli,grok-47-unli,qwen3.8-27b-unli,glm-53-flash-unli,deepseek-v4-flash-unli,mimo-v26-flash-unli,nemotron-3-super-unli,auto-unli"
 ```
 Repo secrets:
-- `AGENT_LLM_API_KEY` — tokenportal primary key (used by both workflows).
-- `AGENT_LLM_API_KEY_FALLBACK` — tokenportal2 fallback key. Rotated by `ci/agentic/harness.py` on auth/rate-limit/5xx/timeout failures in `agentic-loop` only.
+- `AGENT_LLM_API_KEY` — OraAIOraUri key (used by both workflows).
+- `AGENT_LLM_FALLBACK_API_KEY` / `AGENT_LLM_FALLBACK_API_KEY_2` — the two tokenportal fallback keys, rotated by `ci/agentic/harness.py` on auth/rate-limit/5xx/timeout failures in `agentic-loop` only.
 
-`agentic-loop` also tries `AGENT_LLM_FALLBACK_MODELS` in order (same provider) when a model fails with a model-specific error; its harness exits 1 whenever Oracle records any `confirmed_leak`/`probable` finding, writing `artifacts/agentic/gate.json`, so a successful rootkit detection keeps CI/CD red until the tree is fixed/enhanced and a later run is clean. AWF/gh-aw Codex supports one credential per provider, so `agentic-critic` uses the primary key plus its ordered `engine.fallback-models` chain; it does not rotate API keys. `agentic-critic.md` compiles with `gh aw compile agentic-critic --approve`; commit both files (plus `.github/aw/actions-lock.json` and `.gitattributes`). `network.allowed` must stay a literal hostname (`tokenportal.id`). The endpoint must speak the OpenAI Responses API (`/responses`) used by Codex; `model-catalog: false` passes the configured model ID through verbatim.
+`agentic-loop` also tries `AGENT_LLM_FALLBACK_MODELS` in order (same provider) when a model fails with a model-specific error; its harness exits 1 whenever Oracle records any `confirmed_leak`/`probable` finding, writing `artifacts/agentic/gate.json`, so a successful rootkit detection keeps CI/CD red until the tree is fixed/enhanced and a later run is clean. AWF/gh-aw Codex supports one credential per provider, so `agentic-critic` uses the primary key plus its ordered `engine.fallback-models` chain; it does not rotate API keys. `agentic-critic.md` compiles with `gh aw compile agentic-critic --approve`; commit both files (plus `.github/aw/actions-lock.json` and `.gitattributes`). `network.allowed` must stay a literal hostname (`orai.aptiq85.top`). The endpoint must speak the OpenAI Responses API (`/responses`) used by Codex; `model-catalog: false` passes the configured model ID through verbatim.
 
 ## Artifacts
 
