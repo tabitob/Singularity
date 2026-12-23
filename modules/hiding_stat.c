@@ -311,6 +311,19 @@ notrace bool should_hide_path_kern(const char *kpath)
         }
     }
 
+    /* Whole-file proc secrets, same as hide_path_str(). The kprobe backend
+     * (<4.17) resolves the stat family through this twin, so without this
+     * gate stat of /proc/kcore succeeded while read was denied. */
+    {
+        const char *sbase = strrchr(kpath, '/');
+        if (sbase && strncmp(kpath, "/proc/", 6) == 0 &&
+            nch_proc_secret_name(sbase + 1)) {
+            if (clean)
+                __putname(clean);
+            return true;
+        }
+    }
+
     if (strstr(kpath, "/boot/initrd.img-") != NULL) {
         if (clean)
             __putname(clean);

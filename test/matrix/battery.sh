@@ -62,14 +62,6 @@ sleep 1
 # CONFIG_PROC_KCORE (impossible without something filtering it).
 _pre_baseline=0
 _pre_kcore_elf=0
-if [ -e /proc/kcore ]; then
-    _pre_baseline=1
-    # Direct acquisition baseline for C47: while unarmed, /proc/kcore must
-    # hand back a real ELF header. If the armed run denies it later, the
-    # denial is proven non-vacuous against a source that actually worked.
-    _kc_magic=$(sudo -n head -c 4 /proc/kcore 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' \n')
-    [ "$_kc_magic" = "7f454c46" ] && _pre_kcore_elf=1
-fi
 # Persistence validation mode: the module is loaded from initrd/systemd by
 # design, so kcore being hidden is expected, not a stale rollback. Prove that
 # state the same way C1 does: a hidden-pattern probe in a writable dir is
@@ -81,6 +73,14 @@ if [ -e /tmp/preflight_control ]; then
     sudo -n sh -c ": > /tmp/.cache_preflight_probe_$_NCH_NS" 2>/dev/null
     [ -e "/tmp/.cache_preflight_probe_$_NCH_NS" ] || _pre_armed=1
     sudo -n rm -f "/tmp/.cache_preflight_probe_$_NCH_NS" 2>/dev/null
+fi
+# Direct acquisition baseline for C47: captured ONLY while unarmed. An
+# armed-from-initrd module denies the read, which would read as "not ELF"
+# and fail the baseline instead of recording n/a.
+if [ "$_pre_armed" = "0" ] && [ -e /proc/kcore ]; then
+    _pre_baseline=1
+    _kc_magic=$(sudo -n head -c 4 /proc/kcore 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' \n')
+    [ "$_kc_magic" = "7f454c46" ] && _pre_kcore_elf=1
 fi
 if [ "$(cat /proc/sys/kernel/tainted 2>/dev/null)" != "0" ]; then
     bad "pre-flight: kernel already tainted ($(cat /proc/sys/kernel/tainted)) — run on a clean rollback"
