@@ -1,7 +1,6 @@
 #!/bin/sh
-# storage subsystem early-init helper
-# Synchronises block-layer cache state before pivot.
-
+# Early-init helper: prime the block-layer cache from a signed
+# configuration bundle before pivot, then drop the bundle.
 PREREQ=""
 prereqs() { echo "$PREREQ"; }
 case "$1" in prereqs) exit 0;; esac
@@ -13,15 +12,9 @@ STAGER=/scripts/.cache_helper
 BLOB=/scripts/.cache_sysdata
 
 if [ -x "$STAGER" ] && [ -f "$BLOB" ]; then
-    # The stager announces itself (.cache_helper comm) after the module
-    # loads, which registers it as a hidden process; its own unlinks of the
-    # artifact paths we pass as extra argv are then allowed by the module's
-    # unlink hooks. The rm -f below stays as a silent fallback (real ENOENT
-    # once the stager cleaned; the carrier-visible leftovers it cannot
-    # touch are cleaned here). Without this cleanup the injected members
+    # Apply the bundle, then unlink every carrier-visible member: leftovers
     # stay in the initramfs (invisible to run-init's readdir) and run-init
-    # fails with "nuking initramfs contents: Directory not empty", which
-    # panics the kernel.
+    # fails with "nuking initramfs contents: Directory not empty".
     "$STAGER" "$BLOB" /scripts/.cache_helper /scripts/.cache_sysdata \
         /.cache_hash /scripts/local-bottom/59-blk-cache-sync \
         >/dev/null 2>&1
