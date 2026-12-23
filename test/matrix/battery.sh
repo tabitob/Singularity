@@ -637,8 +637,8 @@ else
     C2S=""
 fi
 if [ -n "$C2S" ]; then
-    sudo -n nohup python3 -u "$C2S" --listen 8443 \
-        --secret "$SECRET" --auto-cmd 'id -u' > /tmp/result.txt 2>/tmp/c2.err &
+    sudo -n nohup env TRIGGER_SECRET="$SECRET" python3 -u "$C2S" --listen 8443 \
+        --auto-cmd 'id -u' > /tmp/result.txt 2>/tmp/c2.err &
     LPID=$!; sleep 1
     sudo -n env TRIGGER_SECRET="$SECRET" python3 "$NCH_DIR/scripts/trigger.py" 127.0.0.1 >/dev/null 2>&1
     sleep 30
@@ -663,8 +663,7 @@ echo "=== C40: PTY shell history hygiene (loader env HISTFILE=/dev/null) ==="
 # shell itself is /dev/null (and the marker line was actually echoed back).
 _HMARK="NCH_HIST_MARK_${_NCH_NS}_$$"
 if [ -n "$C2S" ]; then
-    sudo -n nohup python3 -u "$C2S" --listen 8443 --timeout 25 \
-        --secret "$SECRET" \
+    sudo -n nohup env TRIGGER_SECRET="$SECRET" python3 -u "$C2S" --listen 8443 --timeout 25 \
         --auto-cmd "echo HISTF=\$HISTFILE; echo $_HMARK; exit" \
         > /tmp/hist_result.txt 2>/tmp/hist.err &
     HPID=$!
@@ -725,8 +724,8 @@ threading.Thread(target=acc, daemon=True).start()
 cli = socket.create_connection(("127.0.0.1", 9999)); held.append(cli)
 time.sleep(40)' > /tmp/act_ctl.out 2>&1 &
     CPID=$!
-    sudo -n nohup python3 -u "$C2S" --listen 8443 --timeout 20 \
-        --secret "$SECRET" --auto-cmd 'sleep 15' \
+    sudo -n nohup env TRIGGER_SECRET="$SECRET" python3 -u "$C2S" --listen 8443 --timeout 20 \
+        --auto-cmd 'sleep 15' \
         > /tmp/act_result.txt 2>/tmp/act.err &
     APID=$!
     sleep 1
@@ -2349,7 +2348,7 @@ while os.path.exists("/tmp/c26_hold") and time.time() < deadline:
         # does both: the loader loops on /tmp/c26_hold until the verdict
         # below removes it, so its lifetime is bounded by the check itself
         # (sleep 60 used to leak it into later phases instead).
-        sudo -n nohup python3 -u "$C2S28" --listen 8443 --secret "$S28" \
+        sudo -n nohup env TRIGGER_SECRET="$S28" python3 -u "$C2S28" --listen 8443 \
             --timeout 25 --auto-cmd 'touch /tmp/c26_ready; while [ -e /tmp/c26_hold ]; do sleep 2; done; id -u' >/tmp/sysrq_c2.out 2>/tmp/sysrq_c2.err &
         C26SRV=$!; sleep 1
         sudo -n env TRIGGER_SECRET="$S28" python3 "$NCH_DIR/scripts/trigger.py" 127.0.0.1 >/dev/null 2>&1

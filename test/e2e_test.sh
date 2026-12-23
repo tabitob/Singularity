@@ -106,7 +106,7 @@ if [ -n "$C2_IP_CFG" ] && [ "$C2_IP_CFG" != "127.0.0.1" ] && [ "$C2_IP_CFG" != "
 elif [ ! -f "$C2SRV" ]; then
     bad "server/c2_session.py missing — cannot speak the encrypted relay"
 else
-    nohup python3 -u "$C2SRV" --listen "$C2_PORT" --secret "$TRIGGER_SECRET" \
+    nohup env TRIGGER_SECRET="$TRIGGER_SECRET" python3 -u "$C2SRV" --listen "$C2_PORT" \
         --auto-cmd 'id -u' > /tmp/e2e_result.txt 2>/tmp/e2e_c2.err &
     LPID=$!
     sleep 1

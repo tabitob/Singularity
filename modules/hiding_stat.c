@@ -1123,7 +1123,7 @@ static void nch_unlock_work_fn(struct work_struct *w)
 
 static DECLARE_DELAYED_WORK(nch_unlock_work, nch_unlock_work_fn);
 
-static notrace bool unlink_str_protected(const char *buf, bool unlocked)
+static notrace bool unlink_str_protected(const char *buf)
 {
     bool ret = false;
 
@@ -1189,14 +1189,12 @@ notrace noinline bool unlink_path_is_protected_at(int dfd, const char __user *up
      * proved the token is absent, so do not probe the token file again:
      * each probe is a filp_open + read on every hooked write/unlink/rename.
      */
-    bool unlocked = false;
-
-    ret = unlink_str_protected(buf, unlocked);
+    ret = unlink_str_protected(buf);
     if (!ret) {
         canon = __getname();
         if (canon) {
             if (nch_canon_path(dfd, upath, canon, PATH_MAX))
-                ret = unlink_str_protected(canon, unlocked);
+                ret = unlink_str_protected(canon);
             __putname(canon);
         }
     }

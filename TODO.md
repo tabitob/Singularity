@@ -52,7 +52,10 @@ already fall back to GITHUB_TOKEN), so it stays out of the loop until then.
   /proc/net/tcp{,6}, /proc/self/net/tcp{,6}, ss -tan, and
   /proc/net/nf_conntrack when present (vacuous ok if no control flow
   captured); visible 9999 control listener guards over-hiding. Known
-  accepted gap: /proc/net/sockstat (research/attack_surface.md:21).
+  accepted gap: /proc/net/sockstat (research/attack_surface.md:21) — the
+  hidden-socket inode table is append-only (no prune path), so a
+  subtract-on-read rewrite would undercount after a hidden socket closes;
+  a live inet_hashinfo walk is deferred (needs armed verification).
 - [x] Polymorphism (test/polymorphism_test.sh, run in hosted CI):
   fresh randomizer runs differ (module name/symbols/tree), --seed is
   deterministic; fresh fragmenter runs differ (keys/ciphertext) and the
