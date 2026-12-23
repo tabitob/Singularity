@@ -48,9 +48,10 @@ if [ "$rc" -ne 0 ]; then
     echo "--- serial log errors (cell $CELL) ---"
     # Diagnostic only, never the verdict: the exit code comes from run-cell.sh.
     # "usercopy" is not a standalone error token — boot prints "Spectre V1 :
-    # Mitigation: usercopy/swapgs barriers" — so require the KASAN-shaped
-    # message. Likewise match RIP: 0010 only with an address, not a header.
-    grep -nE 'BUG:|Oops|RIP: 0010[^ ]|RIP: 0020[^ ]|general protection|Unable to handle|segfault|invalid opcode|KASAN|usercopy: Kernel memory exposure|bc_try|hooks_write' "$serial" 2>/dev/null | tail -120 || true
+    # Mitigation: usercopy/swapgs barriers" — so require an exposure/attempt
+    # message (KASAN and SLUB variants). Match RIP: 0010 only with an
+    # address, not a header.
+    grep -nE 'BUG:|Oops|RIP: 0010[^ ]|RIP: 0020[^ ]|general protection|Unable to handle|segfault|invalid opcode|KASAN|usercopy.*(exposure|attempt)|bc_try|hooks_write' "$serial" 2>/dev/null | tail -120 || true
     echo "--- serial log tail (cell $CELL) ---"
     tail -80 "$serial" 2>/dev/null || true
 fi
