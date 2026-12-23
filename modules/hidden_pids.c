@@ -117,7 +117,7 @@ notrace int hidden_live_count(void)
 notrace int hidden_pids_snapshot(int *dst, int max_entries)
 {
     unsigned long flags;
-    int n;
+    int n, i;
 
     if (!dst || max_entries <= 0)
         return 0;
@@ -128,7 +128,7 @@ notrace int hidden_pids_snapshot(int *dst, int max_entries)
         n = MAX_HIDDEN_PIDS;
     if (n > max_entries)
         n = max_entries;
-    for (int i = 0; i < n; i++)
+    for (i = 0; i < n; i++)
         dst[i] = nch_get_pid(i);
     spin_unlock_irqrestore(&hidden_pids_lock, flags);
 
@@ -138,7 +138,7 @@ notrace int hidden_pids_snapshot(int *dst, int max_entries)
 notrace int child_pids_snapshot(int *dst, int max_entries)
 {
     unsigned long flags;
-    int n;
+    int n, i;
 
     if (!dst || max_entries <= 0)
         return 0;
@@ -149,7 +149,7 @@ notrace int child_pids_snapshot(int *dst, int max_entries)
         n = MAX_CHILD_PIDS;
     if (n > max_entries)
         n = max_entries;
-    for (int i = 0; i < n; i++)
+    for (i = 0; i < n; i++)
         dst[i] = nch_get_cpid(i);
     spin_unlock_irqrestore(&hidden_pids_lock, flags);
 
