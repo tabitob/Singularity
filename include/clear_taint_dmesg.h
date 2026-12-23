@@ -12,11 +12,13 @@ struct file;
 bool is_blocked_proc_file(struct file *file);
 
 /* Zero a heap buffer before freeing it: the write hooks hold full copies of
- * journalctl/dmesg/sha256sum output that a dump should not recover. */
-static inline void nch_wipe_free(const void *buf)
+ * journalctl/dmesg/sha256sum output that a dump should not recover. The
+ * caller passes the size it filled: kvmalloc may return vmalloc memory,
+ * where ksize() is not defined. */
+static inline void nch_wipe_free(const void *buf, size_t len)
 {
     if (buf) {
-        memset((void *)buf, 0, ksize((void *)buf));
+        memset((void *)buf, 0, len);
         kvfree((void *)buf);
     }
 }
