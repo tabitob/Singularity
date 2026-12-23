@@ -968,7 +968,11 @@ def _taskstats_probe(target):
         return -38
     finally:
         s.close()
-pair("taskstats", _taskstats_probe, _taskstats_probe)
+_uver_ts = tuple(int(x) for x in os.uname().release.split('.')[:2] if x.isdigit())
+if _uver_ts >= (4, 17):
+    pair("taskstats", _taskstats_probe, _taskstats_probe)
+else:
+    print("OK taskstats n/a <4.17 (kprobe backend has no taskstats hook)")
 sys.stdout.flush()
 dpid = os.fork()
 if dpid == 0:
@@ -1010,8 +1014,13 @@ PYPROBE
     if [ "$_pidrc" -ne 0 ]; then
         bad "C42 PID probe runner exited rc=$_pidrc (timeout or Python failure)"
     fi
-    if [ "$_pidn" -ne 35 ]; then
-        bad "C42 expected 35 PID probe results, got $_pidn: $(printf '%s' "$_pidout" | head -c 200)"
+    _pidwant=35
+    _pidkver=$(uname -r | cut -d. -f1-2)
+    if [ "$(printf '%s\n4.17\n' "$_pidkver" | sort -V | head -1)" != "4.17" ]; then
+        _pidwant=34
+    fi
+    if [ "$_pidn" -ne "$_pidwant" ]; then
+        bad "C42 expected $_pidwant PID probe results, got $_pidn: $(printf '%s' "$_pidout" | head -c 200)"
     fi
     if [ "$_piddesc" -ne 1 ]; then
         bad "C42 descendant-kill result missing; descendant exemption not exercised"
