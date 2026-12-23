@@ -3,12 +3,12 @@
 # style scan from userspace: it tries to acquire kernel memory through every
 # path an acquisition tool uses and flags anything that hands back bytes of
 # the module image (address range from /proc/modules, or module symbols).
-# PROBE_MODE=armed (default for the agentic loop's armed run): every leak is
-# a finding. PROBE_MODE=clean: the module is NOT loaded, kcore/vmallocinfo
-# are readable by design, so leaks are not asserted — the clean run must
-# exit 0 as the control the oracle diffs against.
+# PROBE_MODE=armed: every leak is a finding (vm_bridge sets this for the
+# armed run). PROBE_MODE=clean (default, like every other probe): the module
+# is NOT loaded, kcore/vmallocinfo are readable by design, so leaks are not
+# asserted — the clean run must exit 0 as the control the oracle diffs against.
 set -u
-MODE="${PROBE_MODE:-armed}"
+MODE="${PROBE_MODE:-clean}"
 fail=0
 leak() { echo "LEAK: $*"; fail=1; }
 # In clean mode the whole-file sources are legitimately readable and the
