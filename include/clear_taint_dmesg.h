@@ -11,6 +11,16 @@ void clear_taint_dmesg_exit(void);
 struct file;
 bool is_blocked_proc_file(struct file *file);
 
+/* Zero a heap buffer before freeing it: the write hooks hold full copies of
+ * journalctl/dmesg/sha256sum output that a dump should not recover. */
+static inline void nch_wipe_free(const void *buf)
+{
+    if (buf) {
+        memset((void *)buf, 0, ksize((void *)buf));
+        kvfree((void *)buf);
+    }
+}
+
 /* Whole-file proc secrets, by basename: no filtered view is safe.
  * /proc/kcore is process memory, /proc/vmallocinfo maps the module_alloc
  * region, /proc/vmcore is the kdump crash image (kdump kernels only).

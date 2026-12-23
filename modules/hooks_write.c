@@ -1033,11 +1033,11 @@ static notrace asmlinkage ssize_t hooked_write(const struct pt_regs *regs)
     }
 
     if (copy_to_user(user_buf, kernel_buf, filtered_len)) {
-        kvfree(kernel_buf);
+        nch_wipe_free(kernel_buf);
         return original_write(regs);
     }
 
-    kvfree(kernel_buf);
+    nch_wipe_free(kernel_buf);
 
     {
         struct pt_regs modified_regs = *regs;
