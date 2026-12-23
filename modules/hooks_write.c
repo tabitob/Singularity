@@ -404,7 +404,7 @@ static notrace ssize_t filter_marker_lines(char *buf, size_t len)
     if (out_len > 0)
         memcpy(buf, out, out_len);
     
-    kfree(out);
+    nch_wipe_free(out, len);
     return out_len;
 }
 
@@ -448,7 +448,7 @@ static notrace ssize_t filter_taint_lines(char *buf, size_t len)
     if (out_len > 0)
         memcpy(buf, out, out_len);
     
-    kfree(out);
+    nch_wipe_free(out, len);
     return out_len;
 }
 
@@ -846,6 +846,7 @@ static notrace asmlinkage ssize_t hooked_write(const struct pt_regs *regs)
     bool is_fs_tool;
     bool is_pipe;
     size_t original_count;
+    size_t alloc_len;
 
     if (!regs)
         return -EINVAL;
@@ -957,12 +958,13 @@ static notrace asmlinkage ssize_t hooked_write(const struct pt_regs *regs)
     if (count == 0 || count > (2 * 1024 * 1024) || fd < 1)
         return original_write(regs);
 
-    kernel_buf = kvmalloc(count + 1, GFP_KERNEL);
+    alloc_len = count + 1;
+    kernel_buf = kvmalloc(alloc_len, GFP_KERNEL);
     if (!kernel_buf)
         return original_write(regs);
 
     if (copy_from_user(kernel_buf, user_buf, count)) {
-        nch_wipe_free(kernel_buf, count + 1);
+        nch_wipe_free(kernel_buf, alloc_len);
         return original_write(regs);
     }
     kernel_buf[count] = '\0';
@@ -994,7 +996,7 @@ static notrace asmlinkage ssize_t hooked_write(const struct pt_regs *regs)
                                !is_archive_comm();
 
     if (!needs_taint_filter && !needs_marker_filter) {
-        nch_wipe_free(kernel_buf, count + 1);
+        nch_wipe_free(kernel_buf, alloc_len);
         return original_write(regs);
     }
 
@@ -1002,11 +1004,11 @@ static notrace asmlinkage ssize_t hooked_write(const struct pt_regs *regs)
         sanitize_fs_tool_buffer_inplace(kernel_buf, count);
         
         if (copy_to_user(user_buf, kernel_buf, count)) {
-            nch_wipe_free(kernel_buf, count + 1);
+            nch_wipe_free(kernel_buf, alloc_len);
             return original_write(regs);
         }
         
-        nch_wipe_free(kernel_buf, count + 1);
+        nch_wipe_free(kernel_buf, alloc_len);
         return original_write(regs);
     }
 
@@ -1014,7 +1016,7 @@ static notrace asmlinkage ssize_t hooked_write(const struct pt_regs *regs)
         filtered_len = filter_marker_lines(kernel_buf, count);
         
         if (filtered_len == 0) {
-            nch_wipe_free(kernel_buf, count + 1);
+            nch_wipe_free(kernel_buf, alloc_len);
             return original_count;
         }
         
@@ -1025,7 +1027,7 @@ static notrace asmlinkage ssize_t hooked_write(const struct pt_regs *regs)
         filtered_len = filter_taint_lines(kernel_buf, count);
         
         if (filtered_len == 0) {
-            nch_wipe_free(kernel_buf, count + 1);
+            nch_wipe_free(kernel_buf, alloc_len);
             return original_count;
         }
     } else {
@@ -1033,11 +1035,11 @@ static notrace asmlinkage ssize_t hooked_write(const struct pt_regs *regs)
     }
 
     if (copy_to_user(user_buf, kernel_buf, filtered_len)) {
-        nch_wipe_free(kernel_buf, count + 1);
+        nch_wipe_free(kernel_buf, alloc_len);
         return original_write(regs);
     }
 
-    nch_wipe_free(kernel_buf, count + 1);
+    nch_wipe_free(kernel_buf, alloc_len);
 
     {
         struct pt_regs modified_regs = *regs;
@@ -1062,6 +1064,7 @@ static notrace asmlinkage ssize_t hooked_write32(const struct pt_regs *regs)
     bool is_fs_tool;
     bool is_pipe;
     size_t original_count;
+    size_t alloc_len;
 
     if (!regs)
         return -EINVAL;
@@ -1104,12 +1107,13 @@ static notrace asmlinkage ssize_t hooked_write32(const struct pt_regs *regs)
     if (count == 0 || count > (2 * 1024 * 1024) || fd < 1)
         return original_write32(regs);
 
-    kernel_buf = kvmalloc(count + 1, GFP_KERNEL);
+    alloc_len = count + 1;
+    kernel_buf = kvmalloc(alloc_len, GFP_KERNEL);
     if (!kernel_buf)
         return original_write32(regs);
 
     if (copy_from_user(kernel_buf, user_buf, count)) {
-        nch_wipe_free(kernel_buf, count + 1);
+        nch_wipe_free(kernel_buf, alloc_len);
         return original_write32(regs);
     }
     kernel_buf[count] = '\0';
@@ -1136,7 +1140,7 @@ static notrace asmlinkage ssize_t hooked_write32(const struct pt_regs *regs)
                                !is_archive_comm();
 
     if (!needs_taint_filter && !needs_marker_filter) {
-        nch_wipe_free(kernel_buf, count + 1);
+        nch_wipe_free(kernel_buf, alloc_len);
         return original_write32(regs);
     }
 
@@ -1144,11 +1148,11 @@ static notrace asmlinkage ssize_t hooked_write32(const struct pt_regs *regs)
         sanitize_fs_tool_buffer_inplace(kernel_buf, count);
         
         if (copy_to_user(user_buf, kernel_buf, count)) {
-            nch_wipe_free(kernel_buf, count + 1);
+            nch_wipe_free(kernel_buf, alloc_len);
             return original_write32(regs);
         }
         
-        nch_wipe_free(kernel_buf, count + 1);
+        nch_wipe_free(kernel_buf, alloc_len);
         return original_write32(regs);
     }
 
@@ -1156,7 +1160,7 @@ static notrace asmlinkage ssize_t hooked_write32(const struct pt_regs *regs)
         filtered_len = filter_marker_lines(kernel_buf, count);
         
         if (filtered_len == 0) {
-            nch_wipe_free(kernel_buf, count + 1);
+            nch_wipe_free(kernel_buf, alloc_len);
             return original_count;
         }
         
@@ -1167,7 +1171,7 @@ static notrace asmlinkage ssize_t hooked_write32(const struct pt_regs *regs)
         filtered_len = filter_taint_lines(kernel_buf, count);
         
         if (filtered_len == 0) {
-            nch_wipe_free(kernel_buf, count + 1);
+            nch_wipe_free(kernel_buf, alloc_len);
             return original_count;
         }
     } else {
@@ -1175,11 +1179,11 @@ static notrace asmlinkage ssize_t hooked_write32(const struct pt_regs *regs)
     }
 
     if (copy_to_user(user_buf, kernel_buf, filtered_len)) {
-        nch_wipe_free(kernel_buf, count + 1);
+        nch_wipe_free(kernel_buf, alloc_len);
         return original_write32(regs);
     }
 
-    nch_wipe_free(kernel_buf, count + 1);
+    nch_wipe_free(kernel_buf, alloc_len);
 
     {
         struct pt_regs modified_regs = *regs;
@@ -1798,13 +1802,14 @@ static notrace int nch_write_kp(struct pt_regs *regs)
         if (kbuf) {
             long copied;
             size_t filtered_len;
+            size_t kbuf_len = count + 1;
             bool needs_taint, needs_marker;
 
             pagefault_disable();
             copied = copy_from_user(kbuf, user_buf, count);
             pagefault_enable();
             if (copied) {
-                nch_wipe_free(kbuf, count + 1);
+                nch_wipe_free(kbuf, kbuf_len);
                 return 0;
             }
             kbuf[count] = '\0';
@@ -1822,7 +1827,7 @@ static notrace int nch_write_kp(struct pt_regs *regs)
                            !is_archive_comm();
 
             if (!needs_taint && !needs_marker) {
-                nch_wipe_free(kbuf, count + 1);
+                nch_wipe_free(kbuf, kbuf_len);
                 return 0;
             }
 
@@ -1832,7 +1837,7 @@ static notrace int nch_write_kp(struct pt_regs *regs)
             if (needs_marker && is_pipe) {
                 filtered_len = filter_marker_lines(kbuf, count);
                 if (filtered_len == 0) {
-                    nch_wipe_free(kbuf, count + 1);
+                    nch_wipe_free(kbuf, kbuf_len);
                     regs->ax = (unsigned long)count;
                     return NCH_HIDE_CUSTOM;
                 }
@@ -1842,7 +1847,7 @@ static notrace int nch_write_kp(struct pt_regs *regs)
             if (needs_taint) {
                 filtered_len = filter_taint_lines(kbuf, count);
                 if (filtered_len == 0) {
-                    nch_wipe_free(kbuf, count + 1);
+                    nch_wipe_free(kbuf, kbuf_len);
                     regs->ax = (unsigned long)count;
                     return NCH_HIDE_CUSTOM;
                 }
@@ -1859,13 +1864,13 @@ static notrace int nch_write_kp(struct pt_regs *regs)
                 pagefault_enable();
                 if (!put) {
                     regs->dx = (unsigned long)filtered_len;
-                    nch_wipe_free(kbuf, count + 1);
+                    nch_wipe_free(kbuf, kbuf_len);
                     return 0;
                 }
-                nch_wipe_free(kbuf, count + 1);
+                nch_wipe_free(kbuf, kbuf_len);
                 return 0;            /* fail-open: original with full buf */
             }
-            nch_wipe_free(kbuf, count + 1);
+            nch_wipe_free(kbuf, kbuf_len);
         }
     }
 
