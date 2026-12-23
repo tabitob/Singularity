@@ -36,6 +36,10 @@ static notrace int nch_get_pid(int idx)
 {
     return nch_enc_pid(READ_ONCE(hidden_pids[idx]));
 }
+static notrace int nch_get_cpid(int idx)
+{
+    return READ_ONCE(child_pids[idx]) ^ (int)READ_ONCE(nch_pid_pad);
+}
 static notrace u64 pid_start_time(const struct task_struct *t);
 static notrace void child_prune_locked(void);
 
@@ -44,6 +48,12 @@ notrace int nch_hidden_pid_at(int idx)
     if (idx < 0 || idx >= MAX_HIDDEN_PIDS)
         return -1;
     return nch_get_pid(idx);
+}
+notrace int nch_child_pid_at(int idx)
+{
+    if (idx < 0 || idx >= MAX_CHILD_PIDS)
+        return -1;
+    return nch_get_cpid(idx);
 }
 notrace int hidden_pid_count(void)
 {
@@ -86,7 +96,7 @@ notrace int hidden_live_count(void)
             continue;
         /* task_newtask records the child in both tables; count it once. */
         for (j = 0; j < child_count; j++) {
-            if (child_pids[j] == hp) {
+            if (nch_get_cpid(j) == hp) {
                 in_child = true;
                 break;
             }
@@ -95,7 +105,7 @@ notrace int hidden_live_count(void)
             live++;
     }
     for (i = 0; i < child_count; i++) {
-        if (child_pids[i] > 0 && pid_task(find_vpid(child_pids[i]), PIDTYPE_PID))
+        if (nch_get_cpid(i) > 0 && pid_task(find_vpid(nch_get_cpid(i)), PIDTYPE_PID))
             live++;
     }
     spin_unlock_irqrestore(&hidden_pids_lock, flags);
@@ -139,8 +149,8 @@ notrace int child_pids_snapshot(int *dst, int max_entries)
         n = MAX_CHILD_PIDS;
     if (n > max_entries)
         n = max_entries;
-    if (n > 0)
-        memcpy(dst, child_pids, n * sizeof(int));
+    for (int i = 0; i < n; i++)
+        dst[i] = nch_get_cpid(i);
     spin_unlock_irqrestore(&hidden_pids_lock, flags);
 
     return n;
@@ -175,7 +185,7 @@ notrace void add_child_pid(int pid) {
 
     spin_lock_irqsave(&hidden_pids_lock, flags);
     for (i = 0; i < child_count; i++) {
-        if (child_pids[i] == pid) {
+        if (nch_get_cpid(i) == pid) {
             if (start_time_ns)
                 child_start_times[i] = start_time_ns;
             goto out;
@@ -185,7 +195,7 @@ notrace void add_child_pid(int pid) {
     if (child_count >= MAX_HIDDEN_PIDS * 128)
         child_prune_locked();
     if (child_count < MAX_HIDDEN_PIDS*128) {
-        child_pids[child_count++] = pid;
+        WRITE_ONCE(child_pids[child_count], pid ^ (int)READ_ONCE(nch_pid_pad)); child_count++;
         child_start_times[child_count - 1] = start_time_ns;
     }
 out:
@@ -201,7 +211,7 @@ static notrace void child_prune_locked(void)
         bool keep;
 
         rcu_read_lock();
-        t = pid_task(find_vpid(child_pids[i]), PIDTYPE_PID);
+        t = pid_task(find_vpid(nch_get_cpid(i)), PIDTYPE_PID);
         if (t) {
             struct task_struct *l = rcu_dereference(t->group_leader);
             if (l)
@@ -211,7 +221,7 @@ static notrace void child_prune_locked(void)
                pid_start_time(t) == child_start_times[i];
         rcu_read_unlock();
         if (keep) {
-            child_pids[w] = child_pids[i];
+            WRITE_ONCE(child_pids[w], READ_ONCE(child_pids[i]));
             child_start_times[w] = child_start_times[i];
             w++;
         }
@@ -230,7 +240,7 @@ notrace int is_child_pid(int pid) {
 
     spin_lock_irqsave(&hidden_pids_lock, flags);
     for (i = 0; i < child_count; i++) {
-         if (child_pids[i] == pid) {
+         if (nch_get_cpid(i) == pid) {
              found = 1;
              st = child_start_times[i];
              break;

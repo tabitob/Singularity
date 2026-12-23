@@ -16,6 +16,7 @@ notrace void nch_pid_mask_init(void);
 /* Masked-table accessors: the arrays hold XOR-masked pids on <=32-bit
  * kernels, so external readers must not index them raw. */
 notrace int nch_hidden_pid_at(int idx);
+notrace int nch_child_pid_at(int idx);
 notrace int hidden_pid_count(void);
 notrace int child_pid_count(void);
 notrace int hidden_live_count(void);
