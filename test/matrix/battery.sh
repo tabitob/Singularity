@@ -1014,13 +1014,10 @@ PYPROBE
     if [ "$_pidrc" -ne 0 ]; then
         bad "C42 PID probe runner exited rc=$_pidrc (timeout or Python failure)"
     fi
-    _pidwant=35
-    _pidkver=$(uname -r | cut -d. -f1-2)
-    if [ "$(printf '%s\n4.17\n' "$_pidkver" | sort -V | head -1)" != "4.17" ]; then
-        _pidwant=34
-    fi
-    if [ "$_pidn" -ne "$_pidwant" ]; then
-        bad "C42 expected $_pidwant PID probe results, got $_pidn: $(printf '%s' "$_pidout" | head -c 200)"
+    # 35 on every kernel: <4.17 prints one "OK taskstats n/a" line instead
+    # of running the probe, so the result count is unchanged.
+    if [ "$_pidn" -ne 35 ]; then
+        bad "C42 expected 35 PID probe results, got $_pidn: $(printf '%s' "$_pidout" | head -c 200)"
     fi
     if [ "$_piddesc" -ne 1 ]; then
         bad "C42 descendant-kill result missing; descendant exemption not exercised"
