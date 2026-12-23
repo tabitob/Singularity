@@ -28,7 +28,7 @@ Singularity is a sophisticated rootkit that operates at the kernel level, provid
 - **Remote Access**: ChaCha20-encrypted ICMP-triggered reverse shell with automatic hiding
 - **Anti-Detection**: Evade eBPF-based runtime security tools (Falco, Tracee), bypass Linux Kernel Runtime Guard (LKRG), and prevent io_uring bypass attempts
 - **Audit Evasion**: Drop audit messages for hidden processes at netlink level with statistics tracking and socket inode filtering
-- **Memory Forensics Evasion**: Block LiME and AVML acquisition; zero module pages and hidden task_structs in physical dumps; filter /proc/kcore, /proc/kallsyms, /proc/vmallocinfo
+- **Memory Forensics Evasion**: Block LiME and AVML acquisition (kernel >= 4.17; < 4.17 has no physical-dump zeroing); zero module pages and hidden task_structs in physical dumps; filter /proc/kcore, /proc/kallsyms, /proc/vmallocinfo
 - **Cgroup Filtering**: Filter hidden PIDs from cgroup.procs
 - **Syslog Evasion**: Hook do_syslog to filter klogctl() kernel ring buffer access
 - **Debugfs Evasion**: Filter output of tools like debugfs that read raw block devices
@@ -61,7 +61,7 @@ Singularity is a sophisticated rootkit that operates at the kernel level, provid
 - Socket inode tracking for comprehensive network hiding
 - Cgroup PID filtering to prevent detection via `/sys/fs/cgroup/*/cgroup.procs`
 - TaskStats netlink blocking to prevent PID enumeration
-- Physical memory acquisition resistance: kprobe on `copy_mc_to_kernel` intercepts LiME page copies and redirects module pages and hidden task_struct ranges to zeroed buffers; AVML blocked via /proc/kcore read hook
+- Physical memory acquisition resistance (>= 4.17): kprobe on `copy_mc_to_kernel` intercepts LiME page copies and redirects module pages and hidden task_struct ranges to zeroed buffers; AVML blocked via /proc/kcore read hook
 - /proc/kcore, /proc/kallsyms, /proc/vmallocinfo read filtering
 - do_syslog hook to filter klogctl() and prevent kernel ring buffer leaks
 - Block device output filtering to evade debugfs and similar disk forensics tools
@@ -419,7 +419,7 @@ Hidden processes and connections generate zero events visible to eBPF security t
 
 **Disk Forensics**: debugfs, e2fsck (output filtered via write hook)
 
-**Memory Forensics**: LiME (physical pages zeroed via `copy_mc_to_kernel` kprobe), AVML (blocked at /proc/kcore read); Volatility `linux.hidden_modules` may still find the module (mod_tree removal is untested — see OPERATOR)
+**Memory Forensics**: LiME (physical pages zeroed via `copy_mc_to_kernel` kprobe on kernels >= 4.17; on 3.10/4.4 the kprobe backend installs no RAM-walk hooks, so a physical dump sees module text), AVML (blocked at /proc/kcore read); Volatility `linux.hidden_modules` may still find the module (mod_tree removal is untested — see OPERATOR)
 
 **Network**: netstat, ss, lsof, tcpdump, wireshark, conntrack, nload, iftop, /proc/net/*
 
