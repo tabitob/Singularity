@@ -10,7 +10,10 @@ PASS=0; FAIL=0
 # denial (open O_CREAT on an EXISTING hidden name is denied), which makes
 # probes vacuous or fakes hook failures. Uniqueness = pid + ns.
 _NCH_NS=$(date +%s%N)
-ok()  { echo "PASS: $1"; PASS=$((PASS+1)); }
+# NCH_QUIET=1 suppresses PASS lines (they are counted, never parsed); FAIL
+# lines and the RESULTS summary still print. Use it when reviewing logs so a
+# noisy-but-passing run is not mistaken for a failure.
+ok()  { PASS=$((PASS+1)); [ "${NCH_QUIET:-0}" = 1 ] || echo "PASS: $1"; }
 bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
 # A check that cannot be exercised is a failed check, not a pass and not a skip.
 # This keeps coverage gaps (missing tools/observers/baselines, unsupported

@@ -47,6 +47,15 @@ bash test/polymorphism_test.sh
 `make audit` must pass. The new test must pass on the patched tree and the
 pre-existing cases must not regress.
 
+Reading testcase output: a case passes or fails by its machine verdict
+(`PASS:`/`FAIL:` lines and the `=== RESULTS: N pass, M fail ===` summary),
+never by eyeballing raw output. Environment noise such as
+`sudo: unable to resolve host labN` or a glibc assertion in the shell after
+the suite finished is not a test failure. To make that distinction obvious
+when reviewing logs, run the battery with `NCH_QUIET=1`: PASS lines are
+suppressed (still counted), only FAIL lines and the summary print. A noisy
+debug log and a failing testcase must not be confused.
+
 ## 4. No downgrade
 
 - Deleting a test to make the gate green is a downgrade. The ratchet fails if

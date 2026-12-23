@@ -471,7 +471,11 @@ def main():
     batt = text("test/matrix/battery.sh")
     harness_ok = (
         "PASS=0; FAIL=0" in batt
-        and re.search(r'ok\(\)\s*\{\s*echo "PASS: \$1";\s*PASS=\$\(\(PASS\+1\)\);\s*\}', batt)
+        and re.search(
+            r'ok\(\)\s*\{\s*PASS=\$\(\(PASS\+1\)\);\s*'
+            r'\[ "\$\{NCH_QUIET:-0\}" = 1 \] \|\| echo "PASS: \$1";\s*\}',
+            batt,
+        )
         is not None
         and re.search(r'bad\(\)\s*\{\s*echo "FAIL: \$1";\s*FAIL=\$\(\(FAIL\+1\)\);\s*\}', batt)
         is not None
