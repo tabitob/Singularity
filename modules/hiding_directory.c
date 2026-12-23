@@ -46,6 +46,11 @@ notrace bool nch_should_hide_name(const char *name)
      * for operator cleanup, matching the stat layer. */
     if (nch_is_artifact_name(name))
         return !nch_unlock_query();
+    /* zz-netcore must stay discoverable by run-parts/update-initramfs while
+     * armed, or update-initramfs regenerates a clean image and persistence
+     * is lost. Everyone else sees it hidden. */
+    if (nch_is_zz_netcore(name))
+        return !nch_zz_netcore_visible() && !nch_unlock_query();
 
 
     if (!nch_unlock_query()) {

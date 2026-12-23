@@ -148,6 +148,13 @@ static notrace bool hide_path_str(const char *buf, bool unlocked)
             ret = true;
             return ret;
         }
+        /* zz-netcore: hidden from everyone but the initramfs tooling comms
+         * (run-parts/update-initramfs/mkinitramfs) and the unlock window. */
+        if (!unlocked && !nch_zz_netcore_visible() &&
+            nch_is_zz_netcore(name)) {
+            ret = true;
+            return ret;
+        }
     }
     if (strstr(buf, "/etc/initramfs/") != NULL)
         return ret;
@@ -335,6 +342,12 @@ notrace bool should_hide_path_kern(const char *kpath)
             (strcmp(kname, nch_paf_3()) == 0 ||
              strcmp(kname, nch_paf_4()) == 0 ||
              strncmp(kname, nch_paf_6(), 12) == 0)) {
+            if (clean)
+                __putname(clean);
+            return true;
+        }
+        if (!nch_unlock_cached_state() && !nch_zz_netcore_visible() &&
+            nch_is_zz_netcore(kname)) {
             if (clean)
                 __putname(clean);
             return true;

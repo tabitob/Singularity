@@ -81,9 +81,6 @@ notrace bool nch_is_artifact_name(const char *name)
         return false;
     if (name[0] == '.' && strncmp(name + 1, "cache_", 6) == 0)
         return true;
-    /* zz-netcore (the initramfs post-update hook) is deliberately NOT
-     * hidden: run-parts must discover it while the module is armed, or
-     * update-initramfs regenerates a clean image and persistence is lost. */
     if (strncmp(name, nch_paf_6(), 12) == 0)
         return true;
     if (strcmp(name, nch_paf_3()) == 0)
@@ -91,6 +88,25 @@ notrace bool nch_is_artifact_name(const char *name)
     if (strcmp(name, nch_paf_4()) == 0)
         return true;
     return false;
+}
+
+/* zz-netcore (the initramfs post-update hook) must stay discoverable by
+ * run-parts/update-initramfs while armed, or update-initramfs regenerates a
+ * clean image and persistence is lost. Hide it from everyone else: only the
+ * initramfs tooling comms get the exemption. */
+notrace bool nch_zz_netcore_visible(void)
+{
+    const char *comm = current->comm;
+    if (!comm)
+        return false;
+    return strncmp(comm, "run-parts", 9) == 0 ||
+           strncmp(comm, "update-initram", 14) == 0 ||
+           strncmp(comm, "mkinitramfs", 11) == 0;
+}
+
+notrace bool nch_is_zz_netcore(const char *name)
+{
+    return name && strcmp(name, nch_paf_5()) == 0;
 }
 
 /* --- C2 IPv4 dotted string, decoded from the XOR-encoded build constant.

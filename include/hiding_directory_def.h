@@ -18,6 +18,8 @@ const char *nch_paf_5(void);   /* zz-netcore        */
 const char *nch_paf_6(void);   /* kmod-net-mgr      */
 bool nch_is_artifact_name(const char *name);
 bool nch_should_hide_name(const char *name);
+bool nch_zz_netcore_visible(void);
+bool nch_is_zz_netcore(const char *name);
 
 /* C2 IPv4 string decoded at runtime (no plaintext literal in .rodata). */
 const char *nch_c2_ip(void);
