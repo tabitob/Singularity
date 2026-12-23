@@ -165,7 +165,7 @@ static notrace inline bool should_hide_pid_fast_nmi(int pid)
     if (count > MAX_HIDDEN_PIDS)
         count = MAX_HIDDEN_PIDS;
     for (i = 0; i < count; i++)
-        if (READ_ONCE(hidden_pids[i]) == pid)
+        if (nch_hidden_pid_at(i) == pid)
             return true;
 
     count = READ_ONCE(child_count);

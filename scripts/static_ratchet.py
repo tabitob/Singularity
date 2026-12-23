@@ -386,7 +386,8 @@ def main():
     check(
         "hidden_live_count dedup",
         "bool in_child = false;" in hp
-        and "if (child_pids[j] == hidden_pids[i])" in hp
+        and "if (child_pids[j] == hp)" in hp
+        and "int hp = nch_get_pid(i);" in hp
         and "if (!in_child)" in hp,
     )
 

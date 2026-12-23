@@ -471,9 +471,10 @@ static notrace noinline int count_hidden_subdirs(const char __user *pathname_use
     }
 
     for (i = 0; i < hidden_count; i++) {
-        if (hidden_pids[i] <= 0)
+        int hp = nch_hidden_pid_at(i);
+        if (hp <= 0)
             continue;
-        if (snprintf(child, PATH_MAX, "%s/%d", pathbuf, hidden_pids[i]) >= PATH_MAX)
+        if (snprintf(child, PATH_MAX, "%s/%d", pathbuf, hp) >= PATH_MAX)
             continue;
         ret = kern_path(child, LOOKUP_FOLLOW, &p);
         if (ret == 0) {

@@ -462,7 +462,7 @@ static notrace bool nch_lock_owner_hidden(struct file_lock *fl)
     if (count > MAX_HIDDEN_PIDS)
         count = MAX_HIDDEN_PIDS;
     for (i = 0; i < count; i++)
-        if (hidden_pids[i] == pid)
+        if (nch_hidden_pid_at(i) == pid)
             return true;
     return false;
 }
