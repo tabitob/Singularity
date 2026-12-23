@@ -60,6 +60,7 @@ REQUIRED_CHECKS = (
     "uninstall BLS initrd residue scan",
     "trigger config parser",
     "obfuscator rewrites MODULE_NAME",
+    "module test anchor coverage",
 )
 
 
@@ -550,6 +551,100 @@ def main():
     check(
         "obfuscator rewrites MODULE_NAME",
         "re.sub(r'^MODULE_NAME" in nr and "MODULE_NAME :=" in nr,
+    )
+    # 27. Anti-slop / anti-degradation gate: every kernel module must have at
+    #     least one executable test anchor. A module is anchored when its stem
+    #     (or modules/<stem>.c) is named in battery.sh, e2e, update-e2e,
+    #     c2-negative, sysprobe, polymorphism test, a regression script, or an
+    #     agentic/probe script. Modules tested only by surface keywords (no
+    #     name reference) are listed here with the battery case that proves
+    #     them — a module with neither an anchor nor an exemption fails, so a
+    #     new feature cannot land untested and an old test cannot be deleted
+    #     without the ratchet noticing.
+    MODULE_TEST_EXEMPT = {
+        # module stem: (anchor case(s) in test/matrix/battery.sh, why no name ref)
+        "beacon": ("C26", "hidden kthread row asserted via SysRq-T; naming it in the probe would be the leak"),
+        "clear_taint_dmesg": ("C3,C5,C5b,C10,C11,C12,C14,C18", "kallsyms/taint/tracefs/dmesg surfaces"),
+        "hidden_inodes": ("C30,C37,C46", "locks/fdinfo/statfs inode surfaces"),
+        "hidden_patterns": ("C5b,C6", "pattern table exercised through its users"),
+        "hide_module": ("C3,C4,C38", "module-list hiding + rmmod denial"),
+        "hiding_chdir": ("C44", "chdir/fchdir denial"),
+        "hiding_notify": ("C6c,C43", "fsnotify/inotify event filter"),
+        "hiding_readlink": ("C13e", "vfs_readlink fd-target filter"),
+        "hiding_stat": ("C7,C15,C17", "stat/statx camouflage + unlock window"),
+        "hiding_tcp": ("C13,C13b,C13c,C27,C32,C33,C34,C35,C36,C41,C45", "proc/net + sock_diag + conntrack + D-Bus"),
+        "hooks_write": ("C15,C20", "write-hash substitution + write gates"),
+        "icmp": ("C8,C40,C41", "ICMP trigger + relay"),
+        "icmp_chacha": ("C8", "encrypted trigger relay (C8 exercises the decrypt path)"),
+        "mem_hide": ("C22,C39", "observer load/unload cycles exercise module text lookup"),
+        "reset_tainted": ("C11,C18", "taint=0 before/after late phases"),
+        "selfdefense": ("C22,C31,C31b,C39", "observer + kprobes-list + unload cycles"),
+        "sysrq_hook": ("C26", "SysRq-T row filter"),
+        "trace": ("C6b,C14,C24,C26,C29,C42", "tracepoint fork/exec/state lineage"),
+        "boot_camouflage": ("C15,C20", "initrd stat + write hash camouflage"),
+        "audit": ("C24", "audit record suppression"),
+        "bpf_hook": ("C25,C29", "BPF BTF idr + map key filter"),
+        "hidden_pids": ("C24,C26,C42", "pid arrays feed audit/sysrq/pid probes"),
+        "hiding_directory": ("C6,C6b,C6d", "readdir/getdents d_off"),
+        "hiding_maps": ("C13d", "show_map_vma filter"),
+        "mod_tree_hide": ("C22,C39", "observer latch tree"),
+        "open": ("C6c,C16,C21,C23", "open family + io_uring + handles"),
+        "pid_probes": ("C42", "PID-oracle matrix"),
+    }
+    test_texts = []
+    for rel in ("test/matrix/battery.sh", "test/e2e_test.sh", "test/update_e2e.sh",
+                "test/c2_negative_vm.sh", "test/sysprobe.c", "test/polymorphism_test.sh"):
+        if (ROOT / rel).is_file():
+            test_texts.append((rel, text(rel)))
+    for sub in ("test/regression", "ci/probes", "ci/agentic/probes/proposed"):
+        d = ROOT / sub
+        if d.is_dir():
+            for p in sorted(d.glob("*.sh")):
+                test_texts.append((str(p.relative_to(ROOT)), text(str(p.relative_to(ROOT)))))
+    all_test_text = "\n".join(t for _n, t in test_texts)
+    unanchored = []
+    for p in sorted((ROOT / "modules").glob("*.c")):
+        stem = p.stem
+        if re.search(rf"\b{re.escape(stem)}\.c\b", all_test_text):
+            continue
+        if stem in MODULE_TEST_EXEMPT:
+            continue
+        unanchored.append(stem)
+    # An exemption is only a claim of behavioral coverage: every case it names
+    # must exist in battery.sh (header `=== Cid:` or a `# Cid:` subsection), or
+    # the exemption is self-certifying and can absorb an untested module.
+    batt_ids = set(re.findall(r'^\s*echo "=== (C[^":]+):', text("test/matrix/battery.sh"), re.M))
+    batt_ids |= set(re.findall(r"^\s*#\s*(C[0-9]+[a-z0-9-]*)\b", text("test/matrix/battery.sh"), re.M))
+    bad_refs = sorted(
+        f"{m}:{c}" for m, cases in MODULE_TEST_EXEMPT.items() for c in cases[0].split(",")
+        if c not in batt_ids
+    )
+    exempt_missing = sorted(set(MODULE_TEST_EXEMPT) - {p.stem for p in (ROOT / "modules").glob("*.c")})
+    # Modules with NO executable anchor and NO honest exemption. These are
+    # documented gaps, not passes: a gap module must be listed BOTH here (with a
+    # reason) and under "## Test-anchor gaps" in TODO.md — the ratchet cross-
+    # checks both, so a gap can only be removed by adding a test, and an
+    # untracked unanchored module fails the gate.
+    MODULE_TEST_GAP = {
+        "task": "taskstats ghost-PID ESRCH only in manual proof log "
+                "test/matrix/6.8/feature-proofs-v9.19-r46-all10.log, not battery.sh",
+        "lkrg_bypass": "LKRG not loaded by any matrix cell; manual logs "
+                       "test/matrix/6.1/lkrg-*.log only",
+    }
+    gaps = sorted(s for s in unanchored if s not in MODULE_TEST_GAP)
+    todo = text("TODO.md")
+    gap_section = re.search(
+        r"^## Test-anchor gaps[^\n]*\n(.*?)(?=^##\s)", todo, re.S | re.M
+    )
+    tracked = (set(re.findall(r"^- `modules/([a-z0-9_]+)\.c`", gap_section.group(1), re.M))
+               if gap_section else set())
+    untracked = sorted(set(MODULE_TEST_GAP) - tracked)
+    stale_tracked = sorted(tracked - set(MODULE_TEST_GAP))
+    check(
+        "module test anchor coverage",
+        not gaps and not bad_refs and not exempt_missing and not untracked and not stale_tracked,
+        f"unanchored={gaps} bad-case-refs={bad_refs} exempt-stale={exempt_missing} "
+        f"gap-untracked={untracked} gap-stale={stale_tracked}",
     )
 
     check(
