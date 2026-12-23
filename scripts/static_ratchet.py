@@ -200,6 +200,7 @@ def main():
         "obfuscator/name_randomizer.py", "obfuscator/ko_fragmenter.py",
         "persist/install.sh", "persist/uninstall.sh", "persist/strip_initrd.sh",
         "persist/initrd_inject.py", "persist/cpio_edit.py",
+        "docs/ENHANCEMENT_PROCEDURE.md",
     ]
     missing_files = [rel for rel in required_files
                      if not (ROOT / rel).is_file() or (ROOT / rel).stat().st_size == 0]

@@ -16,11 +16,16 @@ improving instead of accreting untested code ("AI slop").
    - in `ci/probes/<id>.sh` + `ci/probes/catalog.json` for an adversarial
      stealth surface the Red/Oracle/Blue loop should drive.
 3. If the behavior touches a `modules/*.c` file that no test names, the new
-   test must name it (a comment `# <module>.c: <reason>` is enough) or you add
+   test must reference the module file (`<module>.c`) in its body, or you add
    an entry to `MODULE_TEST_EXEMPT` in `scripts/static_ratchet.py` that points
-   at the exact battery case IDs proving it.
-4. Run the test against the unpatched tree first. It must fail (or the
-   behavior is not new). A test that passes before the change proves nothing.
+   at the exact battery case IDs proving it. The ratchet counts a literal
+   `<stem>.c` mention as an anchor; comment-only mentions do not count.
+4. Run the test against the unpatched tree first:
+   - bug-class regression: it must fail before the fix and pass after;
+   - new feature: it must fail while the feature is absent (e.g. the armed-only
+     block) and pass once implemented;
+   - pure parity/refactor guard: it may pass on both sides — it exists to keep
+     the invariant from regressing.
 
 ## 2. Implement
 
@@ -52,6 +57,11 @@ pre-existing cases must not regress.
 - `TODO.md` "Test-anchor gaps" lists modules with no executable anchor. The
   list must shrink by adding tests; the ratchet cross-checks it against
   `MODULE_TEST_GAP` so a gap cannot be quietly dropped or added.
+- `MODULE_TEST_EXEMPT` entries are reviewed by the six-axis critic; an
+  exemption must cite real battery case IDs (the ratchet verifies they exist)
+  and a reason that names the observable behavior, not just "tested".
+- Record the feature's evidence in `FEATURES.md` (B/P/C/H legend) when the
+  change adds or alters a user-visible capability.
 
 ## 5. Keep improving
 
@@ -75,3 +85,4 @@ ship.
 | Path-taking syscalls all hooked or exempt | `syscall_surface.py` |
 | Offensive probes actually catch things | `agentic-loop` Red/Oracle/Blue gate |
 | Independent read-only review | `agentic-critic` six-axis workflow |
+| Procedure doc cannot be deleted | `static_ratchet.py` "required files present" |

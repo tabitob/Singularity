@@ -1635,7 +1635,11 @@ def commit_and_pr(finding: Dict[str, Any], result: Dict[str, Any],
             Source hash: `{result.get('source_hash', '')[:16]}`
 
             Evidence: `artifacts/agentic/findings/{finding['finding_id']}.json`.
-            Requires human review; module changes under `modules/`/`include/` are never auto-merged.
+            Validated in-VM: fail-before regression, post-patch regression, armed
+            battery, and held-out probes must all pass. The agentic-loop autoland
+            merges this PR automatically once its checks pass; if branch protection
+            or a review is desired, enable it on the default branch. Review this
+            diff for regressions the held-out probes do not cover.
         """)
         cmd = [
             "gh", "pr", "create", "--draft", "--head", branch,
