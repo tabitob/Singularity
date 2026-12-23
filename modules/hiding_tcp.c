@@ -509,10 +509,12 @@ notrace long filter_sock_diag_messages(unsigned char *buf, long len)
         
         if (!NLMSG_OK(nlh, remaining))
             break;
-        
         if (nlh->nlmsg_len < sizeof(struct nlmsghdr))
             break;
-        
+        /* NLMSG_ALIGN rounds up to 4: a final message whose length is not
+         * aligned would make the memmove/advance read past the buffer. */
+        if (NLMSG_ALIGN(nlh->nlmsg_len) > remaining)
+            break;
         if (nlh->nlmsg_type == NLMSG_DONE || nlh->nlmsg_type == NLMSG_ERROR) {
             if (out_pos != pos)
                 memmove(out_pos, pos, NLMSG_ALIGN(nlh->nlmsg_len));
@@ -520,7 +522,6 @@ notrace long filter_sock_diag_messages(unsigned char *buf, long len)
             new_len += NLMSG_ALIGN(nlh->nlmsg_len);
             break;
         }
-        
         hide = false;
         if (nlh->nlmsg_type == SOCK_DIAG_BY_FAMILY) {
             family = *((__u8 *)NLMSG_DATA(nlh));
@@ -586,10 +587,12 @@ notrace long filter_conntrack_messages(unsigned char *buf, long len)
         
         if (!NLMSG_OK(nlh, remaining))
             break;
-        
         if (nlh->nlmsg_len < sizeof(struct nlmsghdr))
             break;
-        
+        /* NLMSG_ALIGN rounds up to 4: a final message whose length is not
+         * aligned would make the memmove/advance read past the buffer. */
+        if (NLMSG_ALIGN(nlh->nlmsg_len) > remaining)
+            break;
         if (nlh->nlmsg_type == NLMSG_DONE || nlh->nlmsg_type == NLMSG_ERROR) {
             if (out_pos != pos)
                 memmove(out_pos, pos, NLMSG_ALIGN(nlh->nlmsg_len));
@@ -597,7 +600,6 @@ notrace long filter_conntrack_messages(unsigned char *buf, long len)
             new_len += NLMSG_ALIGN(nlh->nlmsg_len);
             break;
         }
-        
         bool hide = false;
         if ((nlh->nlmsg_type >> 8) == NFNL_SUBSYS_CTNETLINK) {
             unsigned char *search_pos = (unsigned char *)nlh;
@@ -1229,7 +1231,8 @@ static notrace bool netlink_owner_hidden(struct sock *sk)
         return false;
     rcu_read_lock();
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6,12,0)
-    /* 6.3+ made file.f_owner a pointer (fown_struct allocated on demand). */
+    /* 6.12+ made file.f_owner a pointer (fown_struct allocated on demand);
+     * the gate below matches the kernel this tree is built against. */
     fown = rcu_dereference(filp->f_owner);
     fpid = fown ? rcu_dereference(fown->pid) : NULL;
 #else
