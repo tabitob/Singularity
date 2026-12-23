@@ -288,7 +288,7 @@ int __init hiding_directory_init(void)
 #endif
 }
 
-void __exit hiding_directory_exit(void)
+void hiding_directory_exit(void)
 {
     fh_remove_hooks(hooks, ARRAY_SIZE(hooks));
 }

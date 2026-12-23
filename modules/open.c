@@ -36,14 +36,6 @@ static asmlinkage long (*orig_fstat)(const struct pt_regs *);
 static asmlinkage long (*orig_fstat32)(const struct pt_regs *);
 static notrace asmlinkage long hook_fstat(const struct pt_regs *regs);
 static notrace asmlinkage long hook_fstat32(const struct pt_regs *regs);
-static asmlinkage long (*orig_openat)(const struct pt_regs *);
-static asmlinkage long (*orig_open)(const struct pt_regs *);
-static asmlinkage long (*orig_open32)(const struct pt_regs *);
-static asmlinkage long (*orig_open32_compat)(const struct pt_regs *);
-static asmlinkage long (*orig_creat)(const struct pt_regs *);
-static asmlinkage long (*orig_creat32)(const struct pt_regs *);
-static asmlinkage long (*orig_truncate)(const struct pt_regs *);
-static asmlinkage long (*orig_truncate32)(const struct pt_regs *);
 static asmlinkage long (*orig_execve)(const struct pt_regs *);
 static asmlinkage long (*orig_execveat)(const struct pt_regs *);
 
