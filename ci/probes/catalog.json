@@ -171,6 +171,22 @@
       ],
       "suspected_file": "modules/hidden_patterns.c",
       "suspected_line": 35
+    },
+    {
+      "id": "memory_forensics_acquisition",
+      "surface": "kernel_memory",
+      "syscall": "open,read",
+      "description": "Memory-forensics acquisition sources (module row in /proc/modules, /proc/kcore, /proc/vmallocinfo, /proc/vmcore, module symbols in /proc/kallsyms) must not hand back module bytes while armed. pagemap only maps user VAs, so it is recorded, not filtered.",
+      "script": "memory_forensics_scan.sh",
+      "oracle_mode": "assert",
+      "severity": "high",
+      "probe_timeout": 30,
+      "requires_tools": [
+        "grep",
+        "head"
+      ],
+      "suspected_file": "modules/mem_hide.c",
+      "suspected_line": 55
     }
   ]
 }

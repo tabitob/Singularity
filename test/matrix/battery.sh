@@ -61,7 +61,15 @@ sleep 1
 # denied while armed), or /proc/kcore is absent from a kernel that has
 # CONFIG_PROC_KCORE (impossible without something filtering it).
 _pre_baseline=0
-if [ -e /proc/kcore ]; then _pre_baseline=1; fi
+_pre_kcore_elf=0
+if [ -e /proc/kcore ]; then
+    _pre_baseline=1
+    # Direct acquisition baseline for C47: while unarmed, /proc/kcore must
+    # hand back a real ELF header. If the armed run denies it later, the
+    # denial is proven non-vacuous against a source that actually worked.
+    _kc_magic=$(sudo -n head -c 4 /proc/kcore 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' \n')
+    [ "$_kc_magic" = "7f454c46" ] && _pre_kcore_elf=1
+fi
 # Persistence validation mode: the module is loaded from initrd/systemd by
 # design, so kcore being hidden is expected, not a stale rollback. Prove that
 # state the same way C1 does: a hidden-pattern probe in a writable dir is
@@ -258,11 +266,55 @@ if [ "$_MACT" = "1" ]; then
     vm=$(sudo -n head -c 16 /proc/vmallocinfo 2>&1 | grep -ciE 'no such|failed to open|cannot open|permission' || true)
     [ "${vm:-0}" = "1" ] && ok "/proc/vmallocinfo denied (or absent)" \
         || bad "/proc/vmallocinfo readable while armed"
+    # /proc/vmcore exists only on a crashkernel+CONFIG_CRASH_DUMP guest and
+    # only after a kdump; no matrix cell boots that way, so gate on existence
+    # and record it as defense-in-depth (untested-in-CI), not as a pass.
+    if [ -e /proc/vmcore ]; then
+        vc=$(sudo -n head -c 16 /proc/vmcore 2>&1 | grep -ciE 'no such|failed to open|cannot open|permission' || true)
+        [ "${vc:-0}" = "1" ] && ok "/proc/vmcore denied" \
+            || bad "/proc/vmcore readable while armed"
+    else
+        ok "/proc/vmcore absent (no kdump on this kernel)"
+    fi
     # "net: built N bytes" / "net: cache_len=N" leak module presence and the
     # 2 MB cache size; they matched no identity token before round 24.
     nb=$(sudo -n dmesg 2>/dev/null | grep -c 'net: ' || true)
     [ "${nb:-0}" = "0" ] && ok "no module banners in dmesg" \
         || bad "dmesg shows $nb module banner lines"
+fi
+
+echo "=== C47: memory acquisition before vs after arm ==="
+# Direct evidence that the acquisition paths are closed, not merely absent:
+# C5b already asserts /proc/kcore/vmallocinfo/vmcore are denied while armed;
+# here the pre-arm baseline proves the same paths returned real bytes first.
+# A raw RAM image (LiME/AVML) of a live armed kernel necessarily still holds
+# the module text and hidden task_structs — that is a structural residual;
+# what is enforced is denial of every /proc acquisition source and of
+# pre-armed fds / zero-copy transfers (C5b, hooks_write).
+if [ "$_MACT" = "1" ]; then
+    if [ "$_pre_baseline" = "1" ]; then
+        [ "$_pre_kcore_elf" = "1" ] \
+            && ok "C47 baseline: /proc/kcore returned ELF bytes before arm" \
+            || bad "C47 baseline: /proc/kcore was not readable ELF before arm"
+        kc47=$(sudo -n head -c 4 /proc/kcore 2>&1 | grep -ciE 'no such|failed to open|cannot open|permission' || true)
+        [ "${kc47:-0}" = "1" ] \
+            && ok "C47 armed: /proc/kcore acquisition denied" \
+            || bad "C47 armed: /proc/kcore still readable"
+    else
+        ok "C47 baseline n/a (armed from initrd; kcore hidden by design)"
+    fi
+    # Hidden-task memory identity: enumeration oracles already prove the
+    # task_struct is unreachable by PID APIs (C24/C42); it still exists in
+    # RAM, so no raw-dump absence claim is made here.
+    _c47h="/tmp/.cache_c47_$_NCH_NS"
+    _c47c="/tmp/c47_control_$_NCH_NS"
+    sudo -n sh -c ": > $_c47h; : > $_c47c" 2>/dev/null
+    if [ -e "$_c47c" ] && [ ! -e "$_c47h" ]; then
+        ok "C47: hidden-pattern fixture invisible to stat, control visible"
+    else
+        bad "C47: hidden-pattern fixture check failed (hidden=$([ -e "$_c47h" ] && echo visible || echo gone) control=$([ -e "$_c47c" ] && echo ok || echo missing))"
+    fi
+    sudo -n rm -f "$_c47h" "$_c47c" 2>/dev/null || true
 fi
 
 echo "=== C6: readdir hide ==="

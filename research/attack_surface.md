@@ -4,7 +4,8 @@ Living map of stealth surfaces audited by the agentic Red/Blue pipeline.
 Claims become findings only after deterministic Oracle verification on clean vs armed VMs.
 
 ## Kernel visibility
-- `/proc/modules`, `/sys/module`, `/proc/kallsyms`, `/proc/vmallocinfo`, `/proc/kcore`, taint.
+- `/proc/modules`, `/sys/module`, `/proc/kallsyms`, `/proc/vmallocinfo`, `/proc/kcore`,
+  `/proc/vmcore` (whole-file secret, kdump-only so untested-in-CI), taint.
 - BPF/BTF module footprints, dynamic_debug, tracefs/kprobe_events.
 
 ## Filesystem metadata

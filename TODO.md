@@ -68,7 +68,9 @@ must also appear in `scripts/static_ratchet.py` `MODULE_TEST_GAP`, which fails t
 CI gate if a module is unanchored and unlisted. Removing an entry means adding a
 test, not deleting the gate.
 - `modules/lkrg_bypass.c`: LKRG is not loaded by any matrix cell; bypass verified
-  only in manual LKRG runs (`test/matrix/6.1/lkrg-*.log`).
+  only in manual LKRG runs (`test/matrix/6.1/lkrg-*.log`). LKRG must be built
+  per guest kernel; a dedicated single-cell (6.1) job is possible but was not
+  added to the 8-cell matrix (build cost/flake), so the gap stays tracked.
 
 ## Audit follow-ups deferred (2026-12-21)
 - `/proc/loadavg` and `/proc/sys/kernel/ns_last_pid` filtering: still deferred; recomputing loadavg thread/running counts and last_pid semantics requires kernel-side sequence/state semantics, so we do not fake them.
@@ -78,4 +80,9 @@ test, not deleting the gate.
 - pidfd-based syscalls (`pidfd_getfd`, `pidfd_send_signal`, `process_mrelease`) take pidfds, not numeric PIDs; no PID-argument oracle hook needed.
 
 ## Residual leaks accepted
+
 exec/unlink existence oracle; fd/handle aliases; SELinux fake-enforce breadth (closed as residual: CI guests run AppArmor, no SELinux cell possible — the icmp.c hooks are probe-verified locally; breadth stays an accepted residual); no BLS/systemd-boot persist cell (3.10 and 4.4 cells armed since round 25) [r28: persist code itself is fixed and probe-verified — 2-level /boot/efi/<mid>/<kver>/initrd glob in install.sh/uninstall.sh/update_e2e.sh (9457dde), injector flow bug fixed; what remains open is only the CI cell (needs UEFI/OVMF on the runner + trixie sd-boot prep recipe)]; write-hook substitution limited to stdout/pipes; forged open_by_handle_at handle resolving to an innocent-named child of a hidden dir (no population — every child of a hidden dir is itself a hidden-named artifact). [r28: "C2 skipped in fresh-insmod cell" removed — stale since the skip→fail policy change; C8 (encrypted relay) runs unconditionally in every battery mode, 15 SHELL_ROOT_OK hits in matrix run 50661347009 alone.]
+
+- Memory forensics: `/proc/kcore`, `/proc/vmallocinfo`, `/proc/vmcore` are whole-file secrets denied while armed (shared `nch_proc_secret_name`, C5b/C47; vmcore is kdump-only so existence-gated and untested in CI). `/proc/<pid>/pagemap` exposes only user VAs, so module (vmalloc) pages never appear there — documented in `ci/probes/memory_forensics_scan.sh`, not filtered. A raw physical-RAM acquisition (LiME/AVML) of a live armed kernel necessarily contains module text/rodata and hidden `task_struct`s — structural residual; `mem_hide`'s `module_address_lookup` arm is fail-open by design once `mod_tree_hide` removed our range, with C22's observer scan as direct in-kernel evidence (HISTORY.md).
+- Zero-on-exit: armed in-place `rmmod` is denied by design (C38; `delete_module` returns ENOENT), and the supported removal is `uninstall.sh` + reboot, which discards RAM — so a `module_exit` scrub is not a production path and is not claimed. Unarmed/debug unload leaves module pages freed unzeroed by `free_module()` (structural residual).
+- Offline initrd hardening (cheap, not closure): stager blob key is split into XOR halves (A = key^mask, B = mask, fresh mask per build) and reconstructed into a stack buffer that is zeroed after use; `.cache_helper` comm name is runtime-decoded (XOR 0x5a) instead of a `.rodata` literal; stager is `strip --strip-all`. Initrd member names `.cache_helper`/`.cache_sysdata` remain by design (hidden_pids keys on the `.cache_` prefix). Offline disk forensics stays a structural residual — without the module there are no hooks.

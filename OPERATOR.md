@@ -397,6 +397,7 @@ uninstall (plus the update-chain run). Checks C1–C21 against the loaded module
 | C44 | `chdir` into a hidden dir → ENOENT, control dir succeeds |
 | C45 | D-Bus `systemctl` service-name filter blanks the hidden service, control preserved (all kernels) |
 | C46 | `statfs` `f_ffree` invariant across plain `O_CREAT` re-opens |
+| C47 | `/proc/kcore` returned ELF before arm, denied while armed; `/proc/vmcore` denied-or-absent; hidden fixture invisible |
 **C16 is n/a below 5.1** (io_uring absent); C17 requires the tkprobe/stat spoof
 (>=4.17); C43 is n/a below 5.9. All checks pass on the 6.8 cell (see the current
 `test/matrix/6.8/battery-v9.16-*.log` logs); persistence-loaded cells skip the

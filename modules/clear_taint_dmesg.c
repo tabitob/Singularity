@@ -1303,6 +1303,7 @@ notrace static bool should_filter_file(const char *filename) {
         strcmp(filename, "syslog") == 0 ||
         strcmp(filename, "auth.log") == 0 ||
         strcmp(filename, "kcore") == 0 ||
+        strcmp(filename, "vmcore") == 0 ||
         strcmp(filename, "list") == 0 ||
         /* v8.5 (critic L1/L7/P1): auditd trail, RHEL-family log names,
          * rotated copies, and root's crontab spool. */
@@ -1358,11 +1359,10 @@ notrace bool is_blocked_proc_file(struct file *file) {
     if (!file || !file->f_path.dentry)
         return false;
     name = file->f_path.dentry->d_name.name;
-    if (!name || (strcmp(name, "kcore") != 0 &&
-                  strcmp(name, "vmallocinfo") != 0))
+    if (!nch_proc_secret_name(name))
         return false;
     /* Basename alone would deny an innocent file that merely shares the name
-     * (measured: /tmp/kcntl/kcore was blocked). These two secrets exist only
+     * (measured: /tmp/kcntl/kcore was blocked). These secrets exist only
      * on procfs, so require the mount to actually be proc. */
     {
         struct super_block *sb = file->f_path.mnt ?

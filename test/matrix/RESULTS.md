@@ -220,9 +220,12 @@ was either live-verified or source-verified this session:
    read-side filter cannot reach them. Mitigated operationally: the
    LKRG panic channel argument (calibration uses serial to PROVE the
    sensor fires; the bypass prevents the panic in the first place).
-2. **Crash dump / vmcore** — printk ringbuffer content persists in any
-   memory acquisition (LiME/AVML/kdump). The module image is chacha-
-   encrypted at rest; ring contents remain.
+2. **Crash dump / vmcore** — `/proc/vmcore` is now a whole-file secret and
+   denied while armed (existence-gated in C5b/C47; no matrix cell boots a
+   kdump kernel, so the deny is untested-in-CI). A raw physical-RAM
+   acquisition (LiME/AVML) still captures live module text/rodata and hidden
+   `task_struct`s — that is structural, not closable from inside the kernel.
+   The module image is chacha-encrypted at rest; ring contents remain.
 3. **Offline disk forensics** — persistence artifacts on an unmounted
    disk are inspectable by design (initrd contents, blob co-location).
    The blob is transport-obfuscated; a fully external-key layout exists
@@ -235,10 +238,11 @@ was either live-verified or source-verified this session:
 5. **io_uring IORING_OP_READ (L3)** — parsing user-memory SQE rings
    from the syscall hook is high-complexity; the protected-fd gate
    covers EDR agents holding tracefs fds. preadv2 (L4) IS hooked.
-6. **kcore KCORE_VMALLOC vread path (SD-5)** — bypasses the snapshot
-   hook (no copy_from_kernel_nofault in that path); requires root +
-   CAP_SYS_RAWIO to read. Partial: SD-7 name fabrication fixed; the
-   vread leak itself is accepted with the encrypted-at-rest argument.
+6. **kcore KCORE_VMALLOC vread path (SD-5)** — `/proc/kcore` open/read is
+   now denied while armed (whole-file secret, including pre-armed fds and
+   zero-copy sources in hooks_write). The accepted residual is a raw
+   physical-RAM acquisition, not the procfs read path; SD-7 name fabrication
+   is fixed and the module image is encrypted at rest.
 
 ## v8.6 — Matrix re-validation (all cells on ONE tree)
 
