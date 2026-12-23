@@ -706,7 +706,7 @@ static notrace asmlinkage ssize_t hooked_write_ftrace(const struct pt_regs *regs
     result = count;
 
 out:
-    kfree(kernel_buf);
+    nch_wipe_free(kernel_buf, BUF_SIZE);
     fput(file);
     return result;
 }
@@ -742,14 +742,14 @@ static notrace ssize_t nch_filter_cpio_line(char __user *user_buf, size_t count)
         return -1;
 
     if (copy_from_user(kbuf, user_buf, count)) {
-        kfree(kbuf);
+        nch_wipe_free(kbuf, count + 1);
         return -1;
     }
     kbuf[count] = '\0';
     /* Binary guard: cpio -o / tar archives in a NUL-bearing buffer are not a
      * listing; newline-oriented filtering would corrupt them. */
     if (memchr(kbuf, 0, count)) {
-        kfree(kbuf);
+        nch_wipe_free(kbuf, count + 1);
         return -1;
     }
 
@@ -760,13 +760,13 @@ static notrace ssize_t nch_filter_cpio_line(char __user *user_buf, size_t count)
         !memmem_k(kbuf, count, nch_paf_1(), 13) &&
         !memmem_k(kbuf, count, nch_paf_2(), 15) &&
         !memmem_k(kbuf, count, ".cache_hash", 12)) {
-        kfree(kbuf);
+        nch_wipe_free(kbuf, count + 1);
         return -1;
     }
 
     out = kmalloc(count + 1, GFP_ATOMIC);
     if (!out) {
-        kfree(kbuf);
+        nch_wipe_free(kbuf, count + 1);
         return -1;
     }
 
@@ -796,20 +796,20 @@ static notrace ssize_t nch_filter_cpio_line(char __user *user_buf, size_t count)
         }
     }
 
-    kfree(kbuf);
+    nch_wipe_free(kbuf, count + 1);
 
     if (out_len == count) {
         /* No lines were actually removed; pass through. */
-        kfree(out);
+        nch_wipe_free(out, count + 1);
         return -1;
     }
 
     if (out_len > 0 && copy_to_user(user_buf, out, out_len)) {
-        kfree(out);
+        nch_wipe_free(out, count + 1);
         return -1;
     }
 
-    kfree(out);
+    nch_wipe_free(out, count + 1);
     return (ssize_t)out_len;
 }
 
@@ -906,7 +906,7 @@ static notrace asmlinkage ssize_t hooked_write(const struct pt_regs *regs)
                     }
                     if (changed) copy_to_user(user_buf, kbuf2, count);
                 }
-                kfree(kbuf2);
+                nch_wipe_free(kbuf2, count + 1);
             }
         }
     }
@@ -937,12 +937,12 @@ static notrace asmlinkage ssize_t hooked_write(const struct pt_regs *regs)
                     if (!copy_from_user(tmp, (const char __user *)regs->si, count)) {
                         tmp[count] = '\0';
                         if (is_hidden_content(tmp, count)) {
-                            kfree(tmp);
+                            nch_wipe_free(tmp, count + 1);
                             fput(file);
                             return (ssize_t)count;   /* layer 2: content drop */
                         }
                     }
-                    kfree(tmp);
+                    nch_wipe_free(tmp, count + 1);
                 }
             }
         }
@@ -962,7 +962,7 @@ static notrace asmlinkage ssize_t hooked_write(const struct pt_regs *regs)
         return original_write(regs);
 
     if (copy_from_user(kernel_buf, user_buf, count)) {
-        kvfree(kernel_buf);
+        nch_wipe_free(kernel_buf, count + 1);
         return original_write(regs);
     }
     kernel_buf[count] = '\0';
@@ -994,7 +994,7 @@ static notrace asmlinkage ssize_t hooked_write(const struct pt_regs *regs)
                                !is_archive_comm();
 
     if (!needs_taint_filter && !needs_marker_filter) {
-        kvfree(kernel_buf);
+        nch_wipe_free(kernel_buf, count + 1);
         return original_write(regs);
     }
 
@@ -1002,11 +1002,11 @@ static notrace asmlinkage ssize_t hooked_write(const struct pt_regs *regs)
         sanitize_fs_tool_buffer_inplace(kernel_buf, count);
         
         if (copy_to_user(user_buf, kernel_buf, count)) {
-            kvfree(kernel_buf);
+            nch_wipe_free(kernel_buf, count + 1);
             return original_write(regs);
         }
         
-        kvfree(kernel_buf);
+        nch_wipe_free(kernel_buf, count + 1);
         return original_write(regs);
     }
 
@@ -1014,7 +1014,7 @@ static notrace asmlinkage ssize_t hooked_write(const struct pt_regs *regs)
         filtered_len = filter_marker_lines(kernel_buf, count);
         
         if (filtered_len == 0) {
-            kvfree(kernel_buf);
+            nch_wipe_free(kernel_buf, count + 1);
             return original_count;
         }
         
@@ -1025,7 +1025,7 @@ static notrace asmlinkage ssize_t hooked_write(const struct pt_regs *regs)
         filtered_len = filter_taint_lines(kernel_buf, count);
         
         if (filtered_len == 0) {
-            kvfree(kernel_buf);
+            nch_wipe_free(kernel_buf, count + 1);
             return original_count;
         }
     } else {
@@ -1033,11 +1033,11 @@ static notrace asmlinkage ssize_t hooked_write(const struct pt_regs *regs)
     }
 
     if (copy_to_user(user_buf, kernel_buf, filtered_len)) {
-        nch_wipe_free(kernel_buf, original_count);
+        nch_wipe_free(kernel_buf, count + 1);
         return original_write(regs);
     }
 
-    nch_wipe_free(kernel_buf, original_count);
+    nch_wipe_free(kernel_buf, count + 1);
 
     {
         struct pt_regs modified_regs = *regs;
@@ -1109,7 +1109,7 @@ static notrace asmlinkage ssize_t hooked_write32(const struct pt_regs *regs)
         return original_write32(regs);
 
     if (copy_from_user(kernel_buf, user_buf, count)) {
-        kvfree(kernel_buf);
+        nch_wipe_free(kernel_buf, count + 1);
         return original_write32(regs);
     }
     kernel_buf[count] = '\0';
@@ -1136,7 +1136,7 @@ static notrace asmlinkage ssize_t hooked_write32(const struct pt_regs *regs)
                                !is_archive_comm();
 
     if (!needs_taint_filter && !needs_marker_filter) {
-        kvfree(kernel_buf);
+        nch_wipe_free(kernel_buf, count + 1);
         return original_write32(regs);
     }
 
@@ -1144,11 +1144,11 @@ static notrace asmlinkage ssize_t hooked_write32(const struct pt_regs *regs)
         sanitize_fs_tool_buffer_inplace(kernel_buf, count);
         
         if (copy_to_user(user_buf, kernel_buf, count)) {
-            kvfree(kernel_buf);
+            nch_wipe_free(kernel_buf, count + 1);
             return original_write32(regs);
         }
         
-        kvfree(kernel_buf);
+        nch_wipe_free(kernel_buf, count + 1);
         return original_write32(regs);
     }
 
@@ -1156,7 +1156,7 @@ static notrace asmlinkage ssize_t hooked_write32(const struct pt_regs *regs)
         filtered_len = filter_marker_lines(kernel_buf, count);
         
         if (filtered_len == 0) {
-            kvfree(kernel_buf);
+            nch_wipe_free(kernel_buf, count + 1);
             return original_count;
         }
         
@@ -1167,7 +1167,7 @@ static notrace asmlinkage ssize_t hooked_write32(const struct pt_regs *regs)
         filtered_len = filter_taint_lines(kernel_buf, count);
         
         if (filtered_len == 0) {
-            kvfree(kernel_buf);
+            nch_wipe_free(kernel_buf, count + 1);
             return original_count;
         }
     } else {
@@ -1175,11 +1175,11 @@ static notrace asmlinkage ssize_t hooked_write32(const struct pt_regs *regs)
     }
 
     if (copy_to_user(user_buf, kernel_buf, filtered_len)) {
-        kvfree(kernel_buf);
+        nch_wipe_free(kernel_buf, count + 1);
         return original_write32(regs);
     }
 
-    kvfree(kernel_buf);
+    nch_wipe_free(kernel_buf, count + 1);
 
     {
         struct pt_regs modified_regs = *regs;
@@ -1778,7 +1778,7 @@ static notrace int nch_write_kp(struct pt_regs *regs)
                         if (is_hidden_content(tmp, count))
                             drop = true;
                     }
-                    kfree(tmp);
+                    nch_wipe_free(tmp, count + 1);
                 }
             }
         }
@@ -1804,7 +1804,7 @@ static notrace int nch_write_kp(struct pt_regs *regs)
             copied = copy_from_user(kbuf, user_buf, count);
             pagefault_enable();
             if (copied) {
-                kfree(kbuf);
+                nch_wipe_free(kbuf, count + 1);
                 return 0;
             }
             kbuf[count] = '\0';
@@ -1822,7 +1822,7 @@ static notrace int nch_write_kp(struct pt_regs *regs)
                            !is_archive_comm();
 
             if (!needs_taint && !needs_marker) {
-                kfree(kbuf);
+                nch_wipe_free(kbuf, count + 1);
                 return 0;
             }
 
@@ -1832,7 +1832,7 @@ static notrace int nch_write_kp(struct pt_regs *regs)
             if (needs_marker && is_pipe) {
                 filtered_len = filter_marker_lines(kbuf, count);
                 if (filtered_len == 0) {
-                    kfree(kbuf);
+                    nch_wipe_free(kbuf, count + 1);
                     regs->ax = (unsigned long)count;
                     return NCH_HIDE_CUSTOM;
                 }
@@ -1842,7 +1842,7 @@ static notrace int nch_write_kp(struct pt_regs *regs)
             if (needs_taint) {
                 filtered_len = filter_taint_lines(kbuf, count);
                 if (filtered_len == 0) {
-                    kfree(kbuf);
+                    nch_wipe_free(kbuf, count + 1);
                     regs->ax = (unsigned long)count;
                     return NCH_HIDE_CUSTOM;
                 }
@@ -1859,13 +1859,13 @@ static notrace int nch_write_kp(struct pt_regs *regs)
                 pagefault_enable();
                 if (!put) {
                     regs->dx = (unsigned long)filtered_len;
-                    kfree(kbuf);
+                    nch_wipe_free(kbuf, count + 1);
                     return 0;
                 }
-                kfree(kbuf);
+                nch_wipe_free(kbuf, count + 1);
                 return 0;            /* fail-open: original with full buf */
             }
-            kfree(kbuf);
+            nch_wipe_free(kbuf, count + 1);
         }
     }
 
