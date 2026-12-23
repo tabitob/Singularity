@@ -67,8 +67,6 @@ Modules with no executable test anchor and no honest exemption. Every entry here
 must also appear in `scripts/static_ratchet.py` `MODULE_TEST_GAP`, which fails the
 CI gate if a module is unanchored and unlisted. Removing an entry means adding a
 test, not deleting the gate.
-- `modules/task.c`: taskstats ghost-PID denial (ESRCH) verified only in a manual
-  proof log (`test/matrix/6.8/feature-proofs-v9.19-r46-all10.log`), not battery.sh.
 - `modules/lkrg_bypass.c`: LKRG is not loaded by any matrix cell; bypass verified
   only in manual LKRG runs (`test/matrix/6.1/lkrg-*.log`).
 

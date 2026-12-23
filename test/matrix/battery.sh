@@ -926,6 +926,49 @@ else:
             os.close(r)
         return r
     pair("pidfd_open", lambda p: sc(434, p, 0), _pidfd_ctl_call)
+# task.c: taskstats ghost-PID denial. TASKSTATS_CMD_GET over generic netlink
+# must return -ESRCH for a hidden pid and a normal reply for the control.
+def _taskstats_probe(target):
+    import socket, struct
+    def _nlmsg(t, flags, seq, payload):
+        return struct.pack("=IHHII", 16 + len(payload), t, flags, seq, 0) + payload
+    def _attr(t, v):
+        n = struct.pack("=HH", 4 + len(v), t) + v
+        return n + b"\x00" * ((4 - len(n) % 4) % 4)
+    try:
+        s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 16)
+        s.bind((0, 0))
+        s.settimeout(1.0)
+    except OSError:
+        return -38
+    try:
+        s.send(_nlmsg(16, 1, 1, struct.pack("=BBH", 3, 1, 0) +
+                      _attr(2, b"TASKSTATS\x00")))
+        data = s.recv(4096)
+        ln, ty, fl, sq, pi = struct.unpack_from("=IHHII", data, 0)
+        p = 20
+        fam = None
+        while p + 4 <= ln:
+            al, at = struct.unpack_from("=HH", data, p)
+            if al < 4:
+                break
+            if at == 1:
+                fam = struct.unpack_from("=H", data, p + 4)[0]
+            p += (al + 3) & ~3
+        if not fam:
+            return -38
+        s.send(_nlmsg(fam, 1, 2, struct.pack("=BBH", 1, 1, 0) +
+                      _attr(1, struct.pack("=I", target))))
+        data = s.recv(65536)
+        ln, ty, fl, sq, pi = struct.unpack_from("=IHHII", data, 0)
+        if ty == 2:
+            return struct.unpack_from("=i", data, 16)[0]
+        return 0
+    except OSError:
+        return -38
+    finally:
+        s.close()
+pair("taskstats", _taskstats_probe, _taskstats_probe)
 sys.stdout.flush()
 dpid = os.fork()
 if dpid == 0:
@@ -967,8 +1010,8 @@ PYPROBE
     if [ "$_pidrc" -ne 0 ]; then
         bad "C42 PID probe runner exited rc=$_pidrc (timeout or Python failure)"
     fi
-    if [ "$_pidn" -ne 34 ]; then
-        bad "C42 expected 34 PID probe results, got $_pidn: $(printf '%s' "$_pidout" | head -c 200)"
+    if [ "$_pidn" -ne 35 ]; then
+        bad "C42 expected 35 PID probe results, got $_pidn: $(printf '%s' "$_pidout" | head -c 200)"
     fi
     if [ "$_piddesc" -ne 1 ]; then
         bad "C42 descendant-kill result missing; descendant exemption not exercised"

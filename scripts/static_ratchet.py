@@ -627,8 +627,6 @@ def main():
     # checks both, so a gap can only be removed by adding a test, and an
     # untracked unanchored module fails the gate.
     MODULE_TEST_GAP = {
-        "task": "taskstats ghost-PID ESRCH only in manual proof log "
-                "test/matrix/6.8/feature-proofs-v9.19-r46-all10.log, not battery.sh",
         "lkrg_bypass": "LKRG not loaded by any matrix cell; manual logs "
                        "test/matrix/6.1/lkrg-*.log only",
     }
