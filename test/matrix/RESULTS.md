@@ -211,6 +211,15 @@ Pre-reinstall VPS retained only lab1; other cells deleted. Solved: vm-setup.sh r
 
 </details>
 
+## v9.19 — hosted matrix (battery suite, armed 2c0a0db lineage)
+- 214e7b1: battery 8/8 cells PASS on the pushed tree (3.10..6.12);
+  the 4.4/3.10 C47 failures on 5fc9b2d were the preflight ELF baseline
+  captured while armed, plus the <4.17 kprobe stat backend missing the
+  proc-secret gate — both fixed in 214e7b1; ci.yml PASS.
+- 5fc9b2d: C47 (kcore before/after arm), C5b vmcore leg, and the
+  `memory_forensics_scan` agentic probe shipped with the v9.19
+  memory-forensics hardening; stager key split into XOR halves.
+
 ## v8.6 — Inherent limitations (architecture boundaries, documented)
 
 These are read-time-filtering architecture boundaries, not bugs — each
