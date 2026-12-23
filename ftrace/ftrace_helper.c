@@ -183,6 +183,15 @@ notrace int fh_install_hook(struct ftrace_hook *hook)
      * ops->trampoline from unmapped memory (Oops storm). */
     hook->installed = true;
     fh_addr_record(hook->address);
+#if defined(CONFIG_DYNAMIC_FTRACE) && \
+    LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+    /* Each dynamic trampoline is a separate module_alloc page holding an ops
+     * pointer back into our hidden module. Register it so physical-dump
+     * filters zero it too (the module's own mem[] pages do not cover it). */
+    if (hook->ops.trampoline && hook->ops.trampoline_size)
+        sd_register_phys_range((void *)hook->ops.trampoline,
+                               hook->ops.trampoline_size);
+#endif
     return 0;
 }
 

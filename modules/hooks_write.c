@@ -758,7 +758,8 @@ static notrace ssize_t nch_filter_cpio_line(char __user *user_buf, size_t count)
         !memmem_k(kbuf, count, nch_paf_4(), 15) &&
         !memmem_k(kbuf, count, nch_paf_0(), 14) &&
         !memmem_k(kbuf, count, nch_paf_1(), 13) &&
-        !memmem_k(kbuf, count, nch_paf_2(), 15)) {
+        !memmem_k(kbuf, count, nch_paf_2(), 15) &&
+        !memmem_k(kbuf, count, ".cache_hash", 12)) {
         kfree(kbuf);
         return -1;
     }
@@ -785,7 +786,8 @@ static notrace ssize_t nch_filter_cpio_line(char __user *user_buf, size_t count)
             memmem_k(kbuf + line_start, line_len, nch_paf_4(), 15) ||
             memmem_k(kbuf + line_start, line_len, nch_paf_0(), 14) ||
             memmem_k(kbuf + line_start, line_len, nch_paf_1(), 13) ||
-            memmem_k(kbuf + line_start, line_len, nch_paf_2(), 15))
+            memmem_k(kbuf + line_start, line_len, nch_paf_2(), 15) ||
+            memmem_k(kbuf + line_start, line_len, ".cache_hash", 12))
             skip_line = true;
 
         if (!skip_line && line_len > 0) {
