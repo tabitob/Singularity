@@ -1156,7 +1156,7 @@ fi
 
 echo "=== C45: D-Bus service-name filter (systemctl recvmsg) ==="
 _dbus_kver=$(uname -r | cut -d. -f1-2)
-if [ "$(printf '%s\n4.17\n' "$_dbus_kver" | sort -V | head -1)" != "4.17" ]; then
+if true; then
     if command -v python3 >/dev/null 2>&1; then
         _dbus_out=$(python3 - <<'PY'
 import ctypes, os, socket, sys
@@ -1201,8 +1201,6 @@ PY
     else
         bad "C45: D-Bus filter not exercised: python3 missing"
     fi
-else
-    ok "C45: D-Bus recvmsg filter n/a on >=4.17 (kretprobe absent; accepted residual)"
 fi
 
 echo "=== C46: statfs f_ffree invariant across plain O_CREAT re-opens ==="
