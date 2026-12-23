@@ -133,8 +133,9 @@ static notrace bool hide_path_str(const char *buf, bool unlocked)
      * Check BEFORE the /etc/initramfs/ exemption so that our specific hooks
      * (zz-netcore, 59-blk-cache-sync, etc.) are hidden even under that path.
      *   kmod-net-mgr  systemd service for 4.4 persistence path
-     * zz-netcore is intentionally visible: run-parts must discover the
-     * initramfs post-update hook while the module is armed.
+     * zz-netcore is comm-scoped: run-parts/update-initramfs/mkinitramfs
+     * must discover the initramfs post-update hook while armed, everyone
+     * else sees it hidden (nch_zz_netcore_visible).
      * Also hide the derived unlock file itself (no information leak). */
     {
         const char *bname = strrchr(buf, '/');
@@ -332,9 +333,10 @@ notrace bool should_hide_path_kern(const char *kpath)
         return true;     /* everyone else — hide */
     }
     /* v8.10: mirror should_hide_path() explicit persistence name checks.
-     * Check BEFORE /etc/initramfs/ exemption so zz-netcore etc. are hidden
-     * even under that path. On kernel 4.4 (kprobe backend), nch_patterns do
-     * not cover these. */
+     * Check BEFORE /etc/initramfs/ exemption so the persistence hooks are
+     * hidden even under that path. zz-netcore stays visible only to the
+     * initramfs tooling comms. On kernel 4.4 (kprobe backend), nch_patterns
+     * do not cover these. */
     {
         const char *kbn = strrchr(kpath, '/');
         const char *kname = kbn ? kbn + 1 : kpath;
