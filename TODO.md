@@ -80,7 +80,14 @@ test, not deleting the gate.
 ## Audit follow-ups deferred (2026-12-21)
 - LKRG CI + `/proc/sys/lkrg/*` read EOF: **closed** (`.github/workflows/lkrg-hosted.yml`, `test/lkrg_bypass_test.sh`) — 6.1 cell builds LKRG 1.0.1 in-guest; red leg proves LKRG enforce + visible probe, armed leg proves hidden probe + spoofed sysctl + manual trigger survival; fixed `lkrg_sysctl_fake_read` f_pos/short-read EOF so `cat` no longer loops, and `lkrg_sysctl_fake_iov` now serves readv/preadv/preadv2 plus ia32 variants with the same offset/EOF/short-read semantics (readv advances `f_pos`; preadv uses syscall offset; ia32 uses 8-byte compat iovec layout).
 - `/proc/loadavg` and `/proc/sys/kernel/ns_last_pid` filtering: **closed** (C49, 66cb4d3) — hidden live tasks are subtracted from loadavg total, and hidden PIDs are replaced by the nearest visible PID in both loadavg last_pid and ns_last_pid.
-- Path/read/fstat hot-path optimizations: naive token skip is unsafe due to symlink aliases; needs armed-VM verification.
+- Path/read/fstat hot-path optimizations: **accepted residual by
+  deliberate choice (2026-12-24)**. A naive cached-token skip is unsafe:
+  should_hide_path_at() deliberately evaluates BOTH the raw string and
+  the canonical target (nch_canon_path) so symlink/`..` aliases that
+  resolve into hidden paths still hide; a token-cache that short-circuits
+  before canonicalization would leak exactly those aliases. Closing it
+  needs a cache keyed on the canonical result, which requires the same
+  path walk it is meant to save. The double evaluation stays.
 - Write-hook hash substitution on fd>2 for comm-gated hash tools (sha256sum/aide/tripwire/md5sum): **closed** (C50, 97c84dd) — taint/marker content filtering remains stdout/pipes by design.
 - `/proc/net/sockstat` hidden-socket accounting: **accepted residual,
   structurally hard to close in the read path.** C51 was reverted
