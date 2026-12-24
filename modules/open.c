@@ -1786,7 +1786,32 @@ static notrace int kpf_vfs_read(struct pt_regs *regs)
  * sys_* wrapper as x64 (verified from arch/x86/entry/syscall_32.tbl in the
  * 4.4 headers), so one kprobe per wrapper covers both ABIs. */
 NCH_K_DENY1(rename, di)
-NCH_K_DENY1(execve, di)
+/* sys_execve is one symbol for both ABIs on the kprobe tier: x64 entry
+ * has the path in di, int 0x80 has it in bx (syscall_get_arguments order).
+ * Check both registers; the wrong one is a non-path pointer, so its
+ * strncpy_from_user fails open and cannot produce a false denial. */
+static int (*kp_execve)(struct pt_regs *);
+static notrace int kpf_execve(struct pt_regs *regs)
+{
+    bool d = nch_k_path_blocked((const char __user *)regs->di);
+    bool b = d ? false : nch_k_path_blocked((const char __user *)regs->bx);
+    if (d || b)
+        return -ENOENT;
+    return 0;
+}
+
+/* int-0x80 execve enters via compat_sys_execve/stub32_execve, NOT
+ * sys_execve: the kprobe on sys_execve only covers the x64 `syscall`
+ * entry, leaving the ia32 execve existence oracle open on 3.10/4.4
+ * (measured: EACCES from the kernel permission check instead of the
+ * hook's ENOENT). compat_sys_execve takes the filename as its first
+ * argument, which the ia32 entry carries in bx. */
+static int (*kp_execve_compat)(struct pt_regs *);
+static notrace int kpf_execve_compat(struct pt_regs *regs)
+{
+    return (nch_k_path_blocked((const char __user *)regs->bx) ||
+            nch_k_path_blocked((const char __user *)regs->di)) ? -ENOENT : 0;
+}
 NCH_K_DENY1(umount, di)
 NCH_K_DENY1(oldumount, di)
 NCH_K_DENY1(pivot_root, di)
@@ -1930,6 +1955,7 @@ static struct ftrace_hook hooks[] = {
     HOOK("sys_readlinkat",      kpf_readlinkat,      &kp_readlinkat),
     HOOK("sys_execve",          kpf_execve,          &kp_execve),
     HOOK("sys_execveat",        kpf_execveat,        &kp_execveat),
+    HOOK("compat_sys_execve",   kpf_execve_compat,   &kp_execve_compat),
     HOOK("sys_umount",          kpf_umount,          &kp_umount),
     HOOK("sys_oldumount",       kpf_oldumount,       &kp_oldumount),
     HOOK("sys_pivot_root",      kpf_pivot_root,      &kp_pivot_root),
