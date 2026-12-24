@@ -433,6 +433,18 @@ int main(int argc, char **argv)
         obh_flow(argv[4], argv[5], "CONTROL");
         return 0;
     }
+    if (strcmp(argv[1], "execve32") == 0) {
+        /* ia32 compat execve (nr 11 on the ia32 table) with the path in
+         * bx (syscall_get_arguments order bx,cx,dx,...). The compat hook
+         * NCH_DENY_PATH1(ia32_compat_execve, bx) must deny a hidden path
+         * with -ENOENT; a wrong register mapping reads cx (argv) as the
+         * path pointer and faults (EFAULT) or returns a non-discriminating
+         * errno. Prints the raw return value. */
+        snprintf(i32_path, sizeof(i32_path), "%s", argv[2]);
+        long rc = i32_5(11, (long)i32_path, 0, 0, 0, 0);
+        printf("%ld\n", rc);
+        return 0;
+    }
     if (strcmp(argv[1], "write32") == 0) {
         /* ia32 write (nr 4) on fd 1: exercises __ia32_sys_write with the
          * ia32 register layout (bx=fd, cx=buf, dx=count). The battery uses
