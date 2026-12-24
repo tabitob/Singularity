@@ -56,11 +56,15 @@ already fall back to GITHUB_TOKEN), so it stays out of the loop until then.
   hidden-socket inode table is append-only (no prune path), so a
   subtract-on-read rewrite would undercount after a hidden socket closes;
   a live inet_hashinfo walk is deferred (needs armed verification).
-- [x] Polymorphism (test/polymorphism_test.sh, run in hosted CI):
-  fresh randomizer runs differ (module name/symbols/tree), --seed is
-  deterministic; fresh fragmenter runs differ (keys/ciphertext) and the
-  metadata xor_key decrypts byte-exact. Matrix functional stability of
-  randomized builds still unasserted.
+- [x] Polymorphism: randomized builds are now asserted to compile
+  (test/polymorphism_build_test.sh, opt-in: needs kernel headers, run in
+  the cell suite / a dedicated workflow). The randomizer was rewritten to
+  rename only real definitions: token-pasted hook_/orig_/kpf_/kp_ names
+  (NCH_DENY_PATH1, DEFINE_PID_HOOK, ...) never enter the mapping, and
+  every #define body is preserved verbatim (identifiers used in defines
+  are excluded from renaming), so a randomized tree builds 0-error and
+  the module .ko is produced. Fast host-only checks (names/tree/fragment
+  byte-exactness, --seed determinism) stay in test/polymorphism_test.sh.
 
 ## Test-anchor gaps (tracked; must shrink or stay justified)
 Modules with no executable test anchor and no honest exemption. Every entry here

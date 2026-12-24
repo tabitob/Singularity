@@ -66,7 +66,6 @@ FUNC_PATTERNS = [
     re.compile(r'\bnotrace\s+static\s+asmlinkage\s+\w+\s+(\w+)\s*\('),
     re.compile(r'\b(\w+_init)\s*\(\s*void\s*\)'),
     re.compile(r'\b(\w+_exit)\s*\(\s*void\s*\)'),
-    re.compile(r'\bHOOK\s*\(\s*"[^"]+"\s*,\s*(\w+)\s*,'),
 ]
 
 VAR_PATTERNS = [
@@ -117,19 +116,59 @@ def main():
                 c_files.append(os.path.join(root, f))
 
     names = collect_names(c_files)
+    # Identifiers referenced inside #define bodies are never renamed: the
+    # define text is preserved verbatim (a renamed macro parameter breaks
+    # token pasting; a renamed real identifier desyncs from its
+    # definition), so any occurrence inside a define could not be updated.
+    # Macro parameters (nm/reg/...) fall out naturally: they are pasted,
+    # not renamed.
+    protected_ids = set()
+    for path in c_files:
+        cont = False
+        for ln in open(path).read().splitlines():
+            is_def = cont or ln.lstrip().startswith('#define')
+            if is_def:
+                protected_ids.update(re.findall(r'\b\w+\b', ln))
+            cont = is_def and ln.rstrip().endswith('\\')
+    names = [n for n in names if n not in protected_ids]
     mapping = {n: rand_name(rng) for n in names}
-    for a, b in zip(sorted(mapping), [rand_name(rng) for _ in mapping]):
-        pass  # names already assigned
 
     # module name + file renames
     mod_name = f"{rng.choice(['fs','net','blk','drv'])}_core_" + ''.join(rng.choices(string.ascii_lowercase, k=4))
 
     for path in c_files:
-        text = open(path).read()
-        for old in sorted(mapping, key=len, reverse=True):
-            text = re.sub(r'\b' + re.escape(old) + r'\b', mapping[old], text)
-        open(path, 'w').write(text)
-
+        raw = open(path).read()
+        # Keep the generator-macro definitions (and their continuation
+        # lines) verbatim: their `nm` is a macro parameter.
+        parts = []
+        cont = False
+        for ln in raw.splitlines(True):
+            stripped = ln.lstrip()
+            # Protect every #define (and continuation) from the rename:
+            # a macro body mixes parameters with real identifiers, and a
+            # renamed parameter breaks token pasting while a renamed real
+            # identifier desyncs from its definition. Identifiers used in
+            # define bodies are excluded from the mapping instead.
+            is_def = cont or stripped.startswith('#define')
+            parts.append(('define' if is_def else 'code', ln))
+            cont = is_def and ln.rstrip('\n').endswith('\\')
+        def rename_code(code):
+            for old in sorted(mapping, key=len, reverse=True):
+                code = re.sub(r'\b' + re.escape(old) + r'\b', mapping[old], code)
+            return code
+        out, buf = [], []
+        def flush():
+            if buf:
+                out.append(rename_code(''.join(buf)))
+                del buf[:]
+        for kind, ln in parts:
+            if kind == 'define':
+                flush()
+                out.append(ln)
+            else:
+                buf.append(ln)
+        flush()
+        open(path, 'w').write(''.join(out))
     # rename source files themselves
     for root, _, files in os.walk(dst):
         for f in files:

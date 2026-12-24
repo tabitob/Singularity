@@ -12,7 +12,7 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 python3 - "$ROOT" "$TMP" <<'PY'
-import hashlib, json, os, re, subprocess, sys
+import hashlib, json, os, re, shutil, subprocess, sys
 
 root, tmp = sys.argv[1], sys.argv[2]
 fail = []
