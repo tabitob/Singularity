@@ -1,11 +1,11 @@
 # Enhancement procedure
 
-Every new feature or enhancement must arrive with its CI/CD test first. The
-point is not process for its own sake: it keeps the change tied to a goal,
-keeps it from silently degrading existing behavior, and keeps the tree
-improving instead of accreting untested code ("AI slop").
+Every improvement in every area — stealth surfaces first — must arrive with
+its CI/CD test first. The point is not process for its own sake: it keeps the
+change tied to a goal, keeps it from silently degrading existing behavior,
+and keeps the tree improving instead of accreting untested code ("AI slop").
 
-## 1. Test before code
+## 1. Test before code (red vs blue)
 
 1. Name the observable behavior the change adds or improves.
 2. Write the executable test that proves it:
@@ -15,17 +15,34 @@ improving instead of accreting untested code ("AI slop").
    - in `test/sysprobe.c` for a raw-ABI (ia32 `int 0x80`) path,
    - in `ci/probes/<id>.sh` + `ci/probes/catalog.json` for an adversarial
      stealth surface the Red/Oracle/Blue loop should drive.
-3. If the behavior touches a `modules/*.c` file that no test names, the new
+3. Every test must contain a real **red-vs-blue pair**, not only a blue
+   assertion:
+   - **Red leg**: unarmed/clean state, or a visible control artifact that
+     proves the surface is otherwise observable (e.g. control listener,
+     control file, control PID). The red leg must demonstrate the leak or
+     positive baseline exists when not hidden.
+   - **Blue leg**: armed/hidden state must make the same observation disappear
+     or return the exact hidden errno. A test that never checks the red leg is
+     vacuous and cannot pass review.
+   - A pure parity/refactor guard still runs both legs and asserts the same
+     invariant on each; it may pass on both sides only because the invariant
+     is meant to hold on both.
+4. If the behavior touches a `modules/*.c` file that no test names, the new
    test must reference the module file (`<module>.c`) in its body, or you add
    an entry to `MODULE_TEST_EXEMPT` in `scripts/static_ratchet.py` that points
    at the exact battery case IDs proving it. The ratchet counts a literal
    `<stem>.c` mention as an anchor; comment-only mentions do not count.
-4. Run the test against the unpatched tree first:
+5. Run the test against the unpatched tree first:
    - bug-class regression: it must fail before the fix and pass after;
    - new feature: it must fail while the feature is absent (e.g. the armed-only
      block) and pass once implemented;
    - pure parity/refactor guard: it may pass on both sides — it exists to keep
      the invariant from regressing.
+6. Coverage is all-areas, not feature-only. Every stealth surface in
+   `research/attack_surface.md` (kernel visibility, filesystem metadata,
+   process/fd visibility, network procfs, audit/logs, persistence, timing)
+   should map to at least one battery case or `ci/probes` probe. A missing
+   mapping is a gap to close with a test, not an accepted pass.
 
 ## 2. Implement
 
@@ -67,8 +84,9 @@ debug log and a failing testcase must not be confused.
   list must shrink by adding tests; the ratchet cross-checks it against
   `MODULE_TEST_GAP` so a gap cannot be quietly dropped or added.
 - `MODULE_TEST_EXEMPT` entries are reviewed by the six-axis critic; an
-  exemption must cite real battery case IDs (the ratchet verifies they exist)
-  and a reason that names the observable behavior, not just "tested".
+  exemption must cite real battery case IDs (the ratchet verifies they exist),
+  name the red-vs-blue controls in those cases, and give a reason that names
+  the observable behavior, not just "tested".
 - Record the feature's evidence in `FEATURES.md` (B/P/C/H legend) when the
   change adds or alters a user-visible capability.
 
@@ -84,7 +102,7 @@ ship.
 
 | Rule | Enforced by |
 |---|---|
-| Every module has a test anchor or a case-ID-backed exemption | `static_ratchet.py` "module test anchor coverage" |
+| Every module has a red-vs-blue test anchor or a case-ID-backed exemption | `static_ratchet.py` "module test anchor coverage" |
 | Exemption case IDs exist in battery.sh | same check (`bad-case-refs`) |
 | Gap list matches TODO.md | same check (`gap-untracked`, `gap-stale`) |
 | Required tests/files cannot be deleted | `static_ratchet.py` "required files present" |
