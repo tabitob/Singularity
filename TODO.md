@@ -67,12 +67,14 @@ Modules with no executable test anchor and no honest exemption. Every entry here
 must also appear in `scripts/static_ratchet.py` `MODULE_TEST_GAP`, which fails the
 CI gate if a module is unanchored and unlisted. Removing an entry means adding a
 test, not deleting the gate.
-- `modules/lkrg_bypass.c`: LKRG is not loaded by any matrix cell; bypass verified
-  only in manual LKRG runs (`test/matrix/6.1/lkrg-*.log`). LKRG must be built
-  per guest kernel; a dedicated single-cell (6.1) job is possible but was not
-  added to the 8-cell matrix (build cost/flake), so the gap stays tracked.
+- None. `modules/lkrg_bypass.c` is anchored by `test/lkrg_bypass_test.sh` in the
+  dedicated 6.1 `lkrg` suite (`.github/workflows/lkrg-hosted.yml`): red leg loads
+  LKRG 1.0.1 in default enforce mode and proves the hidden probe is visible;
+  armed leg proves the probe disappears, the pre-bypass sysctl view survives,
+  and a manual LKRG integrity trigger does not panic the VM.
 
 ## Audit follow-ups deferred (2026-12-21)
+- LKRG CI + `/proc/sys/lkrg/*` read EOF: **closed** (`.github/workflows/lkrg-hosted.yml`, `test/lkrg_bypass_test.sh`) — 6.1 cell builds LKRG 1.0.1 in-guest; red leg proves LKRG enforce + visible probe, armed leg proves hidden probe + spoofed sysctl + manual trigger survival; fixed `lkrg_sysctl_fake_read` f_pos/short-read EOF so `cat` no longer loops.
 - `/proc/loadavg` and `/proc/sys/kernel/ns_last_pid` filtering: **closed** (C49, 66cb4d3) — hidden live tasks are subtracted from loadavg total, and hidden PIDs are replaced by the nearest visible PID in both loadavg last_pid and ns_last_pid.
 - Path/read/fstat hot-path optimizations: naive token skip is unsafe due to symlink aliases; needs armed-VM verification.
 - Write-hook hash substitution on fd>2 for comm-gated hash tools (sha256sum/aide/tripwire/md5sum): **closed** (C50, 97c84dd) — taint/marker content filtering remains stdout/pipes by design.

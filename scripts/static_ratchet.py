@@ -61,6 +61,7 @@ REQUIRED_CHECKS = (
     "trigger config parser",
     "obfuscator rewrites MODULE_NAME",
     "module test anchor coverage",
+    "lkrg CI suite wired",
 )
 
 
@@ -178,6 +179,7 @@ def main():
     required_files = [
         ".github/workflows/ci.yml",
         ".github/workflows/matrix-armed-hosted.yml",
+        ".github/workflows/lkrg-hosted.yml",
         "Makefile", "main.c", "include/core.h",
         "ftrace/ftrace_helper.h", "ftrace/ftrace_helper.c",
         "ftrace/kprobe_helper.h", "ftrace/kprobe_helper.c",
@@ -191,6 +193,7 @@ def main():
         "test/matrix/battery.sh", "test/sysprobe.c",
         "test/polymorphism_test.sh", "test/e2e_test.sh",
         "test/update_e2e.sh", "test/c2_negative_vm.sh",
+        "test/lkrg_bypass_test.sh",
         "test/matrix/6.8/Makefile",
         "test/regression/f4_mmap_writepipe_bypass_regression.sh",
         "test/regression/loop5_f2_statfs_ffree_counter_regression.sh",
@@ -599,7 +602,8 @@ def main():
     }
     test_texts = []
     for rel in ("test/matrix/battery.sh", "test/e2e_test.sh", "test/update_e2e.sh",
-                "test/c2_negative_vm.sh", "test/sysprobe.c", "test/polymorphism_test.sh"):
+                "test/c2_negative_vm.sh", "test/sysprobe.c", "test/polymorphism_test.sh",
+                "test/lkrg_bypass_test.sh"):
         if (ROOT / rel).is_file():
             test_texts.append((rel, text(rel)))
     for sub in ("test/regression", "ci/probes", "ci/agentic/probes/proposed"):
@@ -631,10 +635,7 @@ def main():
     # reason) and under "## Test-anchor gaps" in TODO.md — the ratchet cross-
     # checks both, so a gap can only be removed by adding a test, and an
     # untracked unanchored module fails the gate.
-    MODULE_TEST_GAP = {
-        "lkrg_bypass": "LKRG not loaded by any matrix cell; manual logs "
-                       "test/matrix/6.1/lkrg-*.log only",
-    }
+    MODULE_TEST_GAP = {}
     gaps = sorted(s for s in unanchored if s not in MODULE_TEST_GAP)
     todo = text("TODO.md")
     gap_section = re.search(
@@ -649,6 +650,27 @@ def main():
         not gaps and not bad_refs and not exempt_missing and not untracked and not stale_tracked,
         f"unanchored={gaps} bad-case-refs={bad_refs} exempt-stale={exempt_missing} "
         f"gap-untracked={untracked} gap-stale={stale_tracked}",
+    )
+
+    lkrg_wf = text(".github/workflows/lkrg-hosted.yml")
+    lkrg_test = text("test/lkrg_bypass_test.sh")
+    check(
+        "lkrg CI suite wired",
+        "ci/run-hosted-cell.sh 1 lkrg 6.1" in lkrg_wf
+        and "continue-on-error" not in lkrg_wf
+        and "phase lkrg lkrg" in text("ci/run-cell.sh")
+        and 'run_test lkrg-red test/lkrg_bypass_test.sh red' in gr
+        and 'run_test lkrg-armed test/lkrg_bypass_test.sh armed' in gr
+        and 'run_test lkrg-after test/lkrg_bypass_test.sh after' in gr
+        and "phase lkrg-after lkrg-after" in text("ci/run-cell.sh")
+        and "modules/lkrg_bypass.c" in lkrg_test
+        and "LKRG_SHA256=" in lkrg_test
+        and "check_probe_visible visible red" in lkrg_test
+        and "run_armed_checks armed" in lkrg_test
+        and "run_armed_checks after" in lkrg_test
+        and "os.pread" in lkrg_test
+        and "head -c 1" in lkrg_test
+        and "lkrg_sysctl_fake_read" in text("modules/clear_taint_dmesg.c"),
     )
 
     check(

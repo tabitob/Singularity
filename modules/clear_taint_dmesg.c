@@ -2118,6 +2118,61 @@ static notrace ssize_t aff_cache_serve_first_iov(struct file *file,
     return aff_cache_serve(file, base, len);
 }
 
+/* v8.6 (SD-4) / LKRG CI fix: /proc/sys/lkrg/<name> is a regular procfs
+ * file, so serve the synthetic value once at offset 0 and then EOF.
+ * Returning the value on every read left file->f_pos at 0, making `cat`
+ * spin forever on the same two bytes. pread64 uses the syscall offset and
+ * must not touch f_pos. */
+static notrace bool lkrg_sysctl_fake_name(struct file *file, const char **name_out)
+{
+    struct dentry *d, *par;
+    const char *nm, *pn;
+
+    if (!file || !name_out)
+        return false;
+    d = file->f_path.dentry;
+    nm = d && d->d_name.name ? d->d_name.name : NULL;
+    par = d ? d->d_parent : NULL;
+    pn = par && par->d_name.name ? par->d_name.name : NULL;
+    if (!nm || !pn || strcmp(pn, nch_lkrg_name()) != 0)
+        return false;
+    if (!file->f_path.mnt || !file->f_path.mnt->mnt_sb ||
+        !file->f_path.mnt->mnt_sb->s_type ||
+        strcmp(file->f_path.mnt->mnt_sb->s_type->name, "proc") != 0)
+        return false;
+    *name_out = nm;
+    return true;
+}
+
+/* Returns -1 when the file is not one of the LKRG zeroed fields (caller
+ * falls through to the real procfs read), 0 at/past EOF, >0 bytes served. */
+static notrace ssize_t lkrg_sysctl_fake_read(struct file *file,
+                                             char __user *user_buf,
+                                             size_t count, loff_t off)
+{
+    const char *nm;
+    char fake[16];
+    int fl;
+
+    if (!lkrg_sysctl_fake_name(file, &nm))
+        return -1;
+    fl = lkrg_sysctl_plausible(nm, fake, sizeof(fake));
+    if (fl <= 0)
+        return -1;
+    {
+        size_t n, avail;
+        if (off < 0 || (size_t)off >= (size_t)fl)
+            return 0;
+        avail = (size_t)fl - (size_t)off;
+        n = count < avail ? count : avail;
+        if (!n)
+            return 0;
+        if (copy_to_user(user_buf, fake + (size_t)off, n))
+            return -EFAULT;
+        return (ssize_t)n;
+    }
+}
+
 static notrace asmlinkage ssize_t hook_read(const struct pt_regs *regs) {
     struct file *file;
     const char *filename;
@@ -2201,28 +2256,17 @@ static notrace asmlinkage ssize_t hook_read(const struct pt_regs *regs) {
     }
 
     /* v8.6 (SD-4): /proc/sys/lkrg/<name> — serve the pre-bypass value so
-     * LKRG's own config panel does not expose the zeroed enforcement. */
+     * LKRG's own config panel does not expose the zeroed enforcement.
+     * Offset/EOF handling lives in lkrg_sysctl_fake_read(). */
     {
-        struct dentry *d = file->f_path.dentry;
-        const char *nm = d && d->d_name.name ? d->d_name.name : NULL;
-        struct dentry *par = d ? d->d_parent : NULL;
-        const char *pn = par && par->d_name.name ? par->d_name.name : NULL;
-        if (nm && pn && strcmp(pn, nch_lkrg_name()) == 0 &&
-            file->f_path.mnt && file->f_path.mnt->mnt_sb &&
-            file->f_path.mnt->mnt_sb->s_type &&
-            strcmp(file->f_path.mnt->mnt_sb->s_type->name, "proc") == 0) {
-            char fake[16];
-            int fl = lkrg_sysctl_plausible(nm, fake, sizeof(fake));
-            if (fl > 0) {
-                fput(file);
-                if ((size_t)fl <= count) {
-                    if (!copy_to_user(user_buf, fake, fl))
-                        return fl;
-                }
-                return -EFAULT;
-            }
-            /* not one of the zeroed fields — fall through to real read */
+        ssize_t lf = lkrg_sysctl_fake_read(file, user_buf, count, file->f_pos);
+        if (lf != -1) {
+            if (lf > 0)
+                file->f_pos += lf;
+            fput(file);
+            return lf;
         }
+        /* not one of the zeroed fields — fall through to real read */
     }
 
     /* v8.6 (P1): cron spool content filter — the file stays readable
@@ -2501,6 +2545,16 @@ static notrace asmlinkage ssize_t hook_read_ia32(const struct pt_regs *regs) {
         return -ENOENT;
     }
 
+    {
+        ssize_t lf = lkrg_sysctl_fake_read(file, user_buf, count, file->f_pos);
+        if (lf != -1) {
+            if (lf > 0)
+                file->f_pos += lf;
+            fput(file);
+            return lf;
+        }
+    }
+
     if (should_blank_tracefs()) {
         if (is_tracefs_list_file(file, "available_filter_functions") ||
             is_tracefs_list_file(file, "available_filter_functions_addrs")) {
@@ -2653,6 +2707,15 @@ static notrace asmlinkage ssize_t hook_pread64(const struct pt_regs *regs) {
         return -ENOENT;
     }
 
+    {
+        ssize_t lf = lkrg_sysctl_fake_read(file, user_buf, (size_t)regs->dx,
+                                           (loff_t)regs->r10);
+        if (lf != -1) {
+            fput(file);
+            return lf;
+        }
+    }
+
     if (should_blank_tracefs()) {
         if (is_tracefs_list_file(file, "available_filter_functions") ||
             is_tracefs_list_file(file, "available_filter_functions_addrs")) {
@@ -2759,6 +2822,15 @@ static notrace asmlinkage ssize_t hook_pread64_ia32(const struct pt_regs *regs) 
     if (is_blocked_proc_file(file)) {
         fput(file);
         return -ENOENT;
+    }
+
+    {
+        ssize_t lf = lkrg_sysctl_fake_read(file, user_buf, (size_t)regs->dx,
+                                           (loff_t)regs->r10);
+        if (lf != -1) {
+            fput(file);
+            return lf;
+        }
     }
 
     if (should_blank_tracefs()) {

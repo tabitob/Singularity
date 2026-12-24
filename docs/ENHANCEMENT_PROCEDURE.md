@@ -14,7 +14,10 @@ and keeps the tree improving instead of accreting untested code ("AI slop").
      come back (the agentic loop's Blue patches land here),
    - in `test/sysprobe.c` for a raw-ABI (ia32 `int 0x80`) path,
    - in `ci/probes/<id>.sh` + `ci/probes/catalog.json` for an adversarial
-     stealth surface the Red/Oracle/Blue loop should drive.
+     stealth surface the Red/Oracle/Blue loop should drive,
+   - in a dedicated suite under `test/` wired through `ci/guest-run.sh` and a
+     workflow when the sensor cannot be loaded in the 8-cell matrix (e.g.
+     `test/lkrg_bypass_test.sh` + `.github/workflows/lkrg-hosted.yml` for LKRG).
 3. Every test must contain a real **red-vs-blue pair**, not only a blue
    assertion:
    - **Red leg**: unarmed/clean state, or a visible control artifact that

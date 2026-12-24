@@ -1,0 +1,54 @@
+# Dedicated LKRG gate: the 8-cell matrix does not load LKRG (it is an
+# external kernel module built per guest kernel), so modules/lkrg_bypass.c has
+# its own 6.1 red-vs-blue cell here.  A push that touches the bypass, the
+# shared hooks, or the LKRG test runs this gate.
+name: lkrg-hosted
+
+"on":
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref to test; empty uses the dispatched branch"
+        type: string
+        default: ""
+  push:
+    branches: [main]
+    paths:
+      - 'modules/**'
+      - 'ftrace/**'
+      - 'include/**'
+      - 'main.c'
+      - 'Makefile'
+      - 'ci/**'
+      - 'lab/**'
+      - 'test/lkrg_bypass_test.sh'
+      - '.github/workflows/lkrg-hosted.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lkrg-hosted-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  lkrg:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || '' }}
+      - name: Provision + run LKRG 6.1 cell
+        env:
+          TRIGGER_SECRET: ${{ secrets.TRIGGER_SECRET || '' }}
+          QEMU_ACCEL: kvm
+        run: bash ci/run-hosted-cell.sh 1 lkrg 6.1
+      - name: Upload serial log (cell 1)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: serial-cell-1-6.1-lkrg
+          path: /var/lib/vm-lab/lab1/serial.log
+          if-no-files-found: ignore
+          retention-days: 7

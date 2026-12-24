@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run one CI phase INSIDE the target guest as the passwordless-sudo lab user.
-# Phases: prepare | build | battery | c2 | install | e2e | update | regression
+# Phases: prepare | build | battery | c2 | install | e2e | update | regression | lkrg | lkrg-after
 set -euo pipefail
 
 TREE="${TREE:-/home/lab/tk}"
@@ -168,12 +168,13 @@ ensure_armed() {
 
 run_test() {
     local name=$1 script=$2
+    shift 2
     # sudo resets the environment, so an exported PROBE_MODE never reaches
     # the test unless it is passed explicitly (loop9_f2 contract: the
     # regression phase runs its tests against the armed module).
     log_run "$name" sudo -n env "TRIGGER_SECRET=${SECRET}" "NCH_DIR=${TREE}" \
         "C2_PORT=8443" "CANARY_PORT=19999" "PROBE_MODE=${PROBE_MODE:-clean}" \
-        bash "${TREE}/${script}"
+        bash "${TREE}/${script}" "$@"
 }
 
 case "$PHASE" in
@@ -224,6 +225,20 @@ case "$PHASE" in
     update)
         load_config
         run_test "$LABEL" test/update_e2e.sh
+        ;;
+    lkrg)
+        load_config
+        install_guest_deps
+        ensure_services
+        run_test lkrg-red test/lkrg_bypass_test.sh red
+        ensure_armed
+        run_test lkrg-armed test/lkrg_bypass_test.sh armed
+        ;;
+    lkrg-after)
+        load_config
+        ensure_services
+        ensure_armed
+        run_test lkrg-after test/lkrg_bypass_test.sh after
         ;;
     regression)
         load_config
