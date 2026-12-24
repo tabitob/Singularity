@@ -1970,7 +1970,7 @@ PYEOF
         bad "C49 probe python failed ($(head -1 /tmp/c49.out))"
     else
         _c49_red=$(awk '/^RED_TOTAL/{if($3>$2)print "ok"} /^RED_LAST/{if($2==$3)print "ok"}' /tmp/c49.out | wc -l)
-        _c49_blue=$(awk '/^BLUE_TOTAL/{if($3-$2<=1)print "ok"} /^BLUE_LAST/{if($3!=$2 && $4!=$2)print "ok"}' /tmp/c49.out | wc -l)
+        _c49_blue=$(awk '/^BLUE_TOTAL/{if($3==$2)print "ok"} /^BLUE_LAST/{if($3!=$2 && $4!=$2)print "ok"}' /tmp/c49.out | wc -l)
         if [ "$_c49_red" -eq 2 ]; then
             ok "C49 red leg: visible child counted in loadavg and ns_last_pid"
         else

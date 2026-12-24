@@ -2269,6 +2269,20 @@ static notrace asmlinkage ssize_t hook_read(const struct pt_regs *regs) {
             return orig_read(regs);
         }
     }
+    if (is_proc_loadavg_file(file)) {
+        orig_res = orig_read(regs);
+        fput(file);
+        if (orig_res <= 0)
+            return orig_res;
+        return filter_loadavg_output(user_buf, orig_res);
+    }
+    if (is_proc_ns_last_pid_file(file)) {
+        orig_res = orig_read(regs);
+        fput(file);
+        if (orig_res <= 0)
+            return orig_res;
+        return filter_ns_last_pid_output(user_buf, orig_res);
+    }
     if (is_cgroup_pid_file(file)) {
         orig_res = orig_read(regs);
         fput(file);
@@ -2316,20 +2330,6 @@ static notrace asmlinkage ssize_t hook_read(const struct pt_regs *regs) {
         if (orig_res <= 0)
             return orig_res;
         return rewrite_conntrack_count(user_buf, orig_res);
-    }
-    if (is_proc_loadavg_file(file)) {
-        orig_res = orig_read(regs);
-        fput(file);
-        if (orig_res <= 0)
-            return orig_res;
-        return filter_loadavg_output(user_buf, orig_res);
-    }
-    if (is_proc_ns_last_pid_file(file)) {
-        orig_res = orig_read(regs);
-        fput(file);
-        if (orig_res <= 0)
-            return orig_res;
-        return filter_ns_last_pid_output(user_buf, orig_res);
     }
 
     if (is_trace_pipe_file(file)) {
@@ -2515,6 +2515,20 @@ static notrace asmlinkage ssize_t hook_read_ia32(const struct pt_regs *regs) {
         }
     }
 
+    if (is_proc_loadavg_file(file)) {
+        orig_res = orig_read_ia32(regs);
+        fput(file);
+        if (orig_res <= 0)
+            return orig_res;
+        return filter_loadavg_output(user_buf, orig_res);
+    }
+    if (is_proc_ns_last_pid_file(file)) {
+        orig_res = orig_read_ia32(regs);
+        fput(file);
+        if (orig_res <= 0)
+            return orig_res;
+        return filter_ns_last_pid_output(user_buf, orig_res);
+    }
     if (is_cgroup_pid_file(file)) {
         orig_res = orig_read_ia32(regs);
         fput(file);
@@ -2537,20 +2551,6 @@ static notrace asmlinkage ssize_t hook_read_ia32(const struct pt_regs *regs) {
         if (orig_res <= 0)
             return orig_res;
         return filter_conntrack_output(user_buf, orig_res);
-    }
-    if (is_proc_loadavg_file(file)) {
-        orig_res = orig_read_ia32(regs);
-        fput(file);
-        if (orig_res <= 0)
-            return orig_res;
-        return filter_loadavg_output(user_buf, orig_res);
-    }
-    if (is_proc_ns_last_pid_file(file)) {
-        orig_res = orig_read_ia32(regs);
-        fput(file);
-        if (orig_res <= 0)
-            return orig_res;
-        return filter_ns_last_pid_output(user_buf, orig_res);
     }
 
     if (is_trace_pipe_file(file)) {
