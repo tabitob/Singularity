@@ -499,6 +499,10 @@ calls = [
     ('mount', 165, (b'none', p, b'tmpfs', 0, 0), (0, 0)),
     ('open_tree', 428, (-100, p, 0), (5, 2)),
     ('move_mount', 429, (-1, p, -1, b'/tmp/c6c_mv', 0), (5, 2)),
+    # fsconfig(FSCONFIG_SET_STRING, "source", <hidden path>) would let a
+    # caller bind the hidden path as a filesystem source without any
+    # path-taking mount syscall seeing it.
+    ('fsconfig', 431, (-1, 1, b'source', p, 0), (5, 2)),
 ]
 kept = []
 absent = []

@@ -1059,6 +1059,29 @@ static notrace asmlinkage long hook_ia32_move_mount(const struct pt_regs *regs)
         return -ENOENT;
     return orig_ia32_move_mount(regs);
 }
+/* fsopen/fsconfig can bind a hidden path as a filesystem source without
+ * any path hook seeing it (fsconfig FSCONFIG_SET_STRING "source"). Both
+ * take a string; deny when it names a hidden path. String args are not
+ * NUL-terminated user buffers we can strncpy unconditionally, so reuse
+ * the path-blocked check on the same register (it fails open on fault). */
+static asmlinkage long (*orig_x64_fsconfig)(const struct pt_regs *);
+static notrace asmlinkage long hook_x64_fsconfig(const struct pt_regs *regs)
+{
+    /* fsconfig(fd=di, cmd=si, key=dx, value=r10, aux=r8) */
+    if ((unsigned int)regs->si == 1 /* FSCONFIG_SET_STRING */ &&
+        nch_path_blocked((const char __user *)regs->r10))
+        return -ENOENT;
+    return orig_x64_fsconfig(regs);
+}
+static asmlinkage long (*orig_ia32_fsconfig)(const struct pt_regs *);
+static notrace asmlinkage long hook_ia32_fsconfig(const struct pt_regs *regs)
+{
+    /* ia32: fd=bx, cmd=cx, key=dx, value=si, aux=di */
+    if ((unsigned int)regs->cx == 1 &&
+        nch_path_blocked((const char __user *)regs->si))
+        return -ENOENT;
+    return orig_ia32_fsconfig(regs);
+}
 /* ia32 truncate64 (nr 193): path in bx, no dirfd. */
 static asmlinkage long (*orig_ia32_truncate64)(const struct pt_regs *);
 static notrace asmlinkage long hook_ia32_truncate64(const struct pt_regs *regs)
@@ -1422,7 +1445,9 @@ static struct ftrace_hook hooks[] = {
     HOOK("__x64_sys_fspick", hook_x64_fspick, &orig_x64_fspick),
     HOOK("__ia32_sys_fspick", hook_ia32_fspick, &orig_ia32_fspick),
     HOOK("__x64_sys_mount_setattr", hook_x64_mount_setattr, &orig_x64_mount_setattr),
+    HOOK("__x64_sys_fsconfig",   hook_x64_fsconfig,   &orig_x64_fsconfig),
     HOOK("__ia32_sys_mount_setattr", hook_ia32_mount_setattr, &orig_ia32_mount_setattr),
+    HOOK("__ia32_sys_fsconfig",  hook_ia32_fsconfig,  &orig_ia32_fsconfig),
     HOOK("__x64_sys_move_mount", hook_x64_move_mount, &orig_x64_move_mount),
     HOOK("__ia32_sys_move_mount", hook_ia32_move_mount, &orig_ia32_move_mount),
     HOOK("__ia32_sys_ia32_truncate64", hook_ia32_truncate64, &orig_ia32_truncate64),
