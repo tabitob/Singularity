@@ -1676,8 +1676,16 @@ static notrace int kpf_link(struct pt_regs *regs)
 static int (*kp_linkat)(struct pt_regs *);
 static notrace int kpf_linkat(struct pt_regs *regs)
 {
-    return (nch_k_path_blocked((const char __user *)regs->si) ||
-            nch_k_path_blocked((const char __user *)regs->r10)) ? -ENOENT : 0;
+    if (nch_k_path_blocked((const char __user *)regs->si) ||
+        nch_k_path_blocked((const char __user *)regs->r10))
+        return -ENOENT;
+#if defined(CONFIG_X86_64)
+    /* AT_EMPTY_PATH aliases a hidden fd without naming its path. */
+    if (((int)regs->r8 & AT_EMPTY_PATH) &&
+        nch_hidden_ino_fd_hidden((int)regs->di))
+        return -ENOENT;
+#endif
+    return 0;
 }
 NCH_K_DENY1(statfs, di)
 NCH_K_DENY1(chmod, di)

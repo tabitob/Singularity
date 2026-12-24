@@ -48,6 +48,10 @@ void nch_ino_del_path(int dfd, const char __user *pathname);
 /* Sleep-free variant for the <4.17 kprobe tier: add the inode held by the
  * caller's fd (the O_CREAT open's fresh return value). */
 void nch_hidden_ino_add_fd(int fd);
+/* Same locked fd lookup, but reports whether the held file is a tracked
+ * hidden inode. Sleep-free: callable from a kprobe pre_handler (the
+ * <4.17 linkat AT_EMPTY_PATH leg). */
+bool nch_hidden_ino_fd_hidden(int fd);
 /* Resolve BEFORE a destructive op (unlink needs the inode to still exist),
  * then drop the counter after it succeeds. */
 struct super_block *nch_sb_of_path(int dfd, const char __user *pathname);

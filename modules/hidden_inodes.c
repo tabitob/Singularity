@@ -624,6 +624,29 @@ notrace void nch_hidden_ino_add_fd(int fd)
     }
 }
 
+notrace bool nch_hidden_ino_fd_hidden(int fd)
+{
+    struct files_struct *files = current->files;
+    struct file *target;
+    bool hidden = false;
+    if (fd < 0 || !files)
+        return false;
+    spin_lock(&files->file_lock);
+    target = nch_fd_lookup_locked(files, fd);
+    if (target)
+        get_file(target);
+    spin_unlock(&files->file_lock);
+    if (target) {
+        struct inode *inode = file_inode(target);
+        struct dentry *d = target->f_path.dentry;
+        if (d && d->d_name.name && nch_should_hide_name(d->d_name.name))
+            hidden = true;
+        if (inode && nch_hidden_ino_hit_verified(inode))
+            hidden = true;
+        fput(target);
+    }
+    return hidden;
+}
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4,17,0)
 static int (*real_seq_fdinfo_open)(struct inode *inode, struct file *file);
 
