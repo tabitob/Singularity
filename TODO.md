@@ -78,7 +78,22 @@ test, not deleting the gate.
 - `/proc/loadavg` and `/proc/sys/kernel/ns_last_pid` filtering: **closed** (C49, 66cb4d3) — hidden live tasks are subtracted from loadavg total, and hidden PIDs are replaced by the nearest visible PID in both loadavg last_pid and ns_last_pid.
 - Path/read/fstat hot-path optimizations: naive token skip is unsafe due to symlink aliases; needs armed-VM verification.
 - Write-hook hash substitution on fd>2 for comm-gated hash tools (sha256sum/aide/tripwire/md5sum): **closed** (C50, 97c84dd) — taint/marker content filtering remains stdout/pipes by design.
-- `/proc/net/sockstat` hidden-socket accounting: C51 hashinfo walk reverted (bf9a168) after page faults on 3.10/5.4+; remains an accepted residual until a locked per-net hashinfo traversal is implemented and verified on all 8 cells.
+- `/proc/net/sockstat` hidden-socket accounting: **accepted residual,
+  structurally hard to close in the read path.** C51 was reverted
+  (bf9a168) after page faults on 3.10/5.4+. Re-examination of the
+  surviving serial logs (2026-12-24): the 3.10 oops
+  (`/tmp/c51_310c`) is a followed hlist_nulls end marker
+  (RBX=0x3fffffa9, CR2=0x3fffffbb) from the plain `sk_for_each_rcu`
+  listener walk, fixed by 19e7860's nulls-safe macro; the 5.4 serial
+  (`/tmp/c51_54c`, post-fix) shows no oops, only a sysrq dump after a
+  stall. Re-applying the post-fix walk (nulls-safe legacy branch,
+  ehash+lhash2 on >=4.5) still HUNG the armed 3.10 battery: guest SSH
+  dead, one vCPU pegged at ~100% for 17 min, serial frozen after boot.
+  Conclusion: an unbounded hashinfo walk from the sockstat read hook is
+  not viable; closing this needs the cached-count design (walk in a
+  rate-limited delayed work, sockstat filter subtracts an atomic), which
+  is not implemented. Two consecutive VM failures on this unit stopped
+  the attempt per the loop's rule.
 - Remaining path edge-case battery coverage: `O_PATH`, `RENAME_EXCHANGE`,
   `linkat` (incl. `AT_EMPTY_PATH`) and dirfd-relative variants are now
   CI-covered by `test/regression/c52_path_variants_regression.sh` (C52,
