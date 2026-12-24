@@ -27,6 +27,7 @@ Run terakhir (r58, kernel 6.8.0-147-generic): battery **42 pass / 0 fail / 6 ski
 | `open_by_handle_at` inode tersembunyi ditolak | open.c | B C23 + P r43 | handle diambil sebelum arm |
 | Symlink target `/proc/kcore`/`/proc/vmallocinfo`/`/proc/vmcore` → `readlink` ENOENT | hiding_readlink.c | B C48 | control symlink tetap resolve; ftrace + kretprobe <4.17 |
 | `/proc/loadavg` + `/proc/sys/kernel/ns_last_pid` menyembunyikan task hidden | clear_taint_dmesg.c | B C49 | red: child visible dihitung; blue: 4 child hidden tidak menambah total/last_pid |
+| Hash initrd substitution juga pada fd>2 (bukan hanya stdout/pipes) | boot_camouflage.c + hooks_write.c | B C50 | red: digest palsu di fd3; blue: baseline digest |
 | Audit: record dari proses tersembunyi dibuang, proses normal tetap tercatat | audit.c | B C24 + H r45 | kontrak = lineage proses, **bukan** path |
 | Selfdefense: modul lain tetap resolve, milik kita tidak | selfdefense.c | B C22 + P r42 | via observer module |
 | Latch-tree (`mod_tree`) tidak memuat entri kita | mod_tree_hide.c | B C22 + P r42 | observer scan window modul |
