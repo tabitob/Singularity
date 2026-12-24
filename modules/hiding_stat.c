@@ -166,9 +166,12 @@ static notrace bool hide_path_str(const char *buf, bool unlocked)
      * under /var/lib). The /var/lib/.cache_ and /etc/initramfs/ exemptions
      * above keep stager/uninstall paths stat-able for internal tooling. */
     {
+        /* A relative (dirfd) name has no '/': treat the whole string as
+         * the basename, matching should_hide_path_kern(). */
         const char *bname = strrchr(buf, '/');
-        if (!unlocked && bname && bname[1] == '.' &&
-            strncmp(bname + 2, "cache_", 6) == 0) {
+        bname = bname ? bname + 1 : buf;
+        if (!unlocked && bname[0] == '.' &&
+            strncmp(bname + 1, "cache_", 6) == 0) {
             ret = true;
             return ret;
         }
