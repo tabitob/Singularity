@@ -76,6 +76,7 @@ test, not deleting the gate.
 - `/proc/loadavg` and `/proc/sys/kernel/ns_last_pid` filtering: **closed** (C49, 66cb4d3) — hidden live tasks are subtracted from loadavg total, and hidden PIDs are replaced by the nearest visible PID in both loadavg last_pid and ns_last_pid.
 - Path/read/fstat hot-path optimizations: naive token skip is unsafe due to symlink aliases; needs armed-VM verification.
 - Write-hook hash substitution on fd>2 for comm-gated hash tools (sha256sum/aide/tripwire/md5sum): **closed** (C50, 97c84dd) — taint/marker content filtering remains stdout/pipes by design.
+- `/proc/net/sockstat` hidden-socket accounting: C51 hashinfo walk reverted (bf9a168) after page faults on 3.10/5.4+; remains an accepted residual until a locked per-net hashinfo traversal is implemented and verified on all 8 cells.
 - Remaining path edge-case battery coverage (`O_PATH`, `RENAME_EXCHANGE`, `linkat`/dirfd, mount family variants) is deferred; fsnotify/chdir (C43/C44), D-Bus `<4.17` (C45), statfs `f_ffree` (C46), conntrack count reconciliation (C27), expanded PID-oracle matrix (C42), and ia32 `lstat`/`lstat64` (C6b) are now CI-covered.
 - D-Bus `systemctl` service-name filtering on `>=4.17`: **closed** (2c0a0db) — a manually registered kretprobe on `__x64_sys_recvmsg` now runs on the ftrace tier, dereferencing `regs->di` as the syscall `pt_regs`; C45 runs on every kernel.
 - pidfd-based syscalls (`pidfd_getfd`, `pidfd_send_signal`, `process_mrelease`) take pidfds, not numeric PIDs; no PID-argument oracle hook needed.
