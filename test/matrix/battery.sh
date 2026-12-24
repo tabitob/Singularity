@@ -393,8 +393,18 @@ if [ -x "$NCH_DIR/test/sysprobe" ]; then
         [ "$r300" = "ERR -2" ] && ok "ia32 fstatat64(300) hides probe (ENOENT)" \
             || bad "ia32 fstatat64(300) output=$r300 (want ERR -2)"
         r11=$("$NCH_DIR/test/sysprobe" execve32 "$_ia32_probe" 2>/dev/null)
-        [ "$r11" = "-2" ] && ok "ia32 execve(11) denies hidden probe (ENOENT)" \
-            || bad "ia32 execve(11) rc=$r11 (want -2: existence oracle)"
+        # The probe file is mode 644: unarmed, execve correctly fails with
+        # EACCES (kernel permission check); armed, the hook denies with
+        # ENOENT before the permission check is even reached. Both are the
+        # expected phase values; anything else (EFAULT/EBADF) means the
+        # ia32 register mapping is wrong.
+        if [ "$armed" = "1" ] || [ "$armed" = "2" ]; then
+            [ "$r11" = "-2" ] && ok "ia32 execve(11) denies hidden probe (ENOENT)" \
+                || bad "ia32 execve(11) rc=$r11 (want -2: existence oracle)"
+        else
+            [ "$r11" = "-13" ] && ok "ia32 execve(11) unarmed: probe EACCES (file exists)" \
+                || bad "ia32 execve(11) rc=$r11 (want -13 unarmed)"
+        fi
     else
         bad "ia32 stat(106/195/300) not exercised: cannot create $_ia32_probe"
     fi
