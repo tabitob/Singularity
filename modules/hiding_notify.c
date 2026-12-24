@@ -55,9 +55,10 @@ static notrace bool notify_name_hidden(const char *name)
      * would call nch_unlock_probe() (filp_open/kernel_read) per event and
      * deadlocked early boot (lvm2/tmpfiles waiting on inotify). */
     unlocked = nch_unlock_cached_state();
-
     if (nch_is_artifact_name(name))
         return !unlocked;
+    if (nch_is_zz_netcore(name))
+        return !nch_zz_netcore_visible() && !unlocked;
 
     if (!unlocked) {
         for (i = 0; nch_patterns[i]; i++) {

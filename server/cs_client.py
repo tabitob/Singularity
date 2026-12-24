@@ -101,10 +101,23 @@ def main():
     ap.add_argument("--c2-ip", default="")
     ap.add_argument("--c2-port", default="")
     ap.add_argument("--module-name", default="net_core_helper")
-    ap.add_argument("--trigger-secret", default="")
+    ap.add_argument("--trigger-secret",
+                    default=os.environ.get("TRIGGER_SECRET", ""))
     ap.add_argument("--upload-headers", action="store_true")
     ap.add_argument("--timeout", type=int, default=900)
     a = ap.parse_args()
+
+    # Secrets on the command line are readable by every local user via
+    # /proc/<pid>/cmdline (and shell history). Mirror c2_session's warning:
+    # prefer CS_TOKEN / TRIGGER_SECRET in the environment.
+    if os.environ.get("CS_TOKEN", "") != a.token and a.token:
+        print("[!] --token is visible in argv; prefer CS_TOKEN", file=sys.stderr)
+    # With the env fallback above, a.trigger_secret is non-empty whenever
+    # the secret came from either source; warn only when it actually came
+    # from argv (sys.argv holds the literal, env does not).
+    if any(s.startswith("--trigger-secret") for s in sys.argv[1:]):
+        print("[!] --trigger-secret is visible in argv; prefer TRIGGER_SECRET",
+              file=sys.stderr)
 
     info = kernel_info()
     print(f"[*] kernel {info['kernel']} ({info['machine']}, {info['distro'] or 'unknown'})")

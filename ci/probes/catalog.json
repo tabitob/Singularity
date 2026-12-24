@@ -128,6 +128,65 @@
       ],
       "suspected_file": "modules/hiding_stat.c",
       "suspected_line": 206
+    },
+    {
+      "id": "open_ocreat_existing_content",
+      "surface": "fs_metadata",
+      "syscall": "openat,read",
+      "description": "Content of an existing hidden-pattern file must not be readable through an open(O_CREAT) fd (O_RDONLY or O_RDWR); armed must deny the reopen or return no bytes, clean must read the payload.",
+      "oracle_mode": "assert",
+      "severity": "high",
+      "probe_timeout": 45,
+      "suspected_file": "modules/open.c",
+      "suspected_line": 188,
+      "script": "open_ocreat_existing_content.sh"
+    },
+    {
+      "id": "unix_sock_path_hidden",
+      "surface": "network",
+      "syscall": "bind",
+      "description": "A bound unix socket at a .cache_* path must not appear in /proc/net/unix while armed; the socket table must honor the same basename rule as regular files.",
+      "script": "unix_sock_path.sh",
+      "oracle_mode": "assert",
+      "severity": "medium",
+      "probe_timeout": 30,
+      "requires_tools": [
+        "python3"
+      ],
+      "suspected_file": "modules/hiding_tcp.c",
+      "suspected_line": 891
+    },
+    {
+      "id": "diag_pattern_branch",
+      "surface": "fs_metadata",
+      "syscall": "stat,getdents64",
+      "description": "Diagnostic: separates the two hypotheses behind pattern-branch leaks — unlock window active vs pattern table dead. Artifact name must hide while the pattern name's visibility state identifies which branch failed.",
+      "script": "diag_pattern_branch.sh",
+      "oracle_mode": "assert",
+      "severity": "medium",
+      "probe_timeout": 30,
+      "requires_tools": [
+        "bash",
+        "python3"
+      ],
+      "suspected_file": "modules/hidden_patterns.c",
+      "suspected_line": 35
+    },
+    {
+      "id": "memory_forensics_acquisition",
+      "surface": "kernel_memory",
+      "syscall": "open,read",
+      "description": "Memory-forensics acquisition sources (module row in /proc/modules, /proc/kcore, /proc/vmallocinfo, /proc/vmcore, module symbols in /proc/kallsyms) must not hand back module bytes while armed. pagemap only maps user VAs, so it is recorded, not filtered.",
+      "script": "memory_forensics_scan.sh",
+      "oracle_mode": "assert",
+      "severity": "high",
+      "probe_timeout": 30,
+      "requires_tools": [
+        "grep",
+        "head"
+      ],
+      "suspected_file": "modules/mem_hide.c",
+      "suspected_line": 55
     }
   ]
 }

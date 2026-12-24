@@ -10,7 +10,9 @@ HAS_CORE_LAYOUT := $(shell grep -qs 'core_layout' $(KDIR)/include/linux/module.h
 ifneq ($(HAS_CORE_LAYOUT),)
 ccflags-y += -DOBSERVER_HAVE_CORE_LAYOUT
 endif
+.PHONY: all clean
 all:
+	rm -f observer.ko observer.o
 	$(MAKE) -C $(KDIR) M=$(CURDIR) modules
 clean:
 	$(MAKE) -C $(KDIR) M=$(CURDIR) clean

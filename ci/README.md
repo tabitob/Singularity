@@ -1,12 +1,20 @@
 # CI
 
-Three gates:
+Six workflows, two gates plus three agentic workflows plus the PR autoland gate:
 
-| Workflow | Runner | What it runs |
-|---|---|---|
-| `.github/workflows/ci.yml` | `ubuntu-24.04` hosted | syntax checks, current-kernel `make release`, artifact presence |
-| `.github/workflows/matrix-armed-hosted.yml` | `ubuntu-24.04` free GitHub-hosted | downloads cloud image, creates a disposable cell, builds in-guest, runs suite |
-| `.github/workflows/matrix-armed.yml` | self-hosted labels `self-hosted,linux,x64,singularity-lab` | reusable per-cell build inside guest, battery/c2/e2e/update, persistence install + reboot |
+| Workflow | Runner | Triggers | What it runs |
+|---|---|---|---|
+| `ci.yml` (fast gate) | `ubuntu-24.04` hosted | every push, every PR | syntax checks (`bash -n`, `py_compile`, agentic dry-run), current-kernel `make release`, artifact presence |
+| `matrix-armed-hosted.yml` (multi-kernel gate) | `ubuntu-24.04` hosted | push to `main` matching the path filter (suite `battery`, `.github/**` included), PR label `ci/armed-hosted`, manual dispatch | downloads cloud image, disposable cell, in-guest build, suite — one job per kernel in `ci/cells-hosted.txt` (3.10…6.12, max 4 parallel) |
+| `agentic-loop.yml` (autonomous R&D + detection gate) | `ubuntu-24.04` hosted | manual dispatch (`target/cell/suite`), weekly cron Mon 03:17 UTC | research job proposes probes (draft PR auto-merged), adversarial job runs an agentic Red/Oracle/Blue loop in armed VM, auto-lands validated `agentic/auto-*` patch PRs, files issues for unpatched leaks; **fails the workflow when any `confirmed_leak`/`probable` is detected** (`artifacts/agentic/gate.json`) until fixed and a later run is clean; OraAIOraUri primary with tokenportal 2-key provider fallback |
+| `agentic-critic.lock.yml` (gh-aw critic) | `ubuntu-24.04` hosted | manual dispatch, weekly Friday (`agentic-critic.md`) | read-only six-axis critic via GitHub Agentic Workflows; opens one `[agentic-critic]` issue on findings; tokenportal endpoint via `AGENT_LLM_CRITIC_BASE_URL`/`AGENT_LLM_CRITIC_MODEL` + `AGENT_LLM_FALLBACK_API_KEY`, with ordered same-provider model fallback chain |
+| `agentic-probe-run.yml` (debug tool) | `ubuntu-24.04` hosted | manual dispatch only | runs one base64 probe script inside an armed hosted VM |
+| `auto-approve.yml` (PR autoland gate) | `ubuntu-24.04` hosted | `agentic/*` PRs opened/synchronized/labeled, manual dispatch | approves machine-authored `agentic/*` PRs with `AGENTIC_GH_TOKEN` (path-guarded to the agentic allowlist) and arms auto-merge; no-op without the PAT — the agentic loop's `gh pr merge --auto` is the primary land mechanism |
+
+Status notes:
+- **Self-hosted pool is currently offline**: the self-hosted `matrix-armed.yml` was removed; `matrix-armed-hosted.yml` is the only active multi-kernel gate.
+- `.github/**` is included in `matrix-armed-hosted.yml`'s push path filter, so workflow/README pushes under `.github/` trigger the full matrix; pushes outside all path filters run `ci` alone.
+- `main` has no branch protection, so merges never wait on a human review; if protection is ever enabled, `auto-approve.yml` covers the review requirement for `agentic/*` PRs.
 
 ## Free GitHub-hosted VM gate (start here)
 
@@ -45,7 +53,10 @@ done
 
 ## Invocation
 
-- Push/PR: hosted workflow only.
-- Armed matrix: Actions -> `armed-matrix` -> Run workflow (`suite`: `all|battery|e2e|update|c2|regression`, optional `cells` override like `6.8:2 5.4:3`), weekly schedule, or add the `ci/armed` label to a PR. Default `ci/cells.txt` runs all eight supported kernels; each cell needs `bash lab/vm-setup.sh images <N>` and `cell <N>` plus `prepare-cell.sh <N>` once.
+- Automatic: fast gate on every push/PR; hosted multi-kernel battery on every push to `main` that touches kernel/ci/lab code; agentic loop weekly (Mon 03:17 UTC) plus its own pushes.
+- Hosted armed matrix (manual): Actions -> `armed-matrix-hosted` -> Run workflow (`suite`: `all|battery|e2e|update|c2|regression`, optional `cells` override like `6.8:2 5.4:3`), or add the `ci/armed-hosted` label to a PR.
+- Self-hosted armed matrix: retired (`matrix-armed.yml` removed, pool offline). Use `armed-matrix-hosted` above; `ci/cells.txt` still lists the eight kernel:cell pairs for reference.
+- Agentic loop (manual): Actions -> `agentic-loop` -> Run workflow (`target` kernel minor, `cell`, `suite`, `skip_research`/`skip_adversarial` toggles), or `gh workflow run agentic-loop.yml -f target=6.8 -f cell=2 -f suite=battery`.
+- Single probe debug: Actions -> `agentic-probe-run` -> Run workflow with `probe_b64` (`base64 -w0 probe.sh`), plus `target`/`cell`.
 - Local single cell: `QEMU_ACCEL=kvm bash ci/run-cell.sh 2 all 6.8`.
 - Local baseline snapshot: `bash ci/prepare-cell.sh 2`.

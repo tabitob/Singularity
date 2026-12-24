@@ -1,3 +1,4 @@
+# DEBUG TOOL: run one probe script (base64) inside an armed hosted VM. Manual dispatch only.
 name: agentic-probe-run
 
 "on":

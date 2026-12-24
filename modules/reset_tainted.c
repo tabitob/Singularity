@@ -6,7 +6,7 @@
 #define RESET_THREAD_NAME "kcompactd0"
 
 static struct task_struct *cleaner_thread = NULL;
-static unsigned long *taint_mask_ptr = NULL;
+static unsigned int *taint_mask_ptr = NULL;
 
 static notrace void reset_taint_mask(void) {
     if (taint_mask_ptr && *taint_mask_ptr != 0)
@@ -29,7 +29,7 @@ static notrace int zt_thread(void *data) {
 }
 
 notrace int reset_tainted_init(void) {
-    taint_mask_ptr = resolve_sym("tainted_mask");
+    taint_mask_ptr = (unsigned int *)resolve_sym("tainted_mask");
     if (!taint_mask_ptr)
         return 0;  /* graceful: symbol may not be in kallsyms on Ubuntu 6.8 */
 

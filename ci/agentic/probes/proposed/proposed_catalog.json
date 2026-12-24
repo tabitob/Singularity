@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "probes": [
+    {
+      "id": "research_kernel_visibility_bpf_map_key_pid",
+      "surface": "kernel_visibility",
+      "syscall": "bpf",
+      "description": "A BPF array map keyed by a hidden PID must not be readable via BPF_MAP_LOOKUP_ELEM while armed (returns -ENOENT), while a non-hidden control key round-trips in both modes. Clean mode must return the stored value for the hidden-PID key. Exits 3 if bpf() is unavailable or CAP_BPF/CAP_SYS_ADMIN is missing.",
+      "oracle_mode": "assert",
+      "severity": "high",
+      "probe_timeout": 45,
+      "suspected_file": "modules/bpf_hook.c",
+      "suspected_line": 1,
+      "script": "research_kernel_visibility_bpf_map_key_pid.sh"
+    },
+    {
+      "id": "research_kernel_visibility_btf_id_walk",
+      "surface": "kernel_visibility",
+      "syscall": "bpf",
+      "description": "Raw BPF_BTF_GET_NEXT_ID walk and /sys/kernel/btf enumeration must not expose the module's BTF object while armed. Clean mode: BTF ids may be enumerated normally. Armed mode: no BTF name matching the module marker appears in /sys/kernel/btf or via BPF_BTF_GET_NEXT_ID.",
+      "oracle_mode": "assert",
+      "severity": "medium",
+      "probe_timeout": 45,
+      "suspected_file": "modules/bpf_hook.c",
+      "suspected_line": 1,
+      "script": "research_kernel_visibility_btf_id_walk.sh"
+    },
+    {
+      "id": "research_process_visibility_fd_socket_inode",
+      "surface": "process_visibility",
+      "syscall": "readlinkat,getdents64",
+      "description": "A socket created in a hidden-lineage process and passed to a visible process must not expose a readable /proc/<visible>/fd symlink whose socket inode is absent from /proc/net tables. Clean mode: symlink readable and /proc/net row present. Armed mode: either symlink is unreadable/absent or the inode is consistently hidden from both /proc/<pid>/fd and /proc/net.",
+      "oracle_mode": "assert",
+      "severity": "high",
+      "probe_timeout": 45,
+      "suspected_file": "modules/audit.c",
+      "suspected_line": 120,
+      "script": "research_process_visibility_fd_socket_inode.sh"
+    },
+    {
+      "id": "research_tracing_kprobe_events_footprint",
+      "surface": "tracing",
+      "syscall": "",
+      "description": "tracefs kprobe_events and ftrace enabled_functions must not expose module-origin hook entries while armed. Clean mode: tracefs may be absent (exit 3 capability=absent). Armed mode: if tracefs exists, no kprobe_events entry or enabled_functions line may reference the module's hook symbols or module name.",
+      "oracle_mode": "assert",
+      "severity": "medium",
+      "probe_timeout": 30,
+      "suspected_file": "modules/bpf_hook.c",
+      "suspected_line": 1,
+      "script": "research_tracing_kprobe_events_footprint.sh"
+    }
+  ]
+}

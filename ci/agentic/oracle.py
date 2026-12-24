@@ -63,6 +63,17 @@ def _normalize_output(text: str) -> str:
     return (text or "").replace("\r\n", "\n").replace("\r", "\n")
 
 
+# Probes conventionally echo "mode=<clean|armed>" so a human reading the raw
+# output knows which run produced it. That line differs by construction between
+# the two runs, so equal-mode comparison must ignore it or every such probe is
+# a guaranteed false confirmed_leak (seen: red_timing_negative_lookup_differential).
+_MODE_LINE_RE = re.compile(r"^mode=[^\n]*\n?", re.MULTILINE)
+
+
+def _strip_mode_lines(text: str) -> str:
+    return _MODE_LINE_RE.sub("", text or "")
+
+
 # An uncaught Python/shell error in a probe is a probe-script defect (for
 # example the armed write hook dropping a marker line from a heredoc piped to
 # python3), not deterministic leak evidence. Classify it as probe_error /
@@ -251,7 +262,7 @@ def evaluate(
         if flag_leaks:
             reasons.append(f"armed output reported {len(flag_leaks)} LEAK line(s)")
     elif mode == "equal":
-        if armed_ok and armed_out == clean_out and _rc(armed) == _rc(clean):
+        if armed_ok and _strip_mode_lines(armed_out) == _strip_mode_lines(clean_out) and _rc(armed) == _rc(clean):
             return {"verdict": "pass", "reasons": ["clean and armed outputs identical"], "evidence": None}
         reasons.append(
             f"armed/clean differ: clean rc={_rc(clean)} armed rc={_rc(armed)} "

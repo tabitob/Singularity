@@ -192,10 +192,13 @@ fi
 
 # Gate first: a refused build must not destroy the previous artifact.
 info "Checking release defaults..."
-if ! make release-precheck >/tmp/nch_precheck.log 2>&1; then
-    cat /tmp/nch_precheck.log >&2
+PRECHECK_LOG="$(mktemp /tmp/nch_precheck.XXXXXX)" || die "Cannot create precheck log"
+trap 'rm -f "${PRECHECK_LOG:-}"' EXIT
+if ! make release-precheck >"$PRECHECK_LOG" 2>&1; then
+    cat "$PRECHECK_LOG" >&2
     die "Refusing to build with the public dev defaults (set config.mk secrets or RELEASE_ALLOW_DEFAULT=1)"
 fi
+rm -f "$PRECHECK_LOG"
 
 info "Cleaning previous build..."
 make clean &>/dev/null || true

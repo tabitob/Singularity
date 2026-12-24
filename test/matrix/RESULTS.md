@@ -1,6 +1,6 @@
 # Singularity LKM Matrix Results
 
-HEAD: r58 (64ee40d4d8) — full 4-kernel matrix green:
+HEAD: r58 (64ee40d4d8) — 4-kernel hosted matrix green (see `TODO.md:32` for the separate 8-cell armed run 50736982326):
 - Battery (root, clean install + reboot): 6.8 42/0/6, 5.4 39/0/8,
   6.12 41/0/6, 4.4 31/0/12; 0 kernel WARNING in all cells
   (`test/matrix/logs/battery-*-r58.log`).
@@ -211,6 +211,15 @@ Pre-reinstall VPS retained only lab1; other cells deleted. Solved: vm-setup.sh r
 
 </details>
 
+## v9.19 — hosted matrix (battery suite, armed 2c0a0db lineage)
+- 214e7b1: battery 8/8 cells PASS on the pushed tree (3.10..6.12);
+  the 4.4/3.10 C47 failures on 5fc9b2d were the preflight ELF baseline
+  captured while armed, plus the <4.17 kprobe stat backend missing the
+  proc-secret gate — both fixed in 214e7b1; ci.yml PASS.
+- 5fc9b2d: C47 (kcore before/after arm), C5b vmcore leg, and the
+  `memory_forensics_scan` agentic probe shipped with the v9.19
+  memory-forensics hardening; stager key split into XOR halves.
+
 ## v8.6 — Inherent limitations (architecture boundaries, documented)
 
 These are read-time-filtering architecture boundaries, not bugs — each
@@ -220,9 +229,12 @@ was either live-verified or source-verified this session:
    read-side filter cannot reach them. Mitigated operationally: the
    LKRG panic channel argument (calibration uses serial to PROVE the
    sensor fires; the bypass prevents the panic in the first place).
-2. **Crash dump / vmcore** — printk ringbuffer content persists in any
-   memory acquisition (LiME/AVML/kdump). The module image is chacha-
-   encrypted at rest; ring contents remain.
+2. **Crash dump / vmcore** — `/proc/vmcore` is now a whole-file secret and
+   denied while armed (existence-gated in C5b/C47; no matrix cell boots a
+   kdump kernel, so the deny is untested-in-CI). A raw physical-RAM
+   acquisition (LiME/AVML) still captures live module text/rodata and hidden
+   `task_struct`s — that is structural, not closable from inside the kernel.
+   The module image is chacha-encrypted at rest; ring contents remain.
 3. **Offline disk forensics** — persistence artifacts on an unmounted
    disk are inspectable by design (initrd contents, blob co-location).
    The blob is transport-obfuscated; a fully external-key layout exists
@@ -235,10 +247,11 @@ was either live-verified or source-verified this session:
 5. **io_uring IORING_OP_READ (L3)** — parsing user-memory SQE rings
    from the syscall hook is high-complexity; the protected-fd gate
    covers EDR agents holding tracefs fds. preadv2 (L4) IS hooked.
-6. **kcore KCORE_VMALLOC vread path (SD-5)** — bypasses the snapshot
-   hook (no copy_from_kernel_nofault in that path); requires root +
-   CAP_SYS_RAWIO to read. Partial: SD-7 name fabrication fixed; the
-   vread leak itself is accepted with the encrypted-at-rest argument.
+6. **kcore KCORE_VMALLOC vread path (SD-5)** — `/proc/kcore` open/read is
+   now denied while armed (whole-file secret, including pre-armed fds and
+   zero-copy sources in hooks_write). The accepted residual is a raw
+   physical-RAM acquisition, not the procfs read path; SD-7 name fabrication
+   is fixed and the module image is encrypted at rest.
 
 ## v8.6 — Matrix re-validation (all cells on ONE tree)
 

@@ -1,3 +1,8 @@
+# MULTI-KERNEL GATE (hosted): full armed VM battery per supported kernel (3.10..6.12).
+# Triggers: push to main touching kernel/ci/lab code (battery), PR label
+# ci/armed-hosted, manual dispatch. (No schedule: the weekly cron was
+# removed — hosted minutes are budgeted, and every push that matters
+# already triggers a full matrix.)
 name: armed-matrix-hosted
 
 "on":
@@ -22,15 +27,46 @@ name: armed-matrix-hosted
         description: "Git ref to test; empty uses the dispatched branch"
         type: string
         default: ""
+  push:
+    branches: [main]
+    paths:
+      - 'modules/**'
+      - 'ftrace/**'
+      - 'include/**'
+      - 'main.c'
+      - 'Makefile'
+      # persist/ ships kernel-adjacent userland (stager, installer glue);
+      # a stager bug once slipped through because only ci.yml ran.
+      - 'persist/**'
+      - 'loader/**'
+      - 'dropper/**'
+      - 'deployer/**'
+      - 'server/**'
+      - 'ci/*.sh'
+      - 'ci/cells*.txt'
+      - 'ci/agentic/**'
+      - 'lab/**'
+      # The battery script itself is under test here: a test-only change
+      # (e.g. the C29 ctypes buffer fix) must still run the matrix that
+      # exercises it, or a broken test ships unverified.
+      - 'test/**'
+      - 'scripts/**'
+      - 'obfuscator/**'
+      - '.github/**'
   pull_request:
-    types: [labeled, synchronize]
+    types: [labeled, synchronize, opened]
 
 permissions:
   contents: read
 
 concurrency:
-  group: armed-hosted-${{ github.ref }}
-  cancel-in-progress: true
+  # Per-SHA group: a ref-level group keeps only the NEWEST queued run and
+  # cancels older PENDING ones (GitHub concurrency semantics — run
+  # 50530416077 was cancelled pre-job when the next push landed 2 minutes
+  # later), so rapid diag pushes lose their matrix. Per-SHA every push
+  # keeps its own full matrix; runs overlap instead of queueing.
+  group: armed-hosted-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
   prepare:
@@ -43,14 +79,19 @@ jobs:
       - id: matrix
         env:
           INPUT_CELLS: ${{ github.event.inputs.cells || '' }}
-          INPUT_SUITE: ${{ github.event.inputs.suite || 'all' }}
+          INPUT_SUITE: ${{ github.event.inputs.suite || '' }}
         run: |
           set -euo pipefail
           cells="${INPUT_CELLS:-}"
           if [ -z "$cells" ]; then
             cells=$(grep -vE '^[[:space:]]*(#|$)' ci/cells-hosted.txt | tr '\n' ' ')
           fi
-          export CELLS_SPEC="$cells" SUITE="$INPUT_SUITE"
+          # Push-triggered runs default to the fast battery suite; dispatch/PR keep their explicit choice.
+          suite="$INPUT_SUITE"
+          if [ -z "$suite" ]; then
+            if [ "${{ github.event_name }}" = "push" ]; then suite=battery; else suite=all; fi
+          fi
+          export CELLS_SPEC="$cells" SUITE="$suite"
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os
           suite = os.environ["SUITE"]
@@ -81,3 +122,11 @@ jobs:
           TRIGGER_SECRET: ${{ secrets.TRIGGER_SECRET || '' }}
           QEMU_ACCEL: kvm
         run: bash ci/run-hosted-cell.sh "${{ matrix.cell }}" "${{ matrix.suite }}" "${{ matrix.target }}"
+      - name: Upload serial log (cell ${{ matrix.cell }})
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: serial-cell-${{ matrix.cell }}-${{ matrix.target }}
+          path: /var/lib/vm-lab/lab${{ matrix.cell }}/serial.log
+          if-no-files-found: ignore
+          retention-days: 7

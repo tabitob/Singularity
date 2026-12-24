@@ -24,10 +24,10 @@ How to edit:
 
 Regression test contract:
 - Bash script, executable via `bash`.
-- Runs in the armed guest as root with `TRIGGER_SECRET`, `NCH_DIR=/home/lab/tk`, `C2_PORT=8443`, and `HIDDEN_PORT=19999` in the environment.
+- Runs in the armed guest as root with `TRIGGER_SECRET`, `NCH_DIR=/home/lab/tk`, `C2_PORT=8443`, and `CANARY_PORT=19999` in the environment.
 - Prints deterministic observations and exits 0 when the bug is fixed, nonzero when the bug is present (so it fails before the patch and passes after).
 - Must be standalone: no dependency on files outside the guest repo tree.
-- The armed module hides `HIDDEN_PORT` and `C2_PORT` from procfs by design; do not assert those ports must remain visible. Test the specific bug behavior directly and deterministically.
+- The armed module hides the C2 port (`C2_PORT`) from procfs by design; `CANARY_PORT` (19999) is a plain canary listener bound by the harness and stays visible — do not assert either port must remain visible. Test the specific bug behavior directly and deterministically.
 - Do not assume undocumented control files such as `/proc/.nch_ctl` exist. Use only documented module interfaces, procfs, syscalls, and guest tools.
 - Never put the literal armed-filtered marker string (`singularity`, case-insensitive) in a regression heredoc body or piped text; the armed write hook drops matching lines. Encode bytes (e.g. `bytes.fromhex`) if a literal is needed.
 
@@ -53,3 +53,4 @@ Return ONLY a JSON object (no markdown prose):
 
 If the evidence is insufficient to determine a safe root-cause fix, return:
 {"summary": "...", "edits": [], "regression_test": null, "root_cause_hypothesis": "", "risk_notes": "why blocked"}
+- NEVER hook a symbol that is not in /proc/kallsyms on the target kernel: the optional installer skips it silently, the patch becomes a no-op, and the finding re-confirms next round (loop 50443703113 burned 3 rounds on show_fdinfo / proc_pid_fdinfo / proc_fdinfo_show — none exist; the real hook point for /proc/<pid>/fdinfo is seq_fdinfo_open, the unique .open of proc_fdinfo_file_operations; commit b02489f already implements it as modules/hidden_inodes.c nch_fdinfo_filter_*). Before proposing a new hook, grep the kernel source for the exact symbol and confirm it is non-static and unique, or hook a unique caller. After implementing, run the build script for the target kernel — a patch that does not compile is discarded.

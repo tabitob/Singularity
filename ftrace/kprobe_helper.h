@@ -30,6 +30,10 @@
 
 
 #define NCH_HIDE_ZERO (-100000)   /* outside errno range; maps to nch_skip_zero */
+/* NCH_HIDE_CUSTOM: skip the original and hand the CALLER the value the
+ * pre_handler already left in regs->ax (fake-success write path: the
+ * syscall must report `count`, not a fixed constant). */
+#define NCH_HIDE_CUSTOM (-100001) /* outside errno range; maps to nch_skip_rax */
 #include <linux/kprobes.h>
 #include <linux/version.h>
 #include <linux/percpu.h>
@@ -70,6 +74,13 @@ struct ftrace_hook {          /* name kept for source compat */
     struct kprobe kp;
     struct kretprobe kr;
 };
+
+/* Kretprobe instance pool: the kernel default (max(10, 2*ncpu)) is too
+ * small for hot paths — vfs_readlink runs for every /proc/<pid>/fd,
+ * cwd and exe scan and exhausts 10 instances, after which the kernel
+ * silently skips the kretprobe (nmissed++) and the filter never runs
+ * (C13e leak on the 3.10 cell). 512 covers the hottest bursts. */
+#define NCH_KRET_MAXACTIVE 512
 
 /* HOOK() macro from ftrace_helper.h works verbatim: kind defaults to
  * NCH_KPRE (zero-filled). Kretprobe tables use KHOOK_KRET. */

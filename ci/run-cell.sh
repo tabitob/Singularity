@@ -64,7 +64,12 @@ reboot_guest() {
     local old new i ok=0
     old=$(vmrun 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null | tr -d '\r')
     [ -n "${old}" ] || die "cannot read boot_id before reboot"
-    vmrun 'sudo -n sync; sudo -n systemctl reboot' >/dev/null 2>&1 || true
+    # CentOS 7 (3.10) systemd 219 intermittently wedges mid-shutdown under
+    # TCG contention (serial stops after a Stop job, no panic/hung-task
+    # trace, 30m boot_id timeout). Sync explicitly, then force the reboot
+    # syscall so persistence is tested without the userspace shutdown
+    # transaction; fall back to systemctl for images without reboot -f.
+    vmrun 'sudo -n sync; sudo -n /sbin/reboot -f || sudo -n /usr/sbin/reboot -f || sudo -n /bin/systemctl reboot --force || sudo -n /usr/bin/systemctl reboot --force' >/dev/null 2>&1 || true
     sleep 3
     for i in $(seq 1 180); do
         new=$(vmrun 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null | tr -d '\r' || true)
@@ -129,11 +134,16 @@ case "${SUITE}" in
         phase e2e e2e-armed
         phase update update-armed
         phase regression regression-armed
+        # Full battery against the armed-from-initrd module (persisted load
+        # path, real C19 initrd strip). Last phase: battery.sh's C19 mutates
+        # state (strips initrds, removes hooks), so nothing may follow it.
+        phase battery battery-armed
         ;;
     battery)
         phase battery battery-before
         phase install
         reboot_guest
+        phase regression regression-armed
         phase battery battery-armed
         ;;
     regression)

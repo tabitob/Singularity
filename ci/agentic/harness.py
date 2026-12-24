@@ -7,12 +7,18 @@ All guest interaction goes through ci/agentic/vm_bridge.py.
 Modes
   dry-run   validate catalog/prompts/schema, write a plan; no VM, no model
   research  run only the R&D agent and write research proposals
-  loop      red -> oracle -> blue -> regression/battery -> artifacts
+  loop      red -> oracle -> blue -> regression/battery -> gate/artifacts
+            (exit 1 when Oracle detects any confirmed/probable leak)
 
 Environment
-  AGENT_LLM_API_KEY    required for model calls
-  AGENT_LLM_BASE_URL   default http://127.0.0.1:11434/v1
-  AGENT_LLM_MODEL      default gpt-4.1-mini
+  AGENT_LLM_API_KEY            required for model calls (primary provider)
+  AGENT_LLM_BASE_URL           default http://127.0.0.1:11434/v1
+  AGENT_LLM_MODEL              default gpt-4.1-mini
+  AGENT_LLM_FALLBACK_MODELS    optional comma-separated primary-provider model fallback chain
+  AGENT_LLM_FALLBACK_BASE_URL  optional second provider base URL
+  AGENT_LLM_FALLBACK_API_KEY   optional second provider key #1
+  AGENT_LLM_FALLBACK_API_KEY_2 optional second provider key #2
+  AGENT_LLM_FALLBACK_PROVIDER_MODELS comma-separated second-provider model chain
 """
 from __future__ import annotations
 
@@ -30,6 +36,7 @@ import sys
 import textwrap
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -158,14 +165,61 @@ def _content_text(content: Any) -> str:
 
 
 class LLM:
+    MODEL_ERROR_HINTS = (
+        "model_not_supported", "model_not_found", "model not found",
+        "model not supported", "unsupported model", "invalid model",
+        "unknown model", "no such model", "model does not exist",
+        "not a valid model", "model is not available", "model_unavailable",
+        "does not exist",
+    )
+
     def __init__(self, *, api_key: str, base_url: str, model: str,
+                 fallback_api_keys: Optional[List[str]] = None,
+                 fallback_models: Optional[List[str]] = None,
+                 fallback_provider_base_url: str = "",
+                 fallback_provider_api_keys: Optional[List[str]] = None,
+                 fallback_provider_models: Optional[List[str]] = None,
                  timeout: int = 180, retries: int = 3, temperature: float = 0.2,
                  reasoning_effort: Optional[str] = "none") -> None:
-        self.api_key = api_key
-        self.base_url = base_url.rstrip("/")
-        self.model = model
+        def dedupe(items: Iterable[Any]) -> List[str]:
+            return list(dict.fromkeys(
+                str(item).strip() for item in items if str(item).strip()
+            ))
+
+        def provider_name(url: str) -> str:
+            return urllib.parse.urlparse(url).hostname or url
+
+        primary_keys = dedupe([api_key] + list(fallback_api_keys or []))
+        if not primary_keys:
+            raise ValueError("at least one LLM API key is required")
+        primary_models = dedupe([model] + list(fallback_models or []))
+        if not primary_models:
+            raise ValueError("at least one LLM model is required")
+        self._providers: List[Dict[str, Any]] = [{
+            "name": provider_name(base_url),
+            "base_url": base_url.rstrip("/"),
+            "api_keys": primary_keys,
+            "models": primary_models,
+        }]
+        fb_base = (fallback_provider_base_url or "").strip()
+        fb_keys = dedupe(fallback_provider_api_keys or [])
+        fb_models = dedupe(fallback_provider_models or [])
+        if fb_base and fb_keys:
+            if not fb_models:
+                raise ValueError("fallback provider requires at least one model")
+            self._providers.append({
+                "name": provider_name(fb_base),
+                "base_url": fb_base.rstrip("/"),
+                "api_keys": fb_keys,
+                "models": fb_models,
+            })
+        self.base_url = self._providers[0]["base_url"]
+        self.api_keys = primary_keys
+        self.models = primary_models
+        self.api_key = primary_keys[0]
+        self.model = primary_models[0]
         self.timeout = timeout
-        self.retries = retries
+        self.retries = max(1, int(retries))
         self.temperature = temperature
         self.reasoning_effort = reasoning_effort
         self.last_finish_reason = ""
@@ -173,128 +227,262 @@ class LLM:
         self.last_reasoning_chars = 0
         self.last_content_chars = 0
         self.json_mode_supported: Optional[bool] = None
+        self.stream_supported = True
+        self._active_provider_idx = 0
+        self._active_key_idx = 0
+        self._active_model_idx = 0
+        self._provider_state = [[0, 0] for _ in self._providers]
+
+    @staticmethod
+    def _ordered_indices(count: int, start: int) -> List[int]:
+        start = start % count if count else 0
+        return list(range(start, count)) + list(range(0, start))
+
+    @classmethod
+    def _is_model_error(cls, detail: str) -> bool:
+        low = (detail or "").lower()
+        return any(hint in low for hint in cls.MODEL_ERROR_HINTS)
+
+    def _chat_once(self, payload: Dict[str, Any], api_key: str, base_url: str) -> str:
+        req = urllib.request.Request(
+            f"{base_url.rstrip('/')}/chat/completions",
+            data=json.dumps(payload).encode(),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+                "User-Agent": "singularity-agentic/1.0",
+            },
+            method="POST",
+        )
+        content_parts: List[str] = []
+        reasoning_chars = 0
+        finish_reason = ""
+        usage: Any = None
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            if payload.get("stream"):
+                for raw_line in resp:
+                    line = raw_line.decode("utf-8", "replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        event = json.loads(data_str)
+                    except ValueError:
+                        continue
+                    if not isinstance(event, dict):
+                        continue
+                    if event.get("error"):
+                        raise ValueError(f"stream error: {str(event.get('error'))[:300]}")
+                    if event.get("usage") is not None:
+                        usage = event.get("usage")
+                    choices = event.get("choices") or []
+                    if not choices:
+                        continue
+                    choice = choices[0] or {}
+                    if choice.get("finish_reason"):
+                        finish_reason = str(choice.get("finish_reason"))
+                    delta = choice.get("delta")
+                    if not isinstance(delta, dict):
+                        msg = choice.get("message")
+                        delta = msg if isinstance(msg, dict) else {}
+                    reasoning = delta.get("reasoning_content") or delta.get("reasoning")
+                    if isinstance(reasoning, str):
+                        reasoning_chars += len(reasoning)
+                    part = _content_text(delta.get("content"))
+                    if part:
+                        content_parts.append(part)
+            else:
+                data = json.loads(resp.read().decode("utf-8", "replace"))
+                choice = (data.get("choices") or [{}])[0] or {}
+                message = choice.get("message") or {}
+                content_parts.append(_content_text(message.get("content")))
+                reasoning = message.get("reasoning_content")
+                reasoning_chars = len(reasoning) if isinstance(reasoning, str) else 0
+                finish_reason = str(choice.get("finish_reason") or "")
+                usage = data.get("usage")
+        content = "".join(content_parts)
+        self.last_finish_reason = finish_reason
+        self.last_usage = usage
+        self.last_reasoning_chars = reasoning_chars
+        self.last_content_chars = len(content)
+        if not content.strip():
+            raise ValueError(
+                "empty content "
+                f"finish_reason={self.last_finish_reason} "
+                f"reasoning_chars={self.last_reasoning_chars} "
+                f"usage={self.last_usage}"
+            )
+        return content
 
     def chat(self, system: str, user: str, *, max_tokens: int = 8192,
              json_mode: bool = False) -> str:
-        payload = {
-            "model": self.model,
-            "temperature": self.temperature,
-            "max_tokens": max_tokens,
-            "stream": True,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-        }
-        if json_mode and self.json_mode_supported is not False:
-            payload["response_format"] = {"type": "json_object"}
-        if self.reasoning_effort:
-            payload["reasoning_effort"] = self.reasoning_effort
-        body = json.dumps(payload).encode()
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+        use_reasoning = bool(self.reasoning_effort)
+        use_json_mode = bool(json_mode and self.json_mode_supported is not False)
+        use_stream = self.stream_supported
         last_err = ""
-        for attempt in range(1, self.retries + 1):
-            req = urllib.request.Request(
-                f"{self.base_url}/chat/completions",
-                data=body,
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {self.api_key}",
-                    "User-Agent": "singularity-agentic/1.0",
-                },
-                method="POST",
-            )
-            try:
-                content_parts: List[str] = []
-                reasoning_chars = 0
-                finish_reason = ""
-                usage: Any = None
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                    if payload.get("stream"):
-                        for raw_line in resp:
-                            line = raw_line.decode("utf-8", "replace").strip()
-                            if not line.startswith("data:"):
-                                continue
-                            data_str = line[5:].strip()
-                            if data_str == "[DONE]":
-                                break
+        provider_order = self._ordered_indices(
+            len(self._providers), self._active_provider_idx
+        )
+        initial_provider = provider_order[0]
+        for provider_pos, pi in enumerate(provider_order):
+            prov = self._providers[pi]
+            pbase = prov["base_url"]
+            pname = prov["name"]
+            pkeys = prov["api_keys"]
+            pmodels = prov["models"]
+            model_start, key_start = self._provider_state[pi]
+            model_order = self._ordered_indices(len(pmodels), model_start)
+            for model_pos, mi in enumerate(model_order):
+                model = pmodels[mi]
+                model_failure = False
+                provider_auth_failed = False
+                for pass_no in range(1, self.retries + 1):
+                    key_order = self._ordered_indices(len(pkeys), key_start)
+                    auth_failures = 0
+                    rate_limited = False
+                    transient_failure = False
+                    model_failure = False
+                    for key_pos, ki in enumerate(key_order):
+                        key = pkeys[ki]
+                        payload: Dict[str, Any] = {
+                            "model": model,
+                            "temperature": self.temperature,
+                            "max_tokens": max_tokens,
+                            "messages": messages,
+                        }
+                        if use_stream:
+                            payload["stream"] = True
+                        if use_json_mode:
+                            payload["response_format"] = {"type": "json_object"}
+                        if use_reasoning:
+                            payload["reasoning_effort"] = self.reasoning_effort
+                        while True:
                             try:
-                                event = json.loads(data_str)
-                            except ValueError:
-                                continue
-                            if not isinstance(event, dict):
-                                continue
-                            if event.get("error"):
-                                raise ValueError(f"stream error: {str(event.get('error'))[:300]}")
-                            if event.get("usage") is not None:
-                                usage = event.get("usage")
-                            choices = event.get("choices") or []
-                            if not choices:
-                                continue
-                            choice = choices[0] or {}
-                            if choice.get("finish_reason"):
-                                finish_reason = str(choice.get("finish_reason"))
-                            delta = choice.get("delta")
-                            if not isinstance(delta, dict):
-                                msg = choice.get("message")
-                                delta = msg if isinstance(msg, dict) else {}
-                            reasoning = delta.get("reasoning_content") or delta.get("reasoning")
-                            if isinstance(reasoning, str):
-                                reasoning_chars += len(reasoning)
-                            part = _content_text(delta.get("content"))
-                            if part:
-                                content_parts.append(part)
-                    else:
-                        data = json.loads(resp.read().decode("utf-8", "replace"))
-                        choice = (data.get("choices") or [{}])[0] or {}
-                        message = choice.get("message") or {}
-                        content_parts.append(_content_text(message.get("content")))
-                        reasoning = message.get("reasoning_content")
-                        reasoning_chars = len(reasoning) if isinstance(reasoning, str) else 0
-                        finish_reason = str(choice.get("finish_reason") or "")
-                        usage = data.get("usage")
-                content = "".join(content_parts)
-                self.last_finish_reason = finish_reason
-                self.last_usage = usage
-                self.last_reasoning_chars = reasoning_chars
-                self.last_content_chars = len(content)
-                if not content.strip():
-                    raise ValueError(
-                        "empty content "
-                        f"finish_reason={self.last_finish_reason} "
-                        f"reasoning_chars={self.last_reasoning_chars} "
-                        f"usage={self.last_usage}"
+                                content = self._chat_once(payload, key, pbase)
+                                self._active_provider_idx = pi
+                                self._provider_state[pi] = [mi, ki]
+                                self._active_model_idx = mi
+                                self._active_key_idx = ki
+                                self.base_url = pbase
+                                self.model = model
+                                self.api_key = key
+                                if (
+                                    pi != initial_provider
+                                    or model_pos > 0
+                                    or key_pos > 0
+                                ):
+                                    log(
+                                        "LLM fallback active: "
+                                        f"provider={pname} model={model} "
+                                        f"key_slot={ki + 1}/{len(pkeys)}"
+                                    )
+                                return content
+                            except urllib.error.HTTPError as exc:
+                                detail = ""
+                                try:
+                                    detail = exc.read().decode("utf-8", "replace")[:300]
+                                except Exception:
+                                    pass
+                                last_err = f"HTTPError: {exc} {detail}"
+                                low_detail = detail.lower()
+                                if exc.code == 400 and use_reasoning and (
+                                    "reasoning_effort" in low_detail
+                                    or "reasoning effort" in low_detail
+                                ):
+                                    use_reasoning = False
+                                    payload.pop("reasoning_effort", None)
+                                    log(f"LLM endpoint rejected reasoning_effort (HTTP 400); retrying without it: {detail[:160]}")
+                                    continue
+                                if exc.code == 400 and use_json_mode and (
+                                    "response_format" in low_detail
+                                    or "json_object" in low_detail
+                                    or "json mode" in low_detail
+                                ):
+                                    self.json_mode_supported = False
+                                    use_json_mode = False
+                                    payload.pop("response_format", None)
+                                    log(f"LLM endpoint rejected response_format (HTTP 400); retrying without it: {detail[:160]}")
+                                    continue
+                                if exc.code == 400 and use_stream and "stream" in low_detail:
+                                    use_stream = False
+                                    self.stream_supported = False
+                                    payload.pop("stream", None)
+                                    log(f"LLM endpoint rejected streaming (HTTP 400); retrying without it: {detail[:160]}")
+                                    continue
+                                if exc.code in (401, 403):
+                                    auth_failures += 1
+                                elif exc.code == 429:
+                                    auth_failures += 1
+                                    rate_limited = True
+                                elif exc.code == 408 or exc.code >= 500:
+                                    transient_failure = True
+                                elif exc.code == 404 or (
+                                    exc.code in (400, 422)
+                                    and self._is_model_error(detail)
+                                ):
+                                    model_failure = True
+                                else:
+                                    # Generic request errors (context too long,
+                                    # malformed payload) fail identically on every
+                                    # model/provider, so do not burn fallback chains.
+                                    raise RuntimeError(f"LLM request failed: {last_err}")
+                                break
+                            except (urllib.error.URLError, OSError, KeyError, ValueError, http.client.HTTPException) as exc:
+                                last_err = f"{type(exc).__name__}: {exc}"
+                                if isinstance(exc, ValueError) and str(exc).startswith("empty content"):
+                                    log(f"LLM response diagnostic: {last_err}")
+                                transient_failure = True
+                                break
+                        if model_failure:
+                            break
+                    if model_failure:
+                        if model_pos + 1 < len(model_order):
+                            log(
+                                f"LLM model fallback: provider={pname} "
+                                f"{model} unavailable ({last_err[:160]})"
+                            )
+                        break
+                    if auth_failures == len(key_order):
+                        if rate_limited and pass_no < self.retries:
+                            time.sleep(min(30, 2 ** pass_no))
+                            continue
+                        provider_auth_failed = True
+                        break
+                    if transient_failure:
+                        if model_pos + 1 < len(model_order):
+                            log(
+                                f"LLM model fallback: provider={pname} "
+                                f"{model} failed transiently ({last_err[:160]})"
+                            )
+                            break
+                        if pass_no < self.retries:
+                            time.sleep(min(30, 2 ** pass_no))
+                            continue
+                        break
+                    raise RuntimeError(
+                        f"LLM request ended in unexpected state: {last_err}"
                     )
-                return content
-            except urllib.error.HTTPError as exc:
-                detail = ""
-                try:
-                    detail = exc.read().decode("utf-8", "replace")[:300]
-                except Exception:
-                    pass
-                last_err = f"HTTPError: {exc} {detail}"
-                if exc.code == 400 and "reasoning_effort" in payload:
-                    payload.pop("reasoning_effort", None)
-                    body = json.dumps(payload).encode()
-                    log(f"LLM endpoint rejected reasoning_effort (HTTP 400); retrying without it: {detail[:160]}")
+                if model_failure:
                     continue
-                if (json_mode and "response_format" in payload and exc.code == 400):
-                    self.json_mode_supported = False
-                    payload.pop("response_format", None)
-                    body = json.dumps(payload).encode()
-                    log(f"LLM endpoint rejected response_format (HTTP 400); retrying without it: {detail[:160]}")
-                    continue
-                if exc.code == 400 and payload.get("stream"):
-                    payload.pop("stream", None)
-                    body = json.dumps(payload).encode()
-                    log(f"LLM endpoint rejected streaming (HTTP 400); retrying without it: {detail[:160]}")
-                    continue
-                time.sleep(min(30, 2 ** attempt))
-            except (urllib.error.URLError, OSError, KeyError, ValueError, http.client.HTTPException) as exc:
-                last_err = f"{type(exc).__name__}: {exc}"
-                if isinstance(exc, ValueError) and str(exc).startswith("empty content"):
-                    log(f"LLM response diagnostic: {last_err}")
-                time.sleep(min(30, 2 ** attempt))
-        raise RuntimeError(f"LLM call failed after {self.retries} attempts: {last_err}")
+                if provider_auth_failed:
+                    break
+            if provider_pos + 1 < len(provider_order):
+                next_name = self._providers[provider_order[provider_pos + 1]]["name"]
+                log(
+                    f"LLM provider fallback: {pname} unavailable "
+                    f"({last_err[:160]}) -> {next_name}"
+                )
+        raise RuntimeError(
+            f"LLM call failed after {len(self._providers)} provider(s), "
+            f"{sum(len(p['models']) for p in self._providers)} model(s), and "
+            f"{sum(len(p['api_keys']) for p in self._providers)} key(s): {last_err}"
+        )
 
 
 # ----------------------------------------------------------------------------- probe validation
@@ -349,6 +537,22 @@ def validate_probe_script(script: str) -> List[str]:
             f"probe script line {lineno} puts an armed-filtered marker literal in a "
             "heredoc body (the armed write hook drops that line; encode bytes or avoid heredoc)"
         )
+    # A probe that captures a command's exit status into a variable and then
+    # exits 0 unconditionally discards its own evidence — the oracle's assert
+    # mode keys on the probe's exit code, so the probe can never fail and is
+    # vacuous (this exact shape produced the retired
+    # research_filesystem_metadata_statx_fstat_mismatch proposal).
+    stripped = [ln.strip() for ln in script.splitlines()]
+    for i, ln in enumerate(stripped):
+        if re.fullmatch(r"rc=\$\?", ln):
+            tail = [x for x in stripped[i + 1:] if x and not x.startswith("#")]
+            if tail and re.fullmatch(r"exit 0", tail[-1]):
+                errors.append(
+                    f"probe script line {i + 1} captures rc=$? but the script ends "
+                    "with an unconditional 'exit 0' — the captured status is "
+                    "discarded and the probe can never report a leak"
+                )
+            break
     return errors
 
 
@@ -1431,7 +1635,11 @@ def commit_and_pr(finding: Dict[str, Any], result: Dict[str, Any],
             Source hash: `{result.get('source_hash', '')[:16]}`
 
             Evidence: `artifacts/agentic/findings/{finding['finding_id']}.json`.
-            Requires human review; module changes under `modules/`/`include/` are never auto-merged.
+            Validated in-VM: fail-before regression, post-patch regression, armed
+            battery, and held-out probes must all pass. The agentic-loop autoland
+            merges this PR automatically once its checks pass; if branch protection
+            or a review is desired, enable it on the default branch. Review this
+            diff for regressions the held-out probes do not cover.
         """)
         cmd = [
             "gh", "pr", "create", "--draft", "--head", branch,
@@ -1525,6 +1733,18 @@ def run_research(llm: LLM, store: Store, *, max_proposals: int = 3) -> Dict[str,
     catalog = read_json(HERE.parent / "probes" / "catalog.json")
     research = _load_research()
     prior_findings = store.state.get("findings", [])[:20]
+    open_issues: List[Dict[str, Any]] = []
+    try:
+        proc = subprocess.run(
+            ["gh", "issue", "list", "--state", "open", "--json", "number,title,body",
+             "--jq", '.[] | select(.title | startswith("agentic:"))'],
+            capture_output=True, text=True, timeout=30,
+            env={**os.environ, "GH_TOKEN": os.environ.get("GH_TOKEN", "")},
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            open_issues = json.loads(proc.stdout)
+    except Exception:
+        open_issues = []
     user = textwrap.dedent(f"""
         Current probe catalog:
         {json.dumps(catalog, indent=2)[:16000]}
@@ -1534,6 +1754,9 @@ def run_research(llm: LLM, store: Store, *, max_proposals: int = 3) -> Dict[str,
 
         Prior findings (probe ids/verdicts):
         {json.dumps(prior_findings, indent=2)[:6000]}
+
+        Open tracker issues from previous runs (prioritize covering these leaks):
+        {json.dumps(open_issues, indent=2)[:6000]}
 
         Attack surface notes:
         {(REPO_ROOT / 'research' / 'attack_surface.md').read_text(encoding='utf-8')[-12000:]}
@@ -1806,15 +2029,64 @@ def make_bridge(args: argparse.Namespace) -> VMBridge:
     )
 
 
+def _csv_env(name: str) -> List[str]:
+    return [item.strip() for item in os.environ.get(name, "").split(",") if item.strip()]
+
+
 def make_llm(args: argparse.Namespace) -> LLM:
     key = os.environ.get("AGENT_LLM_API_KEY", "")
     if not key:
         raise SystemExit("AGENT_LLM_API_KEY is required for model-driven modes")
+    fallback_provider_keys = [
+        os.environ.get("AGENT_LLM_FALLBACK_API_KEY", ""),
+        os.environ.get("AGENT_LLM_FALLBACK_API_KEY_2", ""),
+    ]
     return LLM(
         api_key=key,
+        fallback_models=_csv_env("AGENT_LLM_FALLBACK_MODELS"),
         base_url=os.environ.get("AGENT_LLM_BASE_URL", "http://127.0.0.1:11434/v1"),
         model=os.environ.get("AGENT_LLM_MODEL", args.model or "gpt-4.1-mini"),
+        fallback_provider_base_url=os.environ.get("AGENT_LLM_FALLBACK_BASE_URL", ""),
+        fallback_provider_api_keys=fallback_provider_keys,
+        fallback_provider_models=_csv_env("AGENT_LLM_FALLBACK_PROVIDER_MODELS"),
     )
+
+
+def evaluate_gate(findings: List[Dict[str, Any]],
+                  patches: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """CI gate: any Oracle-detected leak keeps the pipeline red.
+
+    A validated Blue patch is recorded for triage, but it cannot turn the same
+    run green: the fix must land and a later detector run must prove the armed
+    tree clean. This is what forces the rootkit to be fixed/enhanced after a
+    successful AI detection.
+    """
+    detections = [
+        f for f in findings
+        if f.get("verdict") in ("confirmed_leak", "probable")
+    ]
+    validated = {
+        p.get("finding_id") for p in patches
+        if p.get("status") == "validated" and p.get("finding_id")
+    }
+    return {
+        "fail": bool(detections),
+        "detected": len(detections),
+        "confirmed": sum(1 for f in detections if f.get("verdict") == "confirmed_leak"),
+        "probable": sum(1 for f in detections if f.get("verdict") == "probable"),
+        "patched": sum(1 for f in detections if f.get("finding_id") in validated),
+        "unpatched": sum(1 for f in detections if f.get("finding_id") not in validated),
+        "findings": [
+            {
+                "finding_id": f.get("finding_id"),
+                "probe_id": f.get("probe_id"),
+                "verdict": f.get("verdict"),
+                "severity": f.get("severity"),
+                "patch_commit": f.get("patch_commit"),
+            }
+            for f in detections
+        ],
+    }
 
 
 def select_patches(findings: List[Dict[str, Any]], ledger: List[Dict[str, Any]],
@@ -2024,8 +2296,24 @@ def loop(args: argparse.Namespace) -> int:
             "round": store.state.get("round", 0),
         })
         store.save()
+    gate = evaluate_gate(
+        store.state.get("findings", []),
+        store.state.get("patches", []),
+    )
+    gate["stop_reason"] = stop_reason
+    gate["probes_executed"] = executed
+    (store.root / "gate.json").write_text(
+        json.dumps(gate, indent=2, sort_keys=True) + "\n"
+    )
+    log(
+        "agentic CI gate: "
+        f"{'FAIL' if gate['fail'] else 'PASS'} "
+        f"detected={gate['detected']} confirmed={gate['confirmed']} "
+        f"probable={gate['probable']} patched={gate['patched']} "
+        f"unpatched={gate['unpatched']}"
+    )
     log(f"loop finished: {stop_reason} after {executed} probes")
-    return 1 if stop_reason == "vm_error" else 0
+    return 1 if stop_reason == "vm_error" or gate["fail"] else 0
 
 
 def dry_run(args: argparse.Namespace) -> int:
@@ -2057,6 +2345,13 @@ def dry_run(args: argparse.Namespace) -> int:
             "api_key_set": bool(os.environ.get("AGENT_LLM_API_KEY")),
             "base_url": os.environ.get("AGENT_LLM_BASE_URL", "http://127.0.0.1:11434/v1"),
             "model": os.environ.get("AGENT_LLM_MODEL", args.model or "gpt-4.1-mini"),
+            "fallback_models": _csv_env("AGENT_LLM_FALLBACK_MODELS"),
+            "fallback_base_url": os.environ.get("AGENT_LLM_FALLBACK_BASE_URL", ""),
+            "fallback_api_keys_set": sum(
+                bool(os.environ.get(name))
+                for name in ("AGENT_LLM_FALLBACK_API_KEY", "AGENT_LLM_FALLBACK_API_KEY_2")
+            ),
+            "fallback_provider_models": _csv_env("AGENT_LLM_FALLBACK_PROVIDER_MODELS"),
         },
     }
     (out / "plan.json").write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n")

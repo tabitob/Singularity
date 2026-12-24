@@ -113,6 +113,12 @@ static void __remove_from_sysfs(struct module *mod)
         kobject_del(kobj);
         kobj->parent = NULL;
         kobj->kset = NULL;
+        /* The kobject's name is a separate kstrdup'd copy of our module name:
+         * zeroing mod->name does not touch it, and it is only kfree'd at
+         * module unload (which never happens while armed), so it would stay
+         * in slab for a memory dump to find. Keep the pointer, clear the text. */
+        if (kobj->name)
+            memset(kobj->name, 0, strlen(kobj->name));
 
         /* v7 audit fix: do NOT kobject_put(holders_dir) here. The module
          * owns that reference and mod_sysfs_rm() puts it again during
@@ -157,7 +163,7 @@ static void __remove_symbols_from_kallsyms(struct module *mod)
     mod->kallsyms->num_symtab = 0;
     mod->kallsyms->symtab = NULL;
     mod->kallsyms->strtab = NULL;
-#if LINUX_VERSION_CODE >= 393728   /* 6.4: typetab added */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5,3,0)   /* typetab added in 5.3 */
     mod->kallsyms->typetab = NULL;
 #endif
 #else

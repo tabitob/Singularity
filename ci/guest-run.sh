@@ -126,34 +126,54 @@ load_config() {
 
 ensure_armed() {
     local armed
+    # Round 26: the unlink/rename deny makes a locked plain-caller cleanup
+    # of a hidden-name file fail with ENOENT, so a fixed probe name would
+    # keep its stale residue from previous runs invisible forever — and the
+    # re-arm check below would then read a stale invisible probe as "armed".
+    # A per-run unique name (pid + boot-unique ms clock) cannot collide.
+    local _cprobe="/tmp/.cache_ci_probe_$$$(date +%s%N 2>/dev/null || date +%s)"
     sudo -n true || { echo "sudo -n unavailable" >&2; exit 1; }
     sudo -n sh -c ': > /tmp/.plain_ci_control' || { echo "/tmp not writable" >&2; exit 1; }
     sudo -n test -e /tmp/.plain_ci_control || { echo "control probe vanished" >&2; exit 1; }
     sudo -n rm -f /tmp/.plain_ci_control
 
-    sudo -n sh -c ': > /tmp/.cache_ci_probe' || true
-    if sudo -n test -e /tmp/.cache_ci_probe; then armed=0; else armed=1; fi
-    sudo -n rm -f /tmp/.cache_ci_probe 2>/dev/null || true
+    sudo -n sh -c ": > '$_cprobe'" || true
+    if sudo -n test -e "$_cprobe"; then armed=0; else armed=1; fi
+    sudo -n rm -f "$_cprobe" 2>/dev/null || true
 
     if [ "$armed" = 0 ]; then
         sudo -n env TRIGGER_SECRET="$SECRET" python3 "${TREE}/scripts/unlock.py" --write
-        sudo -n env TRIGGER_SECRET="$SECRET" insmod "${TREE}/net_core_helper.ko"
+        # While armed the .ko path is hidden from stat/open, so a stale
+        # armed=0 verdict (probe race right after the unlock refresh at
+        # 1 Hz) makes insmod fail with ENOENT and kills the phase. Retry
+        # through the unlocked state before giving up.
+        local tries=0
+        until sudo -n env TRIGGER_SECRET="$SECRET" insmod "${TREE}/net_core_helper.ko" 2>/dev/null; do
+            tries=$((tries + 1))
+            [ "$tries" -ge 3 ] && break
+            sudo -n env TRIGGER_SECRET="$SECRET" python3 "${TREE}/scripts/unlock.py" --write
+            sleep 2
+        done
         sudo -n env TRIGGER_SECRET="$SECRET" python3 "${TREE}/scripts/unlock.py" --remove
         sleep 3
-        sudo -n sh -c ': > /tmp/.cache_ci_probe' || true
-        if sudo -n test -e /tmp/.cache_ci_probe; then
-            sudo -n rm -f /tmp/.cache_ci_probe 2>/dev/null || true
+        sudo -n sh -c ": > '$_cprobe'" || true
+        if sudo -n test -e "$_cprobe"; then
+            sudo -n rm -f "$_cprobe" 2>/dev/null || true
             echo "module did not arm/hide after insmod" >&2
             exit 1
         fi
-        sudo -n rm -f /tmp/.cache_ci_probe 2>/dev/null || true
+        sudo -n rm -f "$_cprobe" 2>/dev/null || true
     fi
 }
 
 run_test() {
     local name=$1 script=$2
+    # sudo resets the environment, so an exported PROBE_MODE never reaches
+    # the test unless it is passed explicitly (loop9_f2 contract: the
+    # regression phase runs its tests against the armed module).
     log_run "$name" sudo -n env "TRIGGER_SECRET=${SECRET}" "NCH_DIR=${TREE}" \
-        "C2_PORT=8443" "HIDDEN_PORT=19999" bash "${TREE}/${script}"
+        "C2_PORT=8443" "CANARY_PORT=19999" "PROBE_MODE=${PROBE_MODE:-clean}" \
+        bash "${TREE}/${script}"
 }
 
 case "$PHASE" in
@@ -168,6 +188,11 @@ case "$PHASE" in
         [ -s net_core_helper.ko ] && [ -s dist/blob.bin ] && [ -s dist/stager ] || {
             echo "build completed without expected artifacts" >&2; exit 1;
         }
+        # sysprobe (ia32 probes: write32, fanotify32) must exist for the
+        # battery's C20-ia32 and C6c-ia32 cells — without it those cells
+        # skip vacuously. Static -no-pie so int 0x80 pointers stay < 4 GiB.
+        log_run sysprobe make test/sysprobe
+        [ -s test/sysprobe ] || { echo "sysprobe build failed" >&2; exit 1; }
         if ! make -C test/matrix/6.8 KDIR="/lib/modules/$(uname -r)/build" \
                 >"${ART}/observer.log" 2>&1; then
             echo "WARNING: observer build failed (see ${ART}/observer.log); battery C22 will fail" >&2
@@ -203,8 +228,8 @@ case "$PHASE" in
     regression)
         load_config
         if [ ! -d "${TREE}/test/regression" ]; then
-            echo "WARNING: no test/regression directory; skipping regression phase" >&2
-            exit 0
+            echo "ERROR: no test/regression directory; regression phase cannot be empty" >&2
+            exit 1
         fi
         tests=()
         for t in "${TREE}"/test/regression/*.sh; do
@@ -216,11 +241,16 @@ case "$PHASE" in
             tests+=("test/regression/${base}.sh")
         done
         if [ "${#tests[@]}" -eq 0 ]; then
-            echo "WARNING: no regression tests present under test/regression; skipping regression phase" >&2
-            exit 0
+            echo "ERROR: no regression tests present under test/regression" >&2
+            exit 1
         fi
         ensure_services
         ensure_armed
+        # Regression tests run against the ARMED module: PROBE_MODE=armed is
+        # the contract (loop9_f2 asserts the hidden lock row is suppressed
+        # and the control row survives). Without it the default "clean"
+        # branch expects rows the armed module correctly hides.
+        export PROBE_MODE=armed
         for script in "${tests[@]}"; do
             base=$(basename "$script" .sh)
             run_test "regression-${base}" "$script"

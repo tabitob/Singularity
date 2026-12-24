@@ -36,7 +36,7 @@ static inline struct pt_regs *ftrace_get_regs(struct pt_regs *regs) { return reg
  * On x86_64 6.1 ftrace_regs = { flags, stack, pt_regs regs } so a blind
  * pt_regs* cast writes 16 bytes off — regs->ip assignments silently
  * landed in the wrong field. Route every IP write through this helper. */
-#if LINUX_VERSION_CODE >= 394240 /* 6.6.0 */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,2,0)
 static __always_inline void nch_set_ip(void *fregs, unsigned long ip)
 {
     ftrace_regs_set_instruction_pointer((struct ftrace_regs *)fregs, ip);

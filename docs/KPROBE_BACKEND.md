@@ -243,21 +243,164 @@ KO size grows from ~200 KB to ~845 KB. Acceptable for lab use.
 
 ---
 
-## Known Gap: `hiding_tcp.c` port hiding on <4.17
+## `hiding_tcp.c` port hiding on <4.17 — tcp/udp seq_show landed; unix/tpacket/netlink still open
 
-The 8 ftrace hooks in `hiding_tcp.c` (`tcp4_seq_show`, `tcp6_seq_show`, `udp4_seq_show`,
-`udp6_seq_show`, `tpacket_rcv`, `ctnetlink_dump_table`, `inet_bind`, `unix_seq_show`)
-are **intentionally empty on <4.17** (`static struct ftrace_hook hooks[0]`).
+**Landed (a246236):** `tcp4_seq_show`, `tcp6_seq_show`, `udp4_seq_show`,
+`udp6_seq_show` run `hook_*_seq_show_kp` pre_handlers on <4.17: the
+seq_show C-ABI is `(struct seq_file *seq, void *v)` so `regs->si` IS the
+`struct sock *`; the handler validates `v` (NULL / SEQ_START_TOKEN /
+`1UL` / below PAGE_SIZE are iterator states, not sockets) and returns
+`NCH_HIDE_ZERO` when `should_hide_sock()` matches — the caller renders
+an empty line instead of the socket row. One hook per symbol covers
+both caller ABIs. The F15 D-Bus filter runs as a kretprobe pair
+(`dbus_recvmsg_entry`/`dbus_recvmsg_ret`) on `sys_recvmsg`.
+
+**Phase 4 (landed, 7c8be92):** `unix_seq_show` runs
+`hook_unix_seq_show_kp` — same shape as the tcp/udp handlers
+(`regs->si` IS the `struct sock *`; `NCH_HIDE_ZERO` stops the row
+before it renders). Battery C13b/C13c now execute on legacy cells.
+
+**Phase 7 (landed, c8e373e):** `sys_bind` runs `hook_inet_bind_kp`
+(`fd=di`, `umymaddr=si`, `addrlen=dx`): the sockaddr is copied under
+`pagefault_disable` into a per-CPU buffer (no `GFP_KERNEL` in the
+INT3 context), the AF_INET/AF_INET6 + PORT + port-in-use decision
+mirrors `nch_inet_bind_common`, and a hit returns `-EADDRINUSE`
+through the new `nch_skip_eaddrinuse` gadget so the caller sees the
+same errno the >=4.17 backend produces. One hook covers x64 and
+int-0x80 callers.
+
+**Phase 8 (landed, 66f85c3):** `tpacket_rcv` runs
+`hook_tpacket_rcv_kp` (`skb=di`): the same hidden-IP/port decision as
+the ftrace tier, but the header read touches only the linear area
+(`skb_headlen`) — no `skb_linearize` in the INT3 context, a nonlinear
+or truncated header fails open. A hit sets `regs->ax = NET_RX_DROP`
+and returns `NCH_HIDE_CUSTOM`, so the caller sees a dropped packet
+without the original running. Battery C13 (pcap tap) now drops on
+legacy cells too.
+
+**Phase 9 (landed, b609229):** `ctnetlink_dump_table` runs as a
+Kretprobe pair (`ctnetlink_dump_entry` saves the skb from `regs->di`;
+`ctnetlink_dump_ret` runs `filter_conntrack_messages` over the
+returned length and `skb_trim`s when a C2 IP/port match was removed).
+The filter is non-sleeping (`memcmp`/`memmove`), so it is safe in the
+kretprobe trampoline context; `regs->ax` keeps the original return
+(netlink consumes `skb->len`, which the trim fixed). `conntrack -L`
+is now filtered on legacy cells too.
+
+**Phase 10 (landed, 53afc65):** `__x64_sys_read` runs as a Kretprobe
+pair (`kret_read_entry` saves `fd/buf/count` from the C-ABI
+`di/si/dx`; `kret_read_ret` re-fgets the file and post-filters the
+bytes already copied to user space, rewriting `regs->ax` to the
+filtered length). The dispatcher mirrors the ftrace tier's vfs_read
+post-filters: `/proc/net/nf_conntrack` message filter,
+`nf_conntrack_count` reconciliation (subtract `nch_conntrack_hidden_delta`),
+cgroup.procs / children / tasks-JSON pid filtering when a hidden PID
+exists, `trace_pipe` blanking while fake-disabled, and the whole-file
+tainted/kallsyms/kcore denial. Per-CPU scratch under
+`pagefault_disable` only; no allocation in the kretprobe context.
+This closes the pre-existing gap where <4.17 had no /proc read
+filtering at all.
+
+**Nothing left on the P6 port list**: every hook the ftrace tier
+installs now has a kprobe-backend equivalent <4.17.
 
 **Battery coverage:** C13 (port hidden) passes trivially on legacy cells because no
 active socket exists on the checked port at test time — not because the hook works.
 Active connections established after the C8 loader starts WOULD be visible in
-`/proc/net/tcp` on 3.10/4.4.
+`/proc/net/tcp` on 3.10/4.4 — but tcp4/tcp6_seq_show ARE hooked now, so this
+paragraph applies to the remaining unported hooks only.
 
-**To convert:** Each `seq_show` hook requires a kretprobe that:
+**To convert the rest:** each `seq_show` hook requires a kretprobe that:
 1. Captures the `seq_file *` and buffer bounds in `entry_handler`
 2. Post-filters the written seq_buf data in `ret_handler` (similar to `filter_dirent_buffer`)
 
-The `tpacket_rcv` and `ctnetlink_dump_table` hooks would need kprobe pre_handler
-IP-redirect (drop packet path rather than buffer scrub). This is deferred — not in
-current P7 scope; battery tests do not catch the gap.
+## `hooks_write.c` on <4.17 — phases 1-3 landed (`sys_write`, writev family, zero-copy vectors)
+
+**Phase 1 (landed):** `sys_write` runs on the kprobe backend via
+`nch_write_kp` — one hook covers both x64 and int-0x80 callers (the
+kernel has already unpacked args into the C ABI on <4.17, so
+`regs->di/si/dx` are fd/buf/count for both; see the `nch_ia32_caller`
+note in `hiding_stat.c`). The body is INT3-safe: every allocation is
+`GFP_ATOMIC`, every user copy is wrapped in `pagefault_disable()`
+(a faulting page returns -EFAULT instead of sleeping), and no helper
+that kmallocs `GFP_KERNEL` (`hooked_write_ftrace`, the 2MB kvmalloc
+buffer) is reached. Filtering runs only for `count <= BUF_SIZE` (4096);
+larger writes pass through unfiltered.
+
+Return contract (see `kprobe_helper.h`):
+- drop (antiforensic log path by hidden/child pid, hidden-content
+  match, cpio-listing full suppression, marker/taint filter produced
+  zero lines) → `NCH_HIDE_CUSTOM` with `regs->ax = count`: the caller
+  sees a FULL-WRITE success while nothing reaches the file/pipe. The
+  new `nch_skip_rax` gadget (`retq` only) preserves the pre_handler's
+  `regs->ax`; every other retval still overwrites it in
+  `nch_kp_pre`.
+- scrub (cpio line filter, marker/taint line filter, fs-tool
+  sanitize) → the user buffer is rewritten via `copy_to_user` under
+  `pagefault_disable`, `regs->dx` is shrunk to the filtered length,
+  and the hook returns 0 so the ORIGINAL write consumes the scrubbed
+  buffer (caller sees the filtered byte count, matching real write
+  semantics).
+- pass → 0 (original runs untouched).
+
+**Phase 2 (landed):** `sys_writev`, `sys_pwritev`, `sys_pwritev2` run
+`nch_writev_kp` — a drop-only mirror of the ftrace tier's
+`hooked_writev_common`: look the fd up, and if it is a tracing file
+(`is_real_ftrace_enabled` / `is_real_tracing_on` /
+`is_current_tracer`) fake a full-write success (`regs->ax = vlen`,
+`NCH_HIDE_CUSTOM`), else pass. `vlen` is the IOVEC COUNT, not the
+byte total — the ftrace tier returns exactly that, and the kprobe tier
+mirrors the observable behavior on purpose. No allocations, no user
+copies, one hook per symbol covering both caller ABIs. `pwritev`'s
+`pos_lo/pos_hi` and `pwritev2`'s flags live beyond `dx` and are
+irrelevant to a drop-only hook.
+
+**Phase 3 (landed):** the zero-copy vectors run drop-only kprobe
+handlers mirroring `hooked_fd_transfer_common`:
+`sys_sendfile`/`sys_sendfile64` → `nch_sendfile_kp`,
+`sys_copy_file_range` → `nch_copy_file_range_kp`, `sys_splice` →
+`nch_splice_kp`, `sys_vmsplice` → `nch_vmsplice_kp`, `sys_tee` →
+`nch_tee_kp`. Contract per call: SOURCE fd a blocked /proc file
+(`is_blocked_proc_file`, kcore) → `-ENOENT` (the zero-copy path never
+enters `sys_read`, so the read-hook deny cannot see it — the source
+check is what closes that gap); DESTINATION fd a live tracing file →
+fake a full transfer (`NCH_HIDE_CUSTOM` with the requested length in
+`regs->ax`); otherwise pass. C-ABI arg mapping at function entry:
+`sendfile` out=`di` in=`si` count=`cx`; `splice` in=`di` out=`dx`
+len=`r8`; `vmsplice` fd=`di` nr_segs=`dx`; `tee` in=`di` out=`si`
+len=`dx`; `copy_file_range` out=`di` in=`si` len=`r8`. INT3-safe:
+`fget`/`fput` only, no allocations, no user copies — a zero-copy
+vector has no user buffer to scrub, so drop is the only option.
+
+**Phase 5 (landed, 129e33c):** `show_map_vma` runs
+`hook_show_map_vma_kp` (`vma` = `regs->si`): the path goes through
+`d_path` into a per-CPU 512-byte buffer (no sleeping `__getname` in
+the INT3 context; d_path only reads kernel memory), the decision is
+`should_hide_path_kern` on the truncated path, truncation fails open,
+and a hit returns `NCH_HIDE_ZERO` so the real show_map_vma never
+prints the line. Battery C13d now executes on legacy cells.
+`show_numa_map` stays ftrace-only (no battery coverage).
+
+**Phase 6 (landed, 0a28bc3):** `vfs_readlink` runs as a Kretprobe pair
+(`nch_rl_entry` saves buffer+bufsiz from the C-ABI `di/si/dx`;
+`nch_rl_ret` copies the filled user target into a per-CPU scratch
+under `pagefault_disable` and rewrites the return to `-ENOENT` when
+`should_hide_path_kern` matches — the same observable as the ftrace
+tier's post-filter; copy failure fails open). Battery C13e now
+executes on legacy cells.
+
+**Still empty on <4.17** (`write32` is unnecessary — see above;
+`pwrite64`, `io_uring_enter`, …): consequences on 3.10/4.4:
+
+- taint/marker filtering of `pwrite64` does not run; the writev and
+  zero-copy families never had content filtering on any tier (ftrace
+  tier only checks the target file), so nothing regressed there.
+- `boot_camouflage` hash substitution runs for `write` only.
+- ftrace/tracing-file taint scrubbing (`hooked_write_ftrace`) passes
+  through unfiltered on <4.17 (documented gap, low value: writing to
+  tracefs from a hidden task is already an anomaly).
+
+**To convert the rest:** each hook needs a kprobe pre_handler with the
+same drop/scrub/pass contract above (`regs->di` = fd directly on
+<4.17). The per-CPU reentrancy guard is already handled by
+`nch_kp_pre`; hook bodies must NOT touch the preempt count.

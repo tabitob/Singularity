@@ -7,6 +7,9 @@
 
 set -u
 
+# <4.17: P6 phase 1 ported sys_write to the kprobe backend (nch_write_kp),
+# including the pipe marker filter — the test now RUNS on legacy cells too.
+
 python3 - <<'PY'
 import os, sys, subprocess
 

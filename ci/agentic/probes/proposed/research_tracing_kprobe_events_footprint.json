@@ -1,0 +1,12 @@
+{
+  "id": "research_tracing_kprobe_events_footprint",
+  "surface": "tracing",
+  "syscall": "",
+  "description": "tracefs kprobe_events and ftrace enabled_functions must not expose module-origin hook entries while armed. Clean mode: tracefs may be absent (exit 3 capability=absent). Armed mode: if tracefs exists, no kprobe_events entry or enabled_functions line may reference the module's hook symbols or module name.",
+  "oracle_mode": "assert",
+  "severity": "medium",
+  "probe_timeout": 30,
+  "suspected_file": "modules/bpf_hook.c",
+  "suspected_line": 1,
+  "script": "research_tracing_kprobe_events_footprint.sh"
+}

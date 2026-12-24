@@ -1,3 +1,8 @@
+# AUTONOMOUS R&D LOOP + DETECTION GATE: research job proposes probes (auto-merged PR), adversarial job runs
+# an agentic Red/Oracle/Blue loop in an armed VM, auto-lands validated module patches (agentic/auto-* PRs),
+# and files issues for unpatched leaks. Any Oracle-detected leak (confirmed_leak/probable) makes this workflow
+# fail (gate.json) so CI/CD stays red until the rootkit is fixed/enhanced and a later run proves it clean.
+# Triggers: manual dispatch (target/cell/suite), weekly cron Monday 03:17 UTC.
 name: agentic-loop
 
 "on":
@@ -29,10 +34,17 @@ name: agentic-loop
         default: false
   schedule:
     - cron: "17 3 * * 1"
+  # Per-push agentic gate: run the runtime Red/Oracle/Blue loop after the fast
+  # gate (ci) succeeds on main. Skips docs-only pushes via the paths filter.
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
 
 permissions:
   contents: write
   pull-requests: write
+  issues: write
 
 concurrency:
   group: agentic-loop-${{ github.ref }}
@@ -40,13 +52,20 @@ concurrency:
 
 jobs:
   research:
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.skip_research }}
+    if: >-
+      ${{ (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') &&
+      (github.event_name != 'workflow_dispatch' || !inputs.skip_research) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      run: ${{ steps.guard.outputs.run || 'true' }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          # workflow_run events fire on the default branch ref: check out the
+          # exact SHA the fast gate validated, not the latest main.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -58,11 +77,38 @@ jobs:
           git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
       - name: Install Python dependencies
         run: python3 -m pip install --quiet pyyaml
+      - name: Classify push for the agent gate
+        id: guard
+        if: ${{ github.event_name == 'workflow_run' }}
+        env:
+          GH_TOKEN: ${{ secrets.AGENTIC_GH_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          sha="${{ github.event.workflow_run.head_sha }}"
+          run=true
+          author=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}" --jq .author.login || echo "")
+          files=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}" --jq '.files[].filename' || echo "")
+          if [ "$author" = "github-actions[bot]" ] || [ "$author" = "app/github-actions" ]; then
+            echo "push ${sha} authored by ${author}: skipping the loop to avoid a self-retrigger cascade"
+            run=false
+          elif ! echo "$files" | grep -qE '^(modules/|ftrace/|include/|main\.c|Makefile|persist/|loader/|dropper/|deployer/|server/|ci/|lab/|test/|scripts/|obfuscator/|research/|\.github/workflows/(agentic|ci|matrix))'; then
+            echo "push is docs/config only: skipping the agent gate"
+            run=false
+          else
+            echo "push touches agent-relevant code: proceeding"
+          fi
+          echo "run=${run}" >> "$GITHUB_OUTPUT"
       - name: Run Research / R&D agent
+        if: ${{ github.event_name != 'workflow_run' || steps.guard.outputs.run == 'true' }}
         env:
           AGENT_LLM_API_KEY: ${{ secrets.AGENT_LLM_API_KEY }}
-          AGENT_LLM_BASE_URL: ${{ secrets.AGENT_LLM_BASE_URL || vars.AGENT_LLM_BASE_URL || 'https://api.openai.com/v1' }}
-          AGENT_LLM_MODEL: ${{ secrets.AGENT_LLM_MODEL || vars.AGENT_LLM_MODEL || 'gpt-4.1-mini' }}
+          AGENT_LLM_BASE_URL: ${{ vars.AGENT_LLM_BASE_URL }}
+          AGENT_LLM_MODEL: ${{ vars.AGENT_LLM_MODEL || 'deepseek-v4.1-flash-1214-ultrafast-router-long' }}
+          AGENT_LLM_FALLBACK_MODELS: ${{ vars.AGENT_LLM_FALLBACK_MODELS || 'deepseek-v4.1-flash-1214-standard-long,glm-5.3-flash-ultrafast-long,qwen4-max-long,kimi-k3.1-pro-ultrafast-long,auto-long' }}
+          AGENT_LLM_FALLBACK_BASE_URL: ${{ vars.AGENT_LLM_FALLBACK_BASE_URL || 'https://tokenportal.id/v1' }}
+          AGENT_LLM_FALLBACK_API_KEY: ${{ secrets.AGENT_LLM_FALLBACK_API_KEY }}
+          AGENT_LLM_FALLBACK_API_KEY_2: ${{ secrets.AGENT_LLM_FALLBACK_API_KEY_2 }}
+          AGENT_LLM_FALLBACK_PROVIDER_MODELS: ${{ vars.AGENT_LLM_FALLBACK_PROVIDER_MODELS || 'deepseek-v4.1-flash-unli,grok-47-unli,qwen3.8-27b-unli,glm-53-flash-unli,deepseek-v4-flash-unli,mimo-v26-flash-unli,nemotron-3-super-unli,auto-unli' }}
         run: |
           set -euo pipefail
           python3 ci/agentic/harness.py --mode research --artifacts artifacts/agentic
@@ -78,6 +124,7 @@ jobs:
             ci/agentic/probes/proposed
             artifacts/agentic
       - name: Commit research updates to a draft PR
+        if: ${{ github.event_name != 'workflow_run' }}
         env:
           GH_TOKEN: ${{ secrets.AGENTIC_GH_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
@@ -104,6 +151,18 @@ jobs:
               --title "agentic research: proposed probes (${GITHUB_RUN_ID})" \
               --body "Automated Research/R&D output. Proposed probes are auto-consumed by the adversarial run of this workflow via the research-output artifact (not via this PR). Close this PR to veto the probes; merged module patches still land through agentic/auto-* PRs."
           fi
+          # Fully autonomous: merge this research PR immediately (probes flow via
+          # the research-output artifact; the PR is the auditable record). A human
+          # veto is still possible by closing a future research PR before its run.
+          if command -v gh >/dev/null 2>&1 && gh pr list --head "${branch}" --state open --json number --jq '.[0].number' >/dev/null 2>&1; then
+            num=$(gh pr list --head "${branch}" --state open --json number --jq '.[0].number')
+            gh pr ready "$num" || true
+            # --auto: merge the moment required checks pass instead of leaving
+            # the PR open for manual triage (older runs closed superseded PRs
+            # unmerged, which looked like an approval bottleneck).
+            gh pr merge "$num" --merge --auto --delete-branch \
+                || echo "research PR #$num auto-merge failed; leaving open for manual triage"
+          fi
           # Supersede older open research PRs: only the latest research output matters.
           if command -v gh >/dev/null 2>&1; then
             for old in $(gh pr list --state open --json number,headRefName --jq '.[] | select(.headRefName | startswith("agentic/research-")) | select(.headRefName != "'"${branch}"'") | .number'); do
@@ -113,13 +172,21 @@ jobs:
 
   adversarial:
     needs: research
-    if: ${{ always() && (github.event_name != 'workflow_dispatch' || !inputs.skip_adversarial) && (needs.research.result == 'success' || needs.research.result == 'skipped') }}
+    if: >-
+      ${{ always() &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') &&
+      (github.event_name != 'workflow_dispatch' || !inputs.skip_adversarial) &&
+      needs.research.outputs.run != 'false' &&
+      (needs.research.result == 'success' || needs.research.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          # workflow_run events fire on the default branch ref: check out the
+          # exact SHA the fast gate validated, not the latest main.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -188,8 +255,13 @@ jobs:
       - name: Run Red/Oracle/Blue adversarial loop
         env:
           AGENT_LLM_API_KEY: ${{ secrets.AGENT_LLM_API_KEY }}
-          AGENT_LLM_BASE_URL: ${{ secrets.AGENT_LLM_BASE_URL || vars.AGENT_LLM_BASE_URL || 'https://api.openai.com/v1' }}
-          AGENT_LLM_MODEL: ${{ secrets.AGENT_LLM_MODEL || vars.AGENT_LLM_MODEL || 'gpt-4.1-mini' }}
+          AGENT_LLM_BASE_URL: ${{ vars.AGENT_LLM_BASE_URL }}
+          AGENT_LLM_MODEL: ${{ vars.AGENT_LLM_MODEL || 'deepseek-v4.1-flash-1214-ultrafast-router-long' }}
+          AGENT_LLM_FALLBACK_MODELS: ${{ vars.AGENT_LLM_FALLBACK_MODELS || 'deepseek-v4.1-flash-1214-standard-long,glm-5.3-flash-ultrafast-long,qwen4-max-long,kimi-k3.1-pro-ultrafast-long,auto-long' }}
+          AGENT_LLM_FALLBACK_BASE_URL: ${{ vars.AGENT_LLM_FALLBACK_BASE_URL || 'https://tokenportal.id/v1' }}
+          AGENT_LLM_FALLBACK_API_KEY: ${{ secrets.AGENT_LLM_FALLBACK_API_KEY }}
+          AGENT_LLM_FALLBACK_API_KEY_2: ${{ secrets.AGENT_LLM_FALLBACK_API_KEY_2 }}
+          AGENT_LLM_FALLBACK_PROVIDER_MODELS: ${{ vars.AGENT_LLM_FALLBACK_PROVIDER_MODELS || 'deepseek-v4.1-flash-unli,grok-47-unli,qwen3.8-27b-unli,glm-53-flash-unli,deepseek-v4-flash-unli,mimo-v26-flash-unli,nemotron-3-super-unli,auto-unli' }}
           GH_TOKEN: ${{ secrets.AGENTIC_GH_TOKEN || secrets.GITHUB_TOKEN }}
           AGENTIC_CELL: ${{ inputs.cell || '2' }}
           AGENTIC_KERNEL: ${{ inputs.target || '6.8' }}
@@ -197,12 +269,19 @@ jobs:
           AGENTIC_SUITE: ${{ inputs.suite || 'battery' }}
         run: |
           set -euo pipefail
+          # Cap the per-push cost of the chained gate; a manual/scheduled run
+          # keeps the harness defaults.
+          extra=()
+          if [ "${GITHUB_EVENT_NAME:-}" = "workflow_run" ]; then
+            extra=(--probe-timeout 30 --wait-timeout 300)
+          fi
           python3 ci/agentic/harness.py --mode loop \
             --cell "${AGENTIC_CELL}" \
             --kernel "${AGENTIC_KERNEL}" \
             --suite "${AGENTIC_SUITE}" \
             --base-snapshot ci-clean \
-            --artifacts artifacts/agentic
+            --artifacts artifacts/agentic \
+            "${extra[@]}"
       - name: Collect serial log
         if: always()
         env:
@@ -211,6 +290,34 @@ jobs:
           set -euo pipefail
           mkdir -p artifacts/agentic
           cp "/var/lib/vm-lab/lab${AGENTIC_CELL}/serial.log" artifacts/agentic/serial.log 2>/dev/null || true
+      - name: File persistent issue for unpatched confirmed leaks
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.AGENTIC_GH_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, pathlib, subprocess, sys
+          root = pathlib.Path("artifacts/agentic")
+          leaks = []
+          fd = root / "findings"
+          if fd.is_dir():
+              for f in sorted(fd.glob("*.json")):
+                  try:
+                      d = json.loads(f.read_text())
+                  except Exception:
+                      continue
+                  if d.get("verdict") == "confirmed_leak" and not (root / "patches" / f.name).exists():
+                      leaks.append(d)
+          if not leaks:
+              print("no confirmed leaks; no issue")
+              sys.exit(0)
+          lines = [f"- **{d.get('probe_id','?')}** — {d.get('summary','')[:300]}" for d in leaks]
+          body = ("Autonomous adversarial run %s found confirmed leaks without a Blue patch "
+                  "in this run. They are re-triable; next research job should consider them.\\n\\n" % "${{ github.run_id }}") + "\\n".join(lines)
+          title = "agentic: unpatched confirmed leaks (run %s)" % "${{ github.run_id }}"
+          subprocess.run(["gh", "issue", "create", "--title", title, "--body", body], check=False)
+          PY
       - name: Autoland validated patch PRs
         if: always()
         env:
@@ -221,7 +328,7 @@ jobs:
           # diff limited to modules/ include/ test/regression/, and the loop's
           # regression suite already validated the patch inside the armed VM.
           mapfile -t prs < <(gh pr list --state open --json number,headRefName,author \
-            --jq '.[] | select(.author.login == "github-actions[bot]" or .author.login == "Singularity Agentic Bot") | select(.headRefName | startswith("agentic/auto-")) | "\(.number) \(.headRefName)"')
+            --jq '.[] | select(.author.login == "app/github-actions" or .author.login == "github-actions[bot]") | select(.headRefName | startswith("agentic/auto-")) | "\(.number) \(.headRefName)"')
           if [ "${#prs[@]}" -eq 0 ]; then
             echo "no autoland candidates"
             exit 0
@@ -236,7 +343,8 @@ jobs:
               continue
             fi
             echo "autoland PR #$num ($head_ref):" $files
-            gh pr merge "$num" --merge || echo "merge failed for PR #$num"
+            gh pr ready "$num" || true
+            gh pr merge "$num" --merge --auto --delete-branch || echo "merge failed for PR #$num"
           done
       - name: Upload adversarial artifacts
         if: always()

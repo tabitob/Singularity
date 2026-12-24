@@ -34,6 +34,9 @@ extern void rb_erase(struct rb_node *, struct rb_root *);
 
 notrace static bool mod_tree_remove_self(void)
 {
+#if !defined(CONFIG_MODULES_TREE_LOOKUP) || LINUX_VERSION_CODE < KERNEL_VERSION(4,4,0)
+    return false;
+#else
     static struct latch_tree_root *mod_tree_ptr;
     struct module *mod = THIS_MODULE;
 
@@ -51,6 +54,21 @@ notrace static bool mod_tree_remove_self(void)
             struct rb_root *r0, *r1;
 
             if (!mod->mem[t].size)
+                continue;
+
+            /* The kernel already erased every init-class node from
+             * mod_tree when the module reached MODULE_STATE_LIVE
+             * (mod_tree_remove_init). rb_erase() does not clear the
+             * erased node's __rb_parent_color or its stale child
+             * pointers, so the guard below cannot tell an erased node
+             * from a linked one and re-erasing a stale node rewrites
+             * OTHER nodes' pointers from stale data — a corrupted
+             * latch tree whose mod_find() then misses live modules
+             * (measured: C22 mal(self)=<null>, matrix runs
+             * 50470270403/50472040772 cell 9, while the identical
+             * erase sequence passed one run earlier: whether the
+             * stale re-erase corrupts depends on the tree shape). */
+            if (mod_mem_type_is_init(t))
                 continue;
 
             n0 = &mod->mem[t].mtn.node.node[0];
@@ -78,6 +96,7 @@ notrace static bool mod_tree_remove_self(void)
         for (i = 0; i < 2; i++) {
             struct rb_root *root = &mod_tree_ptr->tree[i];
             struct rb_node *n = &mod->core_layout.mtn.node.node[i];
+            raw_write_seqcount_latch(&mod_tree_ptr->seq);
             if (n->__rb_parent_color == 0 && root->rb_node != n)
                 continue;
             rb_erase(n, root);
@@ -90,6 +109,7 @@ notrace static bool mod_tree_remove_self(void)
             for (i = 0; i < 2; i++) {
                 struct rb_root *root = &mod_data_tree_ptr->tree[i];
                 struct rb_node *n = &mod->data_layout.mtn.node.node[i];
+                raw_write_seqcount_latch(&mod_data_tree_ptr->seq);
                 if (n->__rb_parent_color == 0 && root->rb_node != n)
                     continue;
                 rb_erase(n, root);
@@ -101,9 +121,17 @@ notrace static bool mod_tree_remove_self(void)
     /* Ubuntu 4.4.302 ABI: mtn_core/mtn_init directly on struct module */
     {
         int i;
+        /* mtn_core is still linked while the module is live. mtn_init was
+         * already erased by the kernel's own mod_tree_remove_init() when
+         * the module reached MODULE_STATE_LIVE, and rb_erase() leaves the
+         * erased node's parent color and stale child pointers intact, so
+         * re-erasing it rewrites OTHER nodes' pointers from stale data —
+         * the same latch-tree corruption fixed in the NCH_HAVE_MOD_MEM
+         * path above (C22 mal(self)=<null>). */
         for (i = 0; i < 2; i++) {
             struct rb_root *root = &mod_tree_ptr->tree[i];
             struct rb_node *n = &mod->mtn_core.node.node[i];
+            raw_write_seqcount_latch(&mod_tree_ptr->seq);
             if (n->__rb_parent_color == 0 && root->rb_node != n)
                 continue;
             rb_erase(n, root);
@@ -115,6 +143,7 @@ notrace static bool mod_tree_remove_self(void)
 #endif
 
     return true;
+#endif
 }
 
 /* called from module_hide_current() after the list_del steps */

@@ -1,0 +1,7 @@
+{
+  "name": "procfs_locks_inode_v2",
+  "surface": "/proc/locks inode cross-reference for hidden-named files",
+  "why_v2": "research_procfs_locks_inode.sh is doubly blind armed: it reads the hidden file's inode via path stat (hiding_stat returns ENOENT -> TMP_INO=0 -> grep skipped) and re-opens the hidden path without O_CREAT (hiding_open denies existing hidden name -> flock never happens). Both modes pass vacuously, no divergence detectable.",
+  "method": "Create the hidden-named file with O_CREAT (allowed armed for NEW names) and KEEP the creating fd; flock it; read the inode via fd-based fstat (no __x64_sys_fstat hook exists, hiding hooks are statx/newfstatat path-based); grep /proc/locks for that inode. Control file identical flow with a non-hidden name. Armed verdict: LEAK iff the fd-inode appears in /proc/locks while path stat of the same file returns ENOENT. PROBE-BROKEN if control flock is missing from /proc/locks or hidden path stat unexpectedly succeeds.",
+  "expected": "clean: both inodes in /proc/locks, both path-stats ok. armed: control unchanged; hidden path-stat ENOENT but fd-inode STILL listed in /proc/locks (no locks_show/seq filter in module) -> real leak (orphan inode oracle)."
+}

@@ -21,8 +21,8 @@ fail=0
 
 leg() {  # $1=server secret  $2=tag
     sudo -n pkill -f c2_session.py 2>/dev/null; sleep 1
-    sudo -n nohup python3 -u "$C2SRV" --listen 8443 \
-        --secret "$1" --auto-cmd 'id -u' >"$TMP/$2.out" 2>"$TMP/$2.err" &
+    sudo -n nohup env TRIGGER_SECRET="$1" python3 -u "$C2SRV" --listen 8443 \
+        --auto-cmd 'id -u' >"$TMP/$2.out" 2>"$TMP/$2.err" &
     # Slow VMs (4.4/xenial, python3.5) need longer than a second to reach
     # listen(): a trigger that lands first finds no peer and the one-shot
     # loader exits, so the leg would see an empty capture.
@@ -96,12 +96,12 @@ s.close()
 PY
     }
     sudo -n pkill -f c2_session.py 2>/dev/null; sleep 1
-    sudo -n nohup python3 -u "$C2SRV" --listen 8443 --secret "$SECRET" \
+    sudo -n nohup env TRIGGER_SECRET="$SECRET" python3 -u "$C2SRV" --listen 8443 \
         --auto-cmd 'id -u' >/dev/null 2>"$TMP/pos.err" &
     sleep 1
     probe positive; pos=$?
     sudo -n pkill -f c2_session.py 2>/dev/null; sleep 1
-    sudo -n nohup python3 -u "$C2SRV" --listen 8443 --secret "$SECRET" \
+    sudo -n nohup env TRIGGER_SECRET="$SECRET" python3 -u "$C2SRV" --listen 8443 \
         --auto-cmd 'id -u' >"$TMP/tamper.out" 2>"$TMP/tamper.err" &
     sleep 1
     probe tamper
@@ -129,7 +129,7 @@ leg_large() {
     sudo -n pkill -f c2_session.py 2>/dev/null; sleep 1
     # The relay budget must exceed the PTY's chunked delivery of a long
     # listing; the 15 s default cut mid-stream on this (slow) test VM.
-    sudo -n nohup python3 -u "$C2SRV" --listen 8443 --secret "$SECRET" \
+    sudo -n nohup env TRIGGER_SECRET="$SECRET" python3 -u "$C2SRV" --listen 8443 \
         --auto-cmd 'seq 1 4000' --timeout 40 >"$TMP/large.out" 2>"$TMP/large.err" &
     sleep 1
     sudo -n env TRIGGER_SECRET="$SECRET" \

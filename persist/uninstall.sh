@@ -11,7 +11,8 @@ set -e
 KVER="$(uname -r)"
 INITRD=""
 for c in "/boot/initrd.img-$KVER" "/boot/initramfs-$KVER.img" \
-         "/boot/$KVER/initrd" /boot/*/"$KVER"/initrd; do
+         "/boot/$KVER/initrd" /boot/*/"$KVER"/initrd \
+         /boot/*/*/"$KVER"/initrd; do
     [ -f "$c" ] && INITRD="$c" && break
 done
 [ -n "$INITRD" ] || INITRD="/boot/initrd.img-$KVER"
@@ -44,8 +45,24 @@ if [ -f "$UNP" ] && python3 "$UNP" --write >/dev/null 2>&1 && \
     # matches our derivation. While the module is armed, a *hidden* probe
     # means the loaded module did not accept the token (wrong secret), and
     # the cleanup below would silently see ENOENT for every protected path.
-    : > /tmp/.cache_uninstall_probe 2>/dev/null || true
-    if [ ! -e /tmp/.cache_uninstall_probe ]; then
+    # Kernels <4.17 read the unlock state from a cache refreshed by a 1 Hz
+    # delayed work (hiding_directory.c: the filldir kprobe path cannot probe
+    # per-call), so a probe written immediately after the token can still
+    # read hidden and would be misread as a secret mismatch (observed on
+    # 4.4/3.10 in run 50621253466). Retry for one refresh tick + margin
+    # before declaring the token rejected; the fail-closed contract is kept.
+    _probe_ok=0
+    for _ in 1 2 3 4 5 6 7 8; do
+        : > /tmp/.cache_uninstall_probe 2>/dev/null || true
+        if [ -e /tmp/.cache_uninstall_probe ]; then
+            _probe_ok=1
+            break
+        fi
+        rm -f /tmp/.cache_uninstall_probe 2>/dev/null || true
+        sleep 1
+    done
+    rm -f /tmp/.cache_uninstall_probe 2>/dev/null || true
+    if [ "$_probe_ok" = "0" ]; then
         echo "[!] the loaded module did not accept the unlock token (secret mismatch)."
         echo "    Pass the secret it was built with, or set UNINSTALL_FORCE=1."
         [ "${UNINSTALL_FORCE:-0}" = "1" ] || exit 1
@@ -61,6 +78,10 @@ fi
 # would immediately re-inject the payload we are trying to drop.
 rm -f /etc/initramfs/post-update.d/zz-netcore 2>/dev/null || true
 rm -f /etc/kernel/install.d/99-nch-persist.install 2>/dev/null || true
+# Dracut module + conf installed by install.sh. Remove before regenerating
+# the initrd below, otherwise dracut re-injects the payload immediately.
+rm -rf /usr/lib/dracut/modules.d/99nch-persist 2>/dev/null || true
+rm -f /etc/dracut.conf.d/99-nch-persist.conf 2>/dev/null || true
 # Systemd service (Ubuntu 4.4.x / 4.1-4.16 range)
 systemctl disable kmod-net-mgr.service 2>/dev/null || true
 rm -f /etc/systemd/system/kmod-net-mgr.service 2>/dev/null || true
@@ -106,7 +127,7 @@ fi
 # Strip every remaining initrd too: after a kernel upgrade the previous
 # kernel's image would otherwise re-arm the module on the next old-kernel boot.
 stripfail=0
-for f in /boot/initrd.img-* /boot/initramfs-*.img /boot/*/*/initrd; do
+for f in /boot/initrd.img-* /boot/initramfs-*.img /boot/*/*/initrd /boot/*/*/*/initrd; do
     [ -f "$f" ] || continue
     [ "$f" = "$INITRD" ] && continue
     [ -x "$STRIP" ] || { stripfail=1; break; }
@@ -149,7 +170,7 @@ sys.path.insert(0, sys.argv[1])
 from initrd_inject import split_initrd, DEC
 from cpio_edit import ARTIFACTS
 NAMES = [n.encode() for n in ARTIFACTS]
-for path in sorted(glob.glob('/boot/initrd.img-*') + glob.glob('/boot/initramfs-*.img') + glob.glob('/boot/*/*/initrd')):
+for path in sorted(glob.glob('/boot/initrd.img-*') + glob.glob('/boot/initramfs-*.img') + glob.glob('/boot/*/*/initrd') + glob.glob('/boot/*/*/*/initrd')):
     if not os.path.isfile(path):
         continue
     data = open(path, 'rb').read()
@@ -181,8 +202,14 @@ scan_blind=1
 if [ -f "$UNP" ] && python3 "$UNP" --write >/dev/null 2>&1 && \
    python3 "$UNP" --verify >/dev/null 2>&1; then
     rm -f /tmp/.cache_uninstall_probe 2>/dev/null || true
-    : > /tmp/.cache_uninstall_probe 2>/dev/null || true
-    [ -e /tmp/.cache_uninstall_probe ] && scan_blind=0
+    # Same <4.17 1 Hz cache lag as the acceptance probe above: retry for
+    # one refresh tick + margin before declaring the scan blind.
+    for _ in 1 2 3 4 5 6 7 8; do
+        : > /tmp/.cache_uninstall_probe 2>/dev/null || true
+        [ -e /tmp/.cache_uninstall_probe ] && { scan_blind=0; break; }
+        rm -f /tmp/.cache_uninstall_probe 2>/dev/null || true
+        sleep 1
+    done
     rm -f /tmp/.cache_uninstall_probe 2>/dev/null || true
 fi
 if [ "$scan_blind" = "1" ]; then
@@ -195,6 +222,8 @@ fi
 [ -e /var/lib/.cache_helper ] && { echo "[!] .cache_helper remains"; resid=1; }
 [ -e /var/lib/.cache_sysdata ] && { echo "[!] .cache_sysdata remains"; resid=1; }
 [ -e /etc/kernel/install.d/99-nch-persist.install ] && { echo "[!] kernel-install hook remains"; resid=1; }
+[ -e /usr/lib/dracut/modules.d/99nch-persist ] && { echo "[!] dracut module remains"; resid=1; }
+[ -e /etc/dracut.conf.d/99-nch-persist.conf ] && { echo "[!] dracut conf remains"; resid=1; }
 [ -e /etc/systemd/system/kmod-net-mgr.service ] && { echo "[!] systemd unit remains"; resid=1; }
 if [ "$resid" != "0" ]; then
     echo "[!] protected residue remains — uninstall incomplete"

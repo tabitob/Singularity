@@ -1,0 +1,12 @@
+{
+  "id": "research_kernel_visibility_btf_id_walk",
+  "surface": "kernel_visibility",
+  "syscall": "bpf",
+  "description": "Raw BPF_BTF_GET_NEXT_ID walk and /sys/kernel/btf enumeration must not expose the module's BTF object while armed. Clean mode: BTF ids may be enumerated normally. Armed mode: no BTF name matching the module marker appears in /sys/kernel/btf or via BPF_BTF_GET_NEXT_ID.",
+  "oracle_mode": "assert",
+  "severity": "medium",
+  "probe_timeout": 45,
+  "suspected_file": "modules/bpf_hook.c",
+  "suspected_line": 1,
+  "script": "research_kernel_visibility_btf_id_walk.sh"
+}

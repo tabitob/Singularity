@@ -23,6 +23,11 @@
 #ifndef NCH_HIDE_ZERO
 #define NCH_HIDE_ZERO 0
 #endif
+/* kprobe-only sentinel: 0 = passthrough on the ftrace backend, so a
+ * hook body accidentally compiled into the ftrace tier fails open. */
+#ifndef NCH_HIDE_CUSTOM
+#define NCH_HIDE_CUSTOM 0
+#endif
 #endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4,17,0)

@@ -22,6 +22,7 @@
 #include <linux/module.h>
 #include <linux/kprobes.h>
 #include <linux/kallsyms.h>
+#include "../include/selfdefense.h"
 
 /* <5.7: kallsyms_lookup_name is still exported — direct resolve_sym.
  * (>=5.7 builds use ftrace_helper.c's kprobe-trick version and never
@@ -89,6 +90,8 @@ extern asmlinkage void nch_skip_enoent(void);
 extern asmlinkage void nch_skip_ebadf(void);
 extern asmlinkage void nch_skip_esrch(void);
 extern asmlinkage void nch_skip_zero(void);
+extern asmlinkage void nch_skip_rax(void);
+extern asmlinkage void nch_skip_eaddrinuse(void);
 
 /* mov to the 64-bit register, not %eax: a syscall returns a long, and the
  * glibc syscall wrappers test the FULL rax sign ("testq %rax"). Writing
@@ -112,6 +115,13 @@ asm(".text                                  \n"
     ".globl nch_skip_zero                    \n"
     "nch_skip_zero:                          \n"
     "   xor %eax, %eax    /* 0 */            \n"
+    "   retq                                \n"
+    ".globl nch_skip_rax                     \n"
+    "nch_skip_rax:                           \n"
+    "   retq   /* keep pre_handler's regs->ax */ \n"
+    ".globl nch_skip_eaddrinuse              \n"
+    "nch_skip_eaddrinuse:                    \n"
+    "   movq $-114, %rax  /* -EADDRINUSE */  \n"
     "   retq                                \n");
 
 unsigned long nch_skip_addr(int retval)
@@ -122,15 +132,20 @@ unsigned long nch_skip_addr(int retval)
     case -ESRCH:  return (unsigned long)nch_skip_esrch;
     case 0:       return (unsigned long)nch_skip_zero;
     case NCH_HIDE_ZERO: return (unsigned long)nch_skip_zero;
+    case NCH_HIDE_CUSTOM: return (unsigned long)nch_skip_rax;
+    case -EADDRINUSE: return (unsigned long)nch_skip_eaddrinuse;
     default:      return 0;   /* unmapped retval — see contract note */
     }
 }
 
 /* Hook contract: a blocking hook may return ONLY {0, -ENOENT, -EBADF,
- * -ESRCH, NCH_HIDE_ZERO} on the kprobe backend. NCH_HIDE_ZERO skips
- * the original but its CALLER sees 0 (kernel-internal callbacks like
- * filldir where 0 = continue/suppressed). Unmapped values fall through
- * to the original (fail-open) — extend this table before returning
+ * -ESRCH, NCH_HIDE_ZERO, NCH_HIDE_CUSTOM, -EADDRINUSE} on the kprobe
+ * backend.
+ * NCH_HIDE_ZERO skips the original but its CALLER sees 0 (kernel-internal
+ * callbacks like filldir where 0 = continue/suppressed). NCH_HIDE_CUSTOM
+ * skips the original and returns the pre_handler's regs->ax (fake
+ * success with an arbitrary ssize_t). Unmapped values fall through to
+ * the original (fail-open) — extend this table before returning
  * anything else from a <4.17 hook. */
 
 /* ------------------------------------------------------------------ */
@@ -224,7 +239,11 @@ static int nch_kp_pre(struct kprobe *p, struct pt_regs *regs)
         unsigned long stub = nch_skip_addr(ret);
         if (stub && nch_can_redirect()) {
             regs->ip = stub;
-            regs->ax = ret;
+            /* NCH_HIDE_CUSTOM: the pre_handler already put the caller-
+             * visible value (e.g. a fake-success write count) in regs->ax
+             * — keep it. Every other retval sets ax here. */
+            if (ret != NCH_HIDE_CUSTOM)
+                regs->ax = ret;
             nch_reset_current_kprobe();
             nch_kp_guard_leave();      /* per-CPU op before enabling migration */
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4,3,0)
@@ -272,6 +291,13 @@ static int nch_install_pre(struct ftrace_hook *hook)
     hook->kp.addr = (kprobe_opcode_t *)hook->address;
     /* NOTE: nch_kp_pre resolves the hook via nch_ctxs[] side table (by
      * kp pointer match), NOT by symbol_name — so this change is safe. */
+    /* Feed the kprobes-list read filter (clear_taint_dmesg.c
+     * kprobes_line_has_hook -> sd_is_hooked_symbol): the snaps table is
+     * filled by the ftrace installer only, so on the kprobe tier every
+     * hooked symbol leaked through /sys/kernel/debug/kprobes/list
+     * (battery C31, 3.10/4.4: locks_show). Same name registration the
+     * ftrace flavor does in ftrace_helper.c. */
+    sd_protect_addr_named((unsigned long)hook->address, hook->name);
     return register_kprobe(&hook->kp);
 }
 
@@ -287,6 +313,16 @@ static int nch_install_ret(struct ftrace_hook *hook)
     hook->kr.kp.pre_handler  = NULL;
     hook->kr.kp.post_handler = nch_dummy_post;
     /* entry_handler / handler / data_size were filled by KHOOK_KRET. */
+    /* Default maxactive = max(10, 2*ncpu): hot paths (vfs_readlink runs
+     * for every /proc/<pid>/fd/cwd/exe scan) exhaust the instance pool
+     * and the kernel silently skips the kretprobe (nmissed++) — the
+     * filter never runs and the readlink target LEAKS (measured on the
+     * 3.10 cell: C13e). Size the pool for the hottest consumer. */
+    hook->kr.maxactive = NCH_KRET_MAXACTIVE;
+    /* Same name registration the kprobe flavor does above: kprobes/list
+     * and the tracefs event/profile files resolve addr-only kretprobes
+     * to 'sym+0x...' too, and the line filters key off the snaps table. */
+    sd_protect_addr_named((unsigned long)hook->address, hook->name);
     return register_kretprobe(&hook->kr);
 }
 
@@ -296,13 +332,51 @@ static unsigned long nch_resolve_310(struct ftrace_hook *hook)
     if (addr)
         return addr;
     /* <4.17 fallback: __x64_sys_openat -> sys_openat (no wrappers).
-     * Strip the "__x64_"/"__ia32_"/"__ia32_compat_" prefix, keep "sys_*". */
+     * Strip the "__x64_" (6 chars), "__ia32_" (7 chars) or
+     * "__ia32_compat_" (14 chars) prefix, keep "sys_*".
+     * NOTE: the lengths must be exact — "__x64_" is 6, not 7: comparing
+     * 7 bytes against the NUL-terminated literal compared 's' against
+     * '\0' and never matched, so EVERY __x64_sys_* row skipped with
+     * -ENOENT on 3.10/4.4 (observer kallsyms dump, matrix 50557647736:
+     * sys_prctl/sys_read/sys_recvmsg all present in kallsyms yet the
+     * hook rows could not strip the __x64_ prefix). */
     if (strncmp(hook->name, "__ia32_compat_", 14) == 0)
         addr = (unsigned long)resolve_sym(hook->name + 14);
-    else if (strncmp(hook->name, "__x64_", 7) == 0)
+    else if (strncmp(hook->name, "__x64_", 6) == 0)
+        addr = (unsigned long)resolve_sym(hook->name + 6);
+    else if (strncmp(hook->name, "__ia32_", 7) == 0)
         addr = (unsigned long)resolve_sym(hook->name + 7);
-    else if (strncmp(hook->name, "__ia32_", 8) == 0)
-        addr = (unsigned long)resolve_sym(hook->name + 8);
+    if (addr)
+        return addr;
+    /* Second fallback (matrix 50553210962 cells 6+10): on 3.10/4.4 the
+     * "sys_*" name often has NO kallsyms entry of its own — the ELF
+     * symbol the compiler kept is the SYSCALL_DEFINEx alias "SyS_*"
+     * (sys_read/sys_prctl/sys_stat64 all resolved -ENOENT there while
+     * non-syscall hooks installed fine). Try the "SyS_" spelling of
+     * whatever "sys_"-prefixed name we ended up with; compat_sys_*
+     * keeps its SyS_compat_* alias too. */
+    {
+        const char *sysname = NULL;
+        if (strncmp(hook->name, "sys_", 4) == 0)
+            sysname = hook->name;
+        else if (strncmp(hook->name, "compat_sys_", 11) == 0)
+            sysname = hook->name + 4; /* "compat_..." -> SyS_compat_... */
+        if (sysname) {
+            char syname[KSYM_NAME_LEN];
+            scnprintf(syname, sizeof(syname), "SyS_%s", sysname + 4);
+            addr = (unsigned long)resolve_sym(syname);
+        }
+    }
+    /* Last resort: the ia32-only compat syscalls on 3.10/4.4 are named
+     * sys32_* (sys32_stat64/sys32_lstat64 — observer kallsyms dump,
+     * matrix 50562095176: sys_stat64/SyS_stat64/compat_sys_stat64 all
+     * resolve 0, sys32_stat64 resolves). Only tried for plain "sys_*"
+     * rows whose every other spelling missed. */
+    if (!addr && strncmp(hook->name, "sys_", 4) == 0) {
+        char syname[KSYM_NAME_LEN];
+        scnprintf(syname, sizeof(syname), "sys32_%s", hook->name + 4);
+        addr = (unsigned long)resolve_sym(syname);
+    }
     return addr;
 }
 
@@ -352,10 +426,14 @@ int fh_install_hooks(struct ftrace_hook *hooks, size_t count)
     for (i = 0; i < count; i++) {
         err = fh_install_hook(&hooks[i]);
         if (err) {
-            /* missing syscall on this kernel — expected; skip quietly.
-             * Any other failure must not be masked (fail-open). */
+            /* missing syscall on this kernel — expected; skip it and
+             * keep the rest. Any other failure must not be masked
+             * (fail-open). One line per skip: a silently missing probe
+             * leaves the feature fail-open with no trace anywhere —
+             * same diagnosis aid as the ftrace backend's wrapper. */
             hooks[i].address = 0;
             hooks[i].installed = false;
+            pr_err("nch: hook %s skipped (err %d)\n", hooks[i].name, err);
             if (err != -ENOENT)
                 rc = err;
         }
@@ -368,12 +446,51 @@ int fh_install_hooks_optional(struct ftrace_hook *hooks, size_t count)
     size_t i;
     int err, rc = 0;
     for (i = 0; i < count; i++) {
+        /* Resolve first so .address is set: the <4.17 SyS_ fallback can
+         * land the x64 and ia32 rows of one syscall on the SAME native
+         * address (there is only one sys_prctl there). register_kprobe
+         * refuses a second probe on the same address (-EINVAL), which
+         * would abort the whole init via ret |= — skip the duplicate
+         * row instead. */
+        if (!hooks[i].address)
+            hooks[i].address = nch_resolve_310(&hooks[i]);
+        {
+            size_t j;
+            bool dup = false;
+
+            /* Same KIND only: a kprobe and a kretprobe on one address
+             * are distinct probes (kretprobe carries its own instance
+             * pool), so a KHOOK_KRET row must not be dropped just
+             * because a KHOOK row on the same syscall installed first.
+             * That dedup-everything rule silently killed the <4.17
+             * O_CREAT inode-tracking kretprobes (sys_open/openat/creat
+             * share their address with the deny-side kpre rows), which
+             * is why the 3.10 regression-loop9 locks filter saw
+             * slot_hit=0 with no 'open kret slot add' line (run
+             * 50567496611). x64/ia32 kpre rows collapsing onto one
+             * address stay deduped — same kind. */
+            for (j = 0; j < i; j++)
+                if (hooks[j].installed &&
+                    hooks[j].kind == hooks[i].kind &&
+                    hooks[j].address == hooks[i].address)
+                    dup = true;
+            if (dup) {
+                hooks[i].address = 0;
+                hooks[i].installed = false;
+                pr_err("nch: hook %s skipped (dup addr)\n", hooks[i].name);
+                continue;
+            }
+        }
         err = fh_install_hook(&hooks[i]);
         if (err) {
-            /* missing syscall on this kernel — expected; skip quietly.
-             * Any other failure must not be masked (fail-open). */
+            /* missing syscall on this kernel — expected; skip it and
+             * keep the rest. Any other failure must not be masked
+             * (fail-open). One line per skip: a silently missing probe
+             * leaves the feature fail-open with no trace anywhere —
+             * same diagnosis aid as the ftrace backend's wrapper. */
             hooks[i].address = 0;
             hooks[i].installed = false;
+            pr_err("nch: hook %s skipped (err %d)\n", hooks[i].name, err);
             if (err != -ENOENT)
                 rc = err;
         }

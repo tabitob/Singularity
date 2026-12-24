@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-sudo apt-get update -qq
+sudo bash ci/apt-update.sh
 sudo apt-get install -yq --no-install-recommends build-essential linux-headers-generic python3
 
 kdir=$(ls -d /usr/src/linux-headers-*-generic 2>/dev/null | sort -V | tail -1)
@@ -11,8 +11,13 @@ kdir=$(ls -d /usr/src/linux-headers-*-generic 2>/dev/null | sort -V | tail -1)
 kver=$(basename "$kdir" | sed 's/^linux-headers-//')
 
 bash ci/prepare-config.sh config.mk
-bash -n ci/*.sh ci/probes/*.sh lab/vm-setup.sh test/*.sh test/matrix/battery.sh
-python3 -m py_compile scripts/*.py persist/*.py server/*.py ci/agentic/*.py
+mapfile -t shell_files < <(find ci lab test persist dropper deployer loader -name '*.sh' -type f | sort)
+mapfile -t py_files < <(find scripts persist server ci obfuscator dropper deployer \
+    -path 'server/cs_work' -prune -o -name '*.py' -type f -print | sort)
+for f in "${shell_files[@]}"; do bash -n "$f"; done
+python3 -m py_compile "${py_files[@]}"
+make audit KDIR="$kdir"
+bash test/polymorphism_test.sh
 python3 ci/agentic/harness.py --mode dry-run --artifacts /tmp/agentic-dryrun >/dev/null
 
 make release TARGET_KVER="$kver" KDIR="$kdir" RELEASE_ALLOW_DEFAULT=1

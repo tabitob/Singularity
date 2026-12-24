@@ -36,7 +36,8 @@ REFRESH=0
 # unchanged hash. The hook runs *after* generation, so restat now. The
 # decision is made on content (sha256), not ino/dev: an in-place rewrite
 # keeps ino/dev but changes content, and that must refresh too.
-python3 - "$HASH" "$INITRD" "$SELF_DIR" "$REL" "$REFRESH" <<'PY' || { echo '[inject] baseline refresh failed'; exit 3; }
+_baseline_rc=0
+python3 - "$HASH" "$INITRD" "$SELF_DIR" "$REL" "$REFRESH" <<'PY' || _baseline_rc=$?
 import hashlib, os, sys
 h, f = sys.argv[1], sys.argv[2]
 sys.path.insert(0, sys.argv[3])
@@ -66,7 +67,8 @@ try:
             main = subprocess.run(DEC[key], input=main, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
         blob = _e + main
     if b'.cache_sysdata' in blob or b'.cache_helper' in blob:
-        raise SystemExit(0)
+        print('[inject] image already carries the payload — nothing to do')
+        raise SystemExit(42)
 except ImportError:
     pass
 # Full-tuple compare: a same-content regeneration keeps the digest but gets
@@ -75,10 +77,13 @@ except ImportError:
 rel = os.uname().release
 new = (digest, st.st_size, st.st_ctime_ns // 10**9, st.st_ctime_ns % 10**9,
        st.st_ino, d, devx)
-if (len(old) >= 7 and
+same = (len(old) >= 7 and
         tuple(type(v)(u) for u, v in zip(old, new)) == new and
-        (len(old) < 8 or old[7] == rel)):
-    raise SystemExit(0)          # baseline already describes this content
+        (len(old) < 8 or old[7] == rel))
+# The tuple-equal case (baseline already describes this content) must NOT
+# exit: the injector below needs the .tmp line unconditionally (a payload-
+# free image whose baseline matches is exactly the post-regeneration state
+# — kernel-install rewrote the image, wiping the payload, baseline intact).
 line = '%s %d %d %d %d %d %d %s\n' % (
     digest, st.st_size, st.st_ctime_ns // 10**9, st.st_ctime_ns % 10**9,
     st.st_ino, d, devx, rel)
@@ -89,9 +94,17 @@ with open(tmp, 'w') as fh:
     fh.write(line)
 if not refresh:
     raise SystemExit(0)          # foreign image: temp only
-print('[inject] baseline refreshed (ino=%d dev=%d size=%d)' %
-      (st.st_ino, d, st.st_size))
+if same:
+    print('[inject] baseline unchanged (content matches); injecting')
+else:
+    print('[inject] baseline refreshed (ino=%d dev=%d size=%d)' %
+          (st.st_ino, d, st.st_size))
 PY
+case "$_baseline_rc" in
+    0) : ;;
+    42) exit 0 ;;   # already injected — nothing to do
+    *) echo '[inject] baseline refresh failed'; exit 3 ;;
+esac
 
 python3 "$SELF_DIR/initrd_inject.py" \
     --blob "$BLOB" --stager "$STAGER" --hook "$SELF_DIR/initrd_hook" \

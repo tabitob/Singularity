@@ -1,0 +1,12 @@
+{
+  "id": "research_process_visibility_fd_socket_inode",
+  "surface": "process_visibility",
+  "syscall": "readlinkat,getdents64",
+  "description": "A socket created in a hidden-lineage process and passed to a visible process must not expose a readable /proc/<visible>/fd symlink whose socket inode is absent from /proc/net tables. Clean mode: symlink readable and /proc/net row present. Armed mode: either symlink is unreadable/absent or the inode is consistently hidden from both /proc/<pid>/fd and /proc/net.",
+  "oracle_mode": "assert",
+  "severity": "high",
+  "probe_timeout": 45,
+  "suspected_file": "modules/audit.c",
+  "suspected_line": 120,
+  "script": "research_process_visibility_fd_socket_inode.sh"
+}

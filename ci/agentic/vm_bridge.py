@@ -511,7 +511,7 @@ class VMBridge:
             "TRIGGER_SECRET": self.secret,
             "NCH_DIR": "/home/lab/tk",
             "C2_PORT": "8443",
-            "HIDDEN_PORT": "19999",
+            "CANARY_PORT": "19999",
             "PROBE_ID": probe_id,
             "PROBE_MODE": mode,
         }

@@ -539,6 +539,7 @@ reboot unconfirmed)**
 - VM 103 CentOS 7 / 3.10: 17/17, insmod rc=1 (dracut pre-pivot)
 - VM 104 Ubuntu 16.04 / 4.4: 17/17, insmod rc=139 (systemd After=sshd, init_module)
 
+# Changelog.
 
 ## [Released] - 2026-09-21
 

@@ -1,3 +1,4 @@
+# FAST GATE: build + static checks on every push and PR (hosted runner, ~2 min).
 name: ci
 
 "on":

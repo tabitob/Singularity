@@ -31,7 +31,9 @@ static DEFINE_SPINLOCK(sd_lock);
  * armed, a test module could not resolve its OWN address through
  * __module_text_address() — it fell inside our span — and
  * module_address_lookup() returned NULL for the unrelated tls module. */
-#define NCH_SELF_RANGES 8
+/* 12: six mod_mem sections on 6.4+ (TEXT/DATA/RODATA/BSS/INIT_TEXT/INIT_DATA)
+ * with no merging, plus slack for split allocations on other layouts. */
+#define NCH_SELF_RANGES 12
 static unsigned long nch_rng_lo[NCH_SELF_RANGES];
 static unsigned long nch_rng_hi[NCH_SELF_RANGES];
 static int nch_nrng;
@@ -49,10 +51,15 @@ static notrace void nch_add_range(unsigned long b, unsigned long z)
     int i;
     if (!b || !z)
         return;
-    /* Merge overlapping/adjacent ranges so the table stays small without
-     * ever spanning a gap. */
+    /* Merge OVERLAPPING ranges only. Adjacent-but-disjoint allocations
+     * (another module placed right after ours in the execmem region, as
+     * observed on 6.12: the observer module landed next to our BSS and
+     * every module_address_lookup then answered NULL for it, C22) must
+     * NOT be swallowed: a merged range would make nch_self() claim the
+     * neighbour's text and hide a live unrelated module. Overlap test is
+     * strict: b < hi && b+z > lo (touching endpoints are not overlap). */
     for (i = 0; i < nch_nrng; i++) {
-        if (b <= nch_rng_hi[i] && b + z >= nch_rng_lo[i]) {
+        if (b < nch_rng_hi[i] && b + z > nch_rng_lo[i]) {
             if (b < nch_rng_lo[i])
                 nch_rng_lo[i] = b;
             if (b + z > nch_rng_hi[i])
@@ -206,6 +213,8 @@ static void notrace kprobe_ftrace_thunk(unsigned long ip,
         nch_set_ip(regs, (unsigned long)hook_register_kprobe);
 }
 
+static bool sd_bootstrap_installed;
+
 notrace int sd_bootstrap_kprobe_hook(void)
 {
     unsigned long addr = (unsigned long)&register_kprobe;
@@ -230,12 +239,22 @@ notrace int sd_bootstrap_kprobe_hook(void)
         return err;
     }
 
+    sd_bootstrap_installed = true;
     return 0;
 }
 
 notrace void sd_bootstrap_kprobe_unhook(void)
 {
     unsigned long addr = (unsigned long)&register_kprobe;
+
+    /* The hook() failure path ("bootstrap hook skip (IPMODIFY unavail)")
+     * leaves the ops unregistered; unregistering it anyway trips
+     * FTRACE_WARN_ON in __unregister_ftrace_function (measured on the
+     * 5.10.262 guest: WARNING ftrace.c:349 twice, 2.6s apart, at the
+     * init-err exit). Skip when never installed. */
+    if (!sd_bootstrap_installed)
+        return;
+    sd_bootstrap_installed = false;
     unregister_ftrace_function(&kprobe_hook_ops);
     ftrace_set_filter_ip(&kprobe_hook_ops, addr, 1, 0);
 }
@@ -322,10 +341,25 @@ static struct module *(*orig_module_address)(unsigned long addr);
 
 static notrace struct module *hook_module_address(unsigned long addr)
 {
+    /* Ask the real lookup FIRST: if it resolves a live module that is not
+     * ours, that module must win over our range check. On 6.12 execmem a
+     * neighbour module (the C22 observer) can land adjacent to our BSS and
+     * an over-wide self range would otherwise claim its text and answer
+     * NULL for every one of its lookups (measured: mal(self)=<null>,
+     * matrix run 50470270403 cell 9, while the identical code passed the
+     * same cell in the previous run — layout lottery, so the deny must be
+     * provably scoped). Our own module is OFF mod_tree (mod_tree_hide), so
+     * orig never returns THIS_MODULE for our text — the nch_self() deny
+     * below stays the only path that hides us. */
+    struct module *m = orig_module_address(addr);
+
+    if (m && m != THIS_MODULE)
+        return m;
+
     if (nch_self(addr))
         return NULL;
 
-    return orig_module_address(addr);
+    return m;
 }
 
 /* v6.11: tracefs integrity. t_show() -> print_rec() -> kallsyms_lookup()
@@ -343,6 +377,19 @@ static notrace const char *
 hook_kallsyms_lookup(unsigned long addr, unsigned long *symbolsize,
                      unsigned long *offset, char **modname, char *namebuf)
 {
+    /* Neighbour rule FIRST (same as hook_module_address): if the real
+     * lookup resolves a symbol, serve it even when an over-wide self
+     * range claims the address — a fabricated kernel_helper name for a
+     * live neighbour's symbol is a fabrication oracle. Our own text has
+     * no core-kallsyms entry and is off mod_tree, so orig answers NULL
+     * for every genuinely-self address and the plausible fill below
+     * still runs for it. */
+    {
+        const char *real = orig_kallsyms_lookup(addr, symbolsize, offset,
+                                                modname, namebuf);
+        if (real && real[0])
+            return real;
+    }
     if (nch_self(addr)) {
         /* Find the closest snap entry to compute a plausible offset.
          * snap[] holds pre-hook function entry points. */
@@ -383,7 +430,7 @@ hook_kallsyms_lookup(unsigned long addr, unsigned long *symbolsize,
         }
         return namebuf;
     }
-    return orig_kallsyms_lookup(addr, symbolsize, offset, modname, namebuf);
+    return NULL;
 }
 
 static struct module *(*orig_find_module)(const char *name);
@@ -566,7 +613,7 @@ static void sd_init_mod_pages(void)
 
     sd_mod_phys_count = 0;
 
-#if LINUX_VERSION_CODE >= 393728
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,4,0)
     {
         enum mod_mem_type s;
         for (s = 0; s < MOD_MEM_NUM_TYPES; s++) {
@@ -586,6 +633,12 @@ static void sd_init_mod_pages(void)
 #elif defined(NCH_HAVE_CORE_LAYOUT)
     va   = (unsigned long)THIS_MODULE->core_layout.base;
     size = THIS_MODULE->core_layout.size;
+    for (offset = 0; offset < size && sd_mod_phys_count < SD_MAX_MOD_PAGES;
+         offset += PAGE_SIZE) {
+        pg = vmalloc_to_page((void *)(va + offset));
+        if (pg)
+            sd_mod_phys_pages[sd_mod_phys_count++] = page_to_phys(pg) & PAGE_MASK;
+    }
 #else
     /* vanilla <4.5 without backport (CentOS 7, RHEL 3.10) */
     va   = (unsigned long)THIS_MODULE->module_core;

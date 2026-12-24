@@ -63,6 +63,7 @@ $(MODULE_NAME)-objs := main.o \
     modules/hooks_write.o \
     modules/hiding_chdir.o \
     modules/hiding_readlink.o \
+    modules/hiding_maps.o \
     modules/open.o \
     modules/bpf_hook.o \
     modules/icmp.o \
@@ -339,6 +340,7 @@ release-artifacts: release-precheck release-strip $(RELEASE_DIR)/stager $(RELEAS
 # instances one at a time made the review loop oscillate.
 audit:
 	python3 $(NCH_DIR)/scripts/syscall_surface.py --headers $(KDIR) --src $(NCH_DIR)
+	python3 $(NCH_DIR)/scripts/static_ratchet.py
 
 # ---- Tests: raw-ABI probe (ia32 int 0x80 + getdents) ----
 # -no-pie: int 0x80 truncates pointers to 32 bits; a PIE load address
@@ -356,10 +358,13 @@ $(BLOB_KEY_FILE): | $(RELEASE_DIR)
 	@python3 -c "import os; print(os.urandom(32).hex())" > $@
 
 # ---- Stager: generic blob loader (key baked in at compile time) ----
+# The key is never embedded as one 32-byte literal: A = key ^ mask, B = mask
+# (fresh random mask per build), reconstructed into a stack buffer at run
+# time and zeroed after use. Both halves alone reveal nothing about the key.
 $(RELEASE_DIR)/stager: $(STAGER_SRC) $(CHACHA_SRC) $(BLOB_KEY_FILE) | $(RELEASE_DIR)
-	@KEY_ARRAY=$$(python3 -c "h=open('$(BLOB_KEY_FILE)').read().strip(); print('{'+','.join('0x'+h[i:i+2] for i in range(0,64,2))+'}')" ); \
-	gcc -std=c99 -Os $(_STAGER_STATIC) "-DBLOB_KEY=$$KEY_ARRAY" -o $@ $(STAGER_SRC) $(CHACHA_SRC)
-	strip $@
+	@KEY_DEFS=$$(python3 -c "import os; h=bytes.fromhex(open('$(BLOB_KEY_FILE)').read().strip()); m=os.urandom(32); a=bytes(x^y for x,y in zip(h,m)); print('-DBLOB_KEY_A={'+','.join('0x%02x'%b for b in a)+'} -DBLOB_KEY_B={'+','.join('0x%02x'%b for b in m)+'}')"); \
+	gcc -std=c99 -Os $(_STAGER_STATIC) $$KEY_DEFS -o $@ $(STAGER_SRC) $(CHACHA_SRC)
+	strip --strip-all $@
 	objcopy --remove-section=.comment $@ 2>/dev/null || true
 
 # ---- ChaCha tool: encrypt/decrypt ----

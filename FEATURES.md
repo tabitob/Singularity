@@ -1,8 +1,8 @@
 # Fitur net_core_helper — status verifikasi
 
-Legenda bukti: **B** = sel battery (`test/matrix/battery.sh`, log r45), **P** = `test/matrix/6.8/feature-proofs-*.log` (r46 = `feature-proofs-v9.19-r46-all10.log`), **C** = `feature-coverage-*.log`, **H** = probe manual (dicatat di `TODO.md`).
+Legenda bukti: **B** = sel battery (`test/matrix/battery.sh`, log r58 di `test/matrix/logs/`), **P** = `test/matrix/6.8/feature-proofs-*.log` (terbaru = `feature-proofs-v9.19-r46-all10.log`), **C** = `feature-coverage-*.log`, **H** = probe manual (dicatat di `HISTORY.md`).
 
-Run terakhir (VM 112, kernel 6.8.0-147-generic): unarmed **43 pass / 0 fail / 3 skip**; armed (setelah initrd inject) **44 pass / 1 fail / 4 skip** — 1 fail itu pre-flight "kcore absent", yaitu modul bekerja.
+Run terakhir (r58, kernel 6.8.0-147-generic): battery **42 pass / 0 fail / 6 skip** (`test/matrix/logs/battery-6.8-r58.log`); matriks 4-kernel r58 hijau, 8-cell armed run 50736982326 hijau (`TODO.md:32`).
 
 ## 1. Proven — fitur bekerja, ada bukti armed-VM
 
@@ -33,6 +33,8 @@ Run terakhir (VM 112, kernel 6.8.0-147-generic): unarmed **43 pass / 0 fail / 3 
 | initrd: stat size/ino/ctime(ns)/dev dipalsukan ke baseline | hiding_stat.c + boot_camouflage.c | B C15 (armed r45) | setelah payload di-inject |
 | sha256 initrd = digest baseline (FIM lihat hash lama) | hiding_stat.c | B C15 | |
 | ia32 stat64/fstat64 ikut dipalsukan | hiding_stat.c | B C15 | |
+| ia32 write hash substitution (sha256sum 32-bit via int 0x80) | boot_camouflage.c + hooks_write.c | B C20-ia32 (P r34) | digest salah → baseline; comm sha256sum + token initrd |
+| ia32 `fanotify_mark` deny (dfd=edi, pathname=ebp — SPLIT_ARG64) | open.c | B C6c-ia32 (P r35) | ENOENT path tersembunyi (armed, selalu — battery meng-arming lewat C2); EFAULT/EBADF = mapping salah; sysprobe fanotify32 |
 | `renameat`/`openat2` write-gate/`faccessat2` errno konsisten | open.c | B C15 (C21) | 2 / 2 / 2 |
 | Hidden PID tak muncul di enumerasi proses | hidden_pids.c | P r40 + C | ps 0 row sementara `/proc` tetap 134–135 pid nyata |
 | Beacon kthread hidden + nama tak ada di kallsyms | beacon.c | P r38 | call-home terbukti: `id` → `uid=0` |
@@ -82,5 +84,4 @@ Run terakhir (VM 112, kernel 6.8.0-147-generic): unarmed **43 pass / 0 fail / 3 
 | Teruji tapi terhalang environment lab | 1 |
 | Belum teruji langsung (alasan jelas) | 0 |
 | Sel battery | 26 sel (C1–C26, sebagian multi-assertion) |
-| Run armed (r48, inode-accounting build) | 43 pass, 0 fail, 3 skip |
-| Run armed | 44 pass, 1 fail (pre-flight kcore), 4 skip |
+| Run armed (r58, 6.8) | 42 pass, 0 fail, 6 skip (`battery-6.8-r58.log`) |

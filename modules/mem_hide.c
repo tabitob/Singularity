@@ -33,10 +33,21 @@ hooked_module_address_lookup(unsigned long addr, unsigned long *size,
                              unsigned long *offset, char **modname,
                              const unsigned char **modbuildid, char *namebuf)
 {
+    const char *r = orig_module_address_lookup(addr, size, offset, modname,
+                                               modbuildid, namebuf);
+    /* v8.13 (C22, run 50572967215 cell 9): deny only when the real
+     * lookup ALSO misses. A blind nch_self() deny turned a latch-tree
+     * miss for an unrelated neighbour module into our NULL — the
+     * observer's own text could no longer resolve and C22 flagged
+     * mal(self)=<null or missing>. Fail-open through orig first; our
+     * range is still hidden whenever the tree lookup works (the
+     * normal case), and a tree-shape-dependent miss can no longer
+     * break unrelated modules' lookups. */
+    if (r)
+        return r;
     if (nch_self(addr))
         return NULL;
-    return orig_module_address_lookup(addr, size, offset, modname,
-                                      modbuildid, namebuf);
+    return r;
 }
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4,17,0)
