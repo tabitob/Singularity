@@ -1881,6 +1881,44 @@ else
 fi
 rm -f "/tmp/.cache_helper_fdlink_$$_$_NCH_NS" "/tmp/mapstest_control_$$" /tmp/fdlink_probe.out 2>/dev/null
 
+echo "=== C48: symlink target to blocked proc secret filtered (hiding_readlink.c vfs_readlink) ==="
+# Red leg: a control symlink resolves to a benign target. Blue leg: a
+# symlink whose target is a blocked proc secret (/proc/vmallocinfo) must not
+# reveal the target through readlink while armed; the same check runs on
+# the ftrace post-filter and the <4.17 kretprobe path.
+_c48_h="/tmp/nch_link_hidden_$$_$_NCH_NS"
+_c48_c="/tmp/nch_link_control_$$_$_NCH_NS"
+rm -f "$_c48_h" "$_c48_c" 2>/dev/null
+ln -s /proc/vmallocinfo "$_c48_h" 2>/dev/null || true
+ln -s /etc/hostname "$_c48_c" 2>/dev/null || true
+python3 - "$_c48_h" "$_c48_c" <<'PYEOF' > /tmp/c48_link.out 2>&1
+import os, sys
+h, c = sys.argv[1], sys.argv[2]
+def rl(p):
+    try:
+        return "OK:" + os.readlink(p)
+    except OSError as e:
+        return "ERR:%d" % e.errno
+print("H", rl(h))
+print("C", rl(c))
+PYEOF
+if grep -q Traceback /tmp/c48_link.out 2>/dev/null; then
+    bad "C48 symlink probe python failed ($(head -1 /tmp/c48_link.out))"
+else
+    _c48h=$(grep '^H ' /tmp/c48_link.out | cut -d' ' -f2-)
+    _c48c=$(grep '^C ' /tmp/c48_link.out | cut -d' ' -f2-)
+    if [ "$_c48c" = "OK:/etc/hostname" ]; then
+        if [ "$_c48h" = "ERR:2" ]; then
+            ok "symlink target to /proc/vmallocinfo returns ENOENT, control resolved"
+        else
+            bad "symlink target leaked: $_c48h"
+        fi
+    else
+        bad "symlink control wrong ($_c48c) — probe broken"
+    fi
+fi
+rm -f "$_c48_h" "$_c48_c" /tmp/c48_link.out 2>/dev/null
+
 echo "=== C37: /proc/<pid>/fdinfo/<fd> hides hidden-target fds (seq_fdinfo_open) ==="
 # loop15 F-1..F-4 + loop20 F-4 (af704d6): a hidden-named file's fd must not
 # leak its ino:/pos: lines to ANOTHER process reading /proc/<pid>/fdinfo/<fd>
