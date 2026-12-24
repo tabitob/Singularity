@@ -28,7 +28,7 @@ Singularity is a sophisticated rootkit that operates at the kernel level, provid
 - **Remote Access**: ChaCha20-encrypted ICMP-triggered reverse shell with automatic hiding
 - **Anti-Detection**: Evade eBPF-based runtime security tools (Falco, Tracee), bypass Linux Kernel Runtime Guard (LKRG), and prevent io_uring bypass attempts
 - **Audit Evasion**: Drop audit messages for hidden processes at netlink level with statistics tracking and socket inode filtering
-- **Memory Forensics Evasion**: Block LiME and AVML acquisition (kernel >= 4.17; < 4.17 has no physical-dump zeroing); zero module pages and hidden task_structs in physical dumps; filter /proc/kcore, /proc/kallsyms, /proc/vmallocinfo
+- **Memory Forensics Evasion**: Block LiME and AVML acquisition paths and filter /proc/kcore, /proc/kallsyms, /proc/vmallocinfo (kernel >= 4.17; < 4.17 has no physical-dump zeroing); a raw physical-RAM dump of a live armed kernel still contains module text/rodata and hidden task_structs (structural residual)
 - **Cgroup Filtering**: Filter hidden PIDs from cgroup.procs
 - **Syslog Evasion**: Hook do_syslog to filter klogctl() kernel ring buffer access
 - **Debugfs Evasion**: Filter output of tools like debugfs that read raw block devices
@@ -419,7 +419,7 @@ Hidden processes and connections generate zero events visible to eBPF security t
 
 **Disk Forensics**: debugfs, e2fsck (output filtered via write hook)
 
-**Memory Forensics**: LiME (physical pages zeroed via `copy_mc_to_kernel` kprobe on kernels >= 4.17; on 3.10/4.4 the kprobe backend installs no RAM-walk hooks, so a physical dump sees module text), AVML (blocked at /proc/kcore read); Volatility `linux.hidden_modules` may still find the module (mod_tree removal is untested — see OPERATOR)
+**Memory Forensics**: LiME (physical pages zeroed via `copy_mc_to_kernel` kprobe on kernels >= 4.17; on 3.10/4.4 the kprobe backend installs no RAM-walk hooks, so a physical dump sees module text), AVML (blocked at /proc/kcore read); Volatility `linux.hidden_modules` has not been run in CI — `mod_tree` removal is active on kernels >= 4.4 with CONFIG_MODULES_TREE_LOOKUP (C22 observer scan; 3.10 is list-only)
 
 **Network**: netstat, ss, lsof, tcpdump, wireshark, conntrack, nload, iftop, /proc/net/*
 
