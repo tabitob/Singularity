@@ -1889,13 +1889,10 @@ echo "=== C48: symlink target to blocked proc secret filtered (hiding_readlink.c
 _c48_h="/tmp/nch_link_hidden_$$_$_NCH_NS"
 _c48_c="/tmp/nch_link_control_$$_$_NCH_NS"
 _c48_t="/tmp/nch_link_target_$$_$_NCH_NS"
-_c48_secret=""
-for _c48_cand in /proc/vmallocinfo /proc/kcore; do
-    [ -e "$_c48_cand" ] && _c48_secret="$_c48_cand" && break
-done
+_c48_secret="/proc/vmallocinfo"
 rm -f "$_c48_h" "$_c48_c" "$_c48_t" 2>/dev/null
 : > "$_c48_t" 2>/dev/null
-[ -n "$_c48_secret" ] && ln -s "$_c48_secret" "$_c48_h" 2>/dev/null || true
+ln -s "$_c48_secret" "$_c48_h" 2>/dev/null || true
 ln -s "$_c48_t" "$_c48_c" 2>/dev/null || true
 python3 - "$_c48_h" "$_c48_c" <<'PYEOF' > /tmp/c48_link.out 2>&1
 import os, sys
@@ -1924,6 +1921,71 @@ else
     fi
 fi
 rm -f "$_c48_h" "$_c48_c" "$_c48_t" /tmp/c48_link.out 2>/dev/null
+
+echo "=== C49: /proc/loadavg + ns_last_pid hide hidden tasks (clear_taint_dmesg.c) ==="
+# Red leg: a visible control child must increase /proc/loadavg total threads
+# and become /proc/sys/kernel/ns_last_pid. Blue leg: hidden (.cache_* comm)
+# children must not increase the reported total, and the hidden PID must not
+# leak as ns_last_pid or the last loadavg field.
+if command -v python3 >/dev/null 2>&1; then
+    python3 - <<'PYEOF' > /tmp/c49.out 2>&1
+import ctypes, os, time
+libc = ctypes.CDLL(None, use_errno=True)
+def loadavg():
+    p = open("/proc/loadavg").read().split()
+    run, total = p[3].split("/")
+    return int(run), int(total), int(p[4])
+def lastpid():
+    return int(open("/proc/sys/kernel/ns_last_pid").read().strip())
+def spawn(visible, name=None):
+    pid = os.fork()
+    if pid == 0:
+        if not visible and name:
+            libc.prctl(15, name, 0, 0, 0)
+        time.sleep(3)
+        os._exit(0)
+    return pid
+_, base_total, _ = loadavg()
+ctl = spawn(True)
+time.sleep(0.25)
+_, ctl_total, ctl_last = loadavg()
+ns_ctl = lastpid()
+kids = []
+for _ in range(4):
+    kids.append(spawn(False, b".cache_loadavgprobe"))
+time.sleep(0.35)
+_, hid_total, hid_last = loadavg()
+ns_hid = lastpid()
+print("RED_TOTAL %d %d" % (base_total, ctl_total))
+print("RED_LAST %d %d" % (ctl, ns_ctl))
+print("BLUE_TOTAL %d %d" % (ctl_total, hid_total))
+print("BLUE_LAST %d %d %d" % (max(kids), hid_last, ns_hid))
+for p in [ctl] + kids:
+    try:
+        os.waitpid(p, 0)
+    except OSError:
+        pass
+PYEOF
+    if grep -q Traceback /tmp/c49.out 2>/dev/null; then
+        bad "C49 probe python failed ($(head -1 /tmp/c49.out))"
+    else
+        _c49_red=$(awk '/^RED_TOTAL/{if($3>$2)print "ok"} /^RED_LAST/{if($2==$3)print "ok"}' /tmp/c49.out | wc -l)
+        _c49_blue=$(awk '/^BLUE_TOTAL/{if($3-$2<=1)print "ok"} /^BLUE_LAST/{if($3!=$2 && $4!=$2)print "ok"}' /tmp/c49.out | wc -l)
+        if [ "$_c49_red" -eq 2 ]; then
+            ok "C49 red leg: visible child counted in loadavg and ns_last_pid"
+        else
+            bad "C49 red leg failed ($(tr '\n' ' ' < /tmp/c49.out))"
+        fi
+        if [ "$_c49_blue" -eq 2 ]; then
+            ok "C49 blue leg: hidden children excluded from loadavg and ns_last_pid"
+        else
+            bad "C49 blue leg failed ($(tr '\n' ' ' < /tmp/c49.out))"
+        fi
+    fi
+    rm -f /tmp/c49.out 2>/dev/null
+else
+    bad "C49 not exercised: python3 missing"
+fi
 
 echo "=== C37: /proc/<pid>/fdinfo/<fd> hides hidden-target fds (seq_fdinfo_open) ==="
 # loop15 F-1..F-4 + loop20 F-4 (af704d6): a hidden-named file's fd must not
