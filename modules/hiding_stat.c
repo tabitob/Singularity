@@ -376,9 +376,12 @@ notrace bool should_hide_path_kern(const char *kpath)
     }
 
     {
+        /* A dirfd-relative name has no '/': treat the whole string as the
+         * basename, same as hide_path_str(). */
         const char *bname = strrchr(kpath, '/');
-        if (!nch_unlock_cached_state() && bname && bname[1] == '.' &&
-            strncmp(bname + 2, "cache_", 6) == 0) {
+        bname = bname ? bname + 1 : kpath;
+        if (!nch_unlock_cached_state() && bname[0] == '.' &&
+            strncmp(bname + 1, "cache_", 6) == 0) {
             if (clean)
                 __putname(clean);
             return true;
