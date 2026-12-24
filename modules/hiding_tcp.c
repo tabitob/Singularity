@@ -963,6 +963,7 @@ notrace int nch_hidden_tcp_sock_count(void)
     if (!h)
         return 0;
     rcu_read_lock();
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,5,0)
     if (h->ehash) {
         for (i = 0; i <= h->ehash_mask; i++) {
             struct sock *sk;
@@ -973,7 +974,6 @@ notrace int nch_hidden_tcp_sock_count(void)
             }
         }
     }
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,5,0)
     if (h->lhash2) {
         for (i = 0; i <= h->lhash2_mask; i++) {
             struct sock *sk;
