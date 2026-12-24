@@ -73,7 +73,7 @@ test, not deleting the gate.
   added to the 8-cell matrix (build cost/flake), so the gap stays tracked.
 
 ## Audit follow-ups deferred (2026-12-21)
-- `/proc/loadavg` and `/proc/sys/kernel/ns_last_pid` filtering: still deferred; recomputing loadavg thread/running counts and last_pid semantics requires kernel-side sequence/state semantics, so we do not fake them.
+- `/proc/loadavg` and `/proc/sys/kernel/ns_last_pid` filtering: **closed** (C49, 66cb4d3) — hidden live tasks are subtracted from loadavg total, and hidden PIDs are replaced by the nearest visible PID in both loadavg last_pid and ns_last_pid.
 - Path/read/fstat hot-path optimizations: naive token skip is unsafe due to symlink aliases; needs armed-VM verification.
 - Remaining path edge-case battery coverage (`O_PATH`, `RENAME_EXCHANGE`, `linkat`/dirfd, mount family variants) is deferred; fsnotify/chdir (C43/C44), D-Bus `<4.17` (C45), statfs `f_ffree` (C46), conntrack count reconciliation (C27), expanded PID-oracle matrix (C42), and ia32 `lstat`/`lstat64` (C6b) are now CI-covered.
 - D-Bus `systemctl` service-name filtering on `>=4.17`: **closed** (2c0a0db) — a manually registered kretprobe on `__x64_sys_recvmsg` now runs on the ftrace tier, dereferencing `regs->di` as the syscall `pt_regs`; C45 runs on every kernel.
