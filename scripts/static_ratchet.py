@@ -492,7 +492,7 @@ def main():
         "C14", "C15", "C16", "C17", "C18", "C19", "C22", "C23", "C23-ia32",
         "C24", "C25", "C26", "C27", "C28", "C29", "C30", "C31", "C31b",
         "C32", "C33", "C34", "C35", "C36", "C37", "C38", "C39", "C40",
-        "C41", "C42", "C43", "C44", "C45", "C46", "C48", "C49",
+        "C41", "C42", "C43", "C44", "C45", "C46", "C48", "C49", "C50",
     }
     found_cases = set(re.findall(r'^\s*echo "=== (C[^":]+):', batt, re.M))
     check(
@@ -579,7 +579,7 @@ def main():
         "hiding_readlink": ("C13e,C48", "vfs_readlink fd-target + proc-secret target filter"),
         "hiding_stat": ("C7,C15,C17", "stat/statx camouflage + unlock window"),
         "hiding_tcp": ("C13,C13b,C13c,C27,C32,C33,C34,C35,C36,C41,C45", "proc/net + sock_diag + conntrack + D-Bus"),
-        "hooks_write": ("C15,C20", "write-hash substitution + write gates"),
+        "hooks_write": ("C15,C20,C50", "write-hash substitution + write gates"),
         "icmp": ("C8,C40,C41", "ICMP trigger + relay"),
         "icmp_chacha": ("C8", "encrypted trigger relay (C8 exercises the decrypt path)"),
         "mem_hide": ("C22,C39", "observer load/unload cycles exercise module text lookup"),
@@ -587,7 +587,7 @@ def main():
         "selfdefense": ("C22,C31,C31b,C39", "observer + kprobes-list + unload cycles"),
         "sysrq_hook": ("C26", "SysRq-T row filter"),
         "trace": ("C6b,C14,C24,C26,C29,C42", "tracepoint fork/exec/state lineage"),
-        "boot_camouflage": ("C15,C20", "initrd stat + write hash camouflage"),
+        "boot_camouflage": ("C15,C20,C50", "initrd stat + write hash camouflage"),
         "audit": ("C24", "audit record suppression"),
         "bpf_hook": ("C25,C29", "BPF BTF idr + map key filter"),
         "hidden_pids": ("C24,C26,C42,C49", "pid arrays feed audit/sysrq/pid probes"),

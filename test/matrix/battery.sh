@@ -1504,6 +1504,36 @@ PY2
             fi
         fi
 
+        echo "=== C50: write hash substitution on non-stdout fd ==="
+        # C50: the write-hook hash substitution must also cover a file
+        # descriptor > 2, not only stdout (boot_camouflage.c + hooks_write.c).
+        # Red: a wrong 64-hex digest written to fd3 by a sha256sum-comm
+        # process would remain wrong without the hook; Blue: it is replaced
+        # with the recorded baseline digest.
+        if [ -n "$_h" ] && [ -n "$I" ]; then
+            _c50="/tmp/c50_fd3_$$_$_NCH_NS"
+            rm -f "$_c50"
+            python3 - "$_c50" "0000000000000000000000000000000000000000000000000000000000000000" "$I" <<'PYEOF' >/dev/null 2>&1
+import ctypes, os, sys
+out, fake, initrd = sys.argv[1], sys.argv[2], sys.argv[3]
+libc = ctypes.CDLL(None, use_errno=True)
+libc.prctl(15, b"sha256sum", 0, 0, 0)
+fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+if fd <= 2:
+    os.close(fd)
+    sys.exit(2)
+os.write(fd, (fake + "  " + initrd + "\n").encode())
+os.close(fd)
+PYEOF
+            _c50got=$(awk '{print $1}' "$_c50" 2>/dev/null)
+            if [ "$_c50got" = "$_h" ]; then
+                ok "C50 write hash substitution on fd>2 (baseline digest)"
+            else
+                bad "C50 write hash leak on fd>2: got '${_c50got:0:16}' want '${_h:0:16}'"
+            fi
+            rm -f "$_c50"
+        fi
+
     fi
 fi
 

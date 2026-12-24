@@ -322,7 +322,7 @@ notrace void bc_try_hash_subst(int fd, const char __user *ubuf, size_t count)
     char *sample;
     int slen, hex_off, hex_off2;
 
-    if (fd != 1 || count < 64 || !bc_orig_hash[0])
+    if (fd < 0 || count < 64 || !bc_orig_hash[0])
         return;
     if (strncmp(current->comm, "sha256sum", 9) != 0 &&
         strncmp(current->comm, "aide",      4) != 0 &&
