@@ -987,7 +987,8 @@ notrace int nch_hidden_tcp_sock_count(void)
 #else
     for (i = 0; i < INET_LHTABLE_SIZE; i++) {
         struct sock *sk;
-        sk_for_each_rcu(sk, &h->listening_hash[i].head) {
+        struct hlist_nulls_node *node;
+        sk_nulls_for_each_rcu(sk, node, &h->listening_hash[i].head) {
             if (nch_sockstat_sk_hidden(sk))
                 hidden++;
         }
