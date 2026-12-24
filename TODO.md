@@ -101,9 +101,15 @@ exec/unlink existence oracle; fd/handle aliases; SELinux fake-enforce breadth (c
 
 ### C52 closed (2026-12-24)
 
-- `linkat(AT_EMPTY_PATH)` on a hidden fd: the branch now resolves the fd
-  inode (`fget` + `nch_hidden_ino_hit_verified`) before orig_linkat on x64,
-  and ia32 `linkat32` gained the missing newpath/newdfd checks.
+- `linkat(AT_EMPTY_PATH)` on a hidden fd: e620103 resolves the fd inode
+  (`fget` + `nch_hidden_ino_hit_verified`) before orig_linkat on x64, ia32
+  `linkat32` gained the missing newpath/newdfd checks, and 475357b added
+  the kprobe-tier leg (`nch_hidden_ino_fd_hidden`, sleep-free fdtable
+  lookup) for 3.10/4.4 where `sys_linkat` is a kprobe.
+- 69ead62 + a6ef4a2 close the dirfd-relative leak: a slash-less name is
+  treated as the basename in `should_hide_path_kern()` (kprobe tier) and
+  `hide_path_str()` (ftrace twin), so `.cache_*` stays hidden when
+  addressed via a held directory fd; 131d27a added the dirfd coverage.
 - Probe lesson: do the fd leg with a live `O_CREAT|O_WRONLY` fd on a new
   hidden name (create-class allowed while armed), not with an `O_PATH` fd
   captured in the unlock window; the unlock-cache timing made that probe
