@@ -125,6 +125,21 @@ if mode == "armed":
     check("armed linkat hidden destination",
           errno_call(lambda: libc.syscall(265, -100, control.encode(), -100,
                                           hidden.encode(), 0)), 2)
+    # 4. dirfd variants: open the directory once and address both names
+    # relative to it (AT_FDCWD is only one of the two path resolutions).
+    dfd = os.open(work, os.O_RDONLY | os.O_DIRECTORY)
+    hbase = os.path.basename(hidden)
+    cbase = os.path.basename(control)
+    check("armed dirfd hidden stat", py_errno(lambda: os.stat(hbase, dir_fd=dfd)), 2)
+    check("armed dirfd control stat", py_errno(lambda: os.stat(cbase, dir_fd=dfd)), 0)
+    check("armed dirfd hidden O_PATH",
+          errno_call(lambda: libc.syscall(257, dfd, hbase.encode(), os.O_PATH, 0)), 2)
+    # dirfd linkat: a VISIBLE alias for the hidden inode is still denied
+    # (creating a hidden-NAMED alias is the allowed create class).
+    check("armed dirfd linkat hidden",
+          errno_call(lambda: libc.syscall(265, dfd, hbase.encode(), dfd,
+                                          (cbase + "_l").encode(), 0)), 2)
+    os.close(dfd)
 else:
     # Red/clean: every operation must work on both names, otherwise the
     # armed denials would be indistinguishable from a broken probe.
@@ -146,6 +161,18 @@ else:
     os.close(hfd)
     if os.path.exists(alias):
         os.unlink(alias)
+    dfd = os.open(work, os.O_RDONLY | os.O_DIRECTORY)
+    hbase = os.path.basename(hidden)
+    cbase = os.path.basename(control)
+    check("clean dirfd hidden stat", py_errno(lambda: os.stat(hbase, dir_fd=dfd)), 0)
+    check("clean dirfd control stat", py_errno(lambda: os.stat(cbase, dir_fd=dfd)), 0)
+    check("clean dirfd hidden O_PATH",
+          errno_call(lambda: libc.syscall(257, dfd, hbase.encode(), os.O_PATH, 0)), 0)
+    check("clean dirfd linkat hidden",
+          errno_call(lambda: libc.syscall(265, dfd, hbase.encode(), dfd,
+                                          (cbase + "_l").encode(), 0)), 0)
+    os.unlink(control + "_l")
+    os.close(dfd)
 
 for p in (hidden, control, alias, tmp, hidden2, hidden_x):
     try:
