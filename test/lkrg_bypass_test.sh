@@ -156,6 +156,38 @@ check_probe_visible() {
     return 0
 }
 
+check_vector_reads() {
+    local label=$1 rv pv pv2
+    rv=$(timeout -k 2 5 python3 -c 'import os; fd=os.open("/proc/sys/lkrg/pint_validate", os.O_RDONLY); b=bytearray(16); n=os.readv(fd, [b]); print(bytes(b[:n]).decode().strip()); os.close(fd)' 2>/dev/null)
+    if [ "$rv" = "1" ]; then
+        ok "$label: readv serves pre-bypass value"
+    else
+        bad "$label: readv returned '${rv:-none}'"
+    fi
+    pv=$(timeout -k 2 5 python3 -c 'import os; fd=os.open("/proc/sys/lkrg/pint_validate", os.O_RDONLY); b=bytearray(16); n=os.preadv(fd, [b], 0); print(bytes(b[:n]).decode().strip()); os.close(fd)' 2>/dev/null)
+    if [ "$pv" = "1" ]; then
+        ok "$label: preadv serves pre-bypass value"
+    else
+        bad "$label: preadv returned '${pv:-none}'"
+    fi
+    pv2=$(timeout -k 2 5 python3 -c 'import ctypes, os
+class IOV(ctypes.Structure):
+    _fields_ = [("base", ctypes.c_void_p), ("len", ctypes.c_size_t)]
+libc = ctypes.CDLL(None, use_errno=True)
+libc.syscall.restype = ctypes.c_long
+fd = os.open("/proc/sys/lkrg/pint_validate", os.O_RDONLY)
+buf = ctypes.create_string_buffer(16)
+iov = IOV(ctypes.cast(buf, ctypes.c_void_p), 16)
+n = libc.syscall(327, fd, ctypes.byref(iov), 1, 0, 0, 0)
+print(buf.raw[:n].decode().strip() if n > 0 else "")
+os.close(fd)' 2>/dev/null)
+    if [ "$pv2" = "1" ]; then
+        ok "$label: preadv2 serves pre-bypass value"
+    else
+        bad "$label: preadv2 returned '${pv2:-none}'"
+    fi
+}
+
 check_lkrg_defaults() {
     local label=$1
     local kv pv cv uv umv
@@ -186,6 +218,7 @@ run_armed_checks() {
     ok "$label: LKRG remains loaded"
     check_probe_visible hidden "$label" || true
     check_lkrg_defaults "$label" || true
+    check_vector_reads "$label" || true
     pv=$(timeout -k 2 5 python3 -c 'import os; fd=os.open("/proc/sys/lkrg/pint_validate", os.O_RDONLY); print(os.pread(fd, 16, 0).decode().strip()); os.close(fd)' 2>/dev/null)
     if [ "$pv" = "1" ]; then
         ok "$label: pread64 on LKRG sysctl serves the pre-bypass value"
@@ -230,6 +263,7 @@ if [ "$MODE" = "red" ]; then
     fi
     check_probe_visible visible red || true
     check_lkrg_defaults red || true
+    check_vector_reads red || true
 elif [ "$MODE" = "after" ]; then
     if lkrg_present; then
         bad "after: LKRG already loaded before the after-arm leg"

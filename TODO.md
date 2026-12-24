@@ -74,7 +74,7 @@ test, not deleting the gate.
   and a manual LKRG integrity trigger does not panic the VM.
 
 ## Audit follow-ups deferred (2026-12-21)
-- LKRG CI + `/proc/sys/lkrg/*` read EOF: **closed** (`.github/workflows/lkrg-hosted.yml`, `test/lkrg_bypass_test.sh`) — 6.1 cell builds LKRG 1.0.1 in-guest; red leg proves LKRG enforce + visible probe, armed leg proves hidden probe + spoofed sysctl + manual trigger survival; fixed `lkrg_sysctl_fake_read` f_pos/short-read EOF so `cat` no longer loops.
+- LKRG CI + `/proc/sys/lkrg/*` read EOF: **closed** (`.github/workflows/lkrg-hosted.yml`, `test/lkrg_bypass_test.sh`) — 6.1 cell builds LKRG 1.0.1 in-guest; red leg proves LKRG enforce + visible probe, armed leg proves hidden probe + spoofed sysctl + manual trigger survival; fixed `lkrg_sysctl_fake_read` f_pos/short-read EOF so `cat` no longer loops, and `lkrg_sysctl_fake_iov` now serves readv/preadv/preadv2 plus ia32 variants with the same offset/EOF/short-read semantics (readv advances `f_pos`; preadv uses syscall offset; ia32 uses 8-byte compat iovec layout).
 - `/proc/loadavg` and `/proc/sys/kernel/ns_last_pid` filtering: **closed** (C49, 66cb4d3) — hidden live tasks are subtracted from loadavg total, and hidden PIDs are replaced by the nearest visible PID in both loadavg last_pid and ns_last_pid.
 - Path/read/fstat hot-path optimizations: naive token skip is unsafe due to symlink aliases; needs armed-VM verification.
 - Write-hook hash substitution on fd>2 for comm-gated hash tools (sha256sum/aide/tripwire/md5sum): **closed** (C50, 97c84dd) — taint/marker content filtering remains stdout/pipes by design.

@@ -669,8 +669,13 @@ def main():
         and "run_armed_checks armed" in lkrg_test
         and "run_armed_checks after" in lkrg_test
         and "os.pread" in lkrg_test
+        and "os.readv" in lkrg_test
+        and "os.preadv" in lkrg_test
+        and "syscall(327" in lkrg_test
         and "head -c 1" in lkrg_test
-        and "lkrg_sysctl_fake_read" in text("modules/clear_taint_dmesg.c"),
+        and "lkrg_sysctl_fake_read" in text("modules/clear_taint_dmesg.c")
+        and "lkrg_sysctl_fake_iov" in text("modules/clear_taint_dmesg.c")
+        and "lkrg_pos64(regs->si, regs->di)" in text("modules/clear_taint_dmesg.c"),
     )
 
     check(

@@ -48,7 +48,7 @@ Run terakhir (r58, kernel 6.8.0-147-generic): battery **42 pass / 0 fail / 6 ski
 | Zero-copy read tidak bocor (splice/sendfile/copy_file_range/tee) | open.c | P r33 | fd kcore diambil sebelum arm |
 | `truncate` ke file tersembunyi → ENOENT | hooks_write.c | H r22 | disapu manual lewat symlink kcore |
 | `setxattr`/`removexattr`/`utime`/`chmod` file tersembunyi ditolak | open.c + hooks_write.c | B C6c | errno persis |
-| LKRG coexistence: `kint_validate` 3 → 0, tanpa alert; `/proc/sys/lkrg/*` read/pread EOF benar | lkrg_bypass.c + clear_taint_dmesg.c | P r36, r40 + CI `lkrg-hosted` (6.1) | LKRG 1.0.1 di-build di guest; `test/lkrg_bypass_test.sh` red-vs-blue; fix `f_pos`/short-read EOF (dulu `cat` loop) |
+| LKRG coexistence: `kint_validate` 3 → 0, tanpa alert; `/proc/sys/lkrg/*` read/pread/readv/preadv/preadv2 EOF benar | lkrg_bypass.c + clear_taint_dmesg.c | P r36, r40 + CI `lkrg-hosted` (6.1) | LKRG 1.0.1 di-build di guest; `test/lkrg_bypass_test.sh` red-vs-blue; fix `f_pos`/short-read EOF + vector/ia32 iovec (dulu `cat` loop dan readv bocor 0) |
 | Persistence: modul dimuat dari initrd tanpa unit/systemd/cmdline | persist/install.sh | P r37 | kcore denied setelah reboot |
 | Boot camouflage: `/var/lib/.cache_hash` dibaca & jadi baseline stat | boot_camouflage.c | B C15 | lewat `bc_stat_hit()` |
 

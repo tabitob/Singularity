@@ -2173,6 +2173,67 @@ static notrace ssize_t lkrg_sysctl_fake_read(struct file *file,
     }
 }
 
+/* Vector read equivalent of lkrg_sysctl_fake_read(): serve the synthetic
+ * value across the iovec array with normal short-read/EOF semantics.
+ * compat selects the 8-byte ia32 {u32 base, u32 len} layout. */
+static notrace ssize_t lkrg_sysctl_fake_iov(struct file *file,
+                                            void __user *uiov,
+                                            unsigned long iovcnt,
+                                            loff_t off, bool compat)
+{
+    const char *nm;
+    char fake[16];
+    int fl;
+    size_t done = 0, remaining;
+    unsigned long i, limit;
+
+    if (!uiov || !iovcnt)
+        return -1;
+    if (!lkrg_sysctl_fake_name(file, &nm))
+        return -1;
+    fl = lkrg_sysctl_plausible(nm, fake, sizeof(fake));
+    if (fl <= 0)
+        return -1;
+    if (off < 0 || (size_t)off >= (size_t)fl)
+        return 0;
+    remaining = (size_t)fl - (size_t)off;
+    limit = iovcnt > 1024 ? 1024 : iovcnt;
+    for (i = 0; i < limit && remaining; i++) {
+        void __user *base = NULL;
+        size_t len = 0, n;
+
+        if (compat) {
+            u32 cbase = 0, clen = 0;
+            char __user *slot = (char __user *)uiov + i * 8;
+            if (copy_from_user(&cbase, slot, 4) ||
+                copy_from_user(&clen, slot + 4, 4))
+                return -EFAULT;
+            base = (void __user *)(unsigned long)cbase;
+            len = clen;
+        } else {
+            struct iovec kv;
+            if (copy_from_user(&kv, (struct iovec __user *)uiov + i,
+                               sizeof(kv)))
+                return -EFAULT;
+            base = kv.iov_base;
+            len = kv.iov_len;
+        }
+        if (!base || !len)
+            continue;
+        n = len < remaining ? len : remaining;
+        if (copy_to_user(base, fake + (size_t)off + done, n))
+            return -EFAULT;
+        done += n;
+        remaining -= n;
+    }
+    return (ssize_t)done;
+}
+
+static notrace loff_t lkrg_pos64(u64 lo, u64 hi)
+{
+    return (loff_t)((lo & 0xffffffffULL) | ((hi & 0xffffffffULL) << 32));
+}
+
 static notrace asmlinkage ssize_t hook_read(const struct pt_regs *regs) {
     struct file *file;
     const char *filename;
@@ -2939,6 +3000,15 @@ static notrace noinline asmlinkage ssize_t hook_preadv(const struct pt_regs *reg
         return -ENOENT;
     }
 
+    {
+        ssize_t lf = lkrg_sysctl_fake_iov(file, iov, regs->dx,
+                                          lkrg_pos64(regs->r10, regs->r8), false);
+        if (lf != -1) {
+            fput(file);
+            return lf;
+        }
+    }
+
     if (should_blank_tracefs()) {
         if (is_enabled_functions_file(file) || is_touched_functions_file(file)) {
             fput(file);
@@ -2987,6 +3057,15 @@ static notrace noinline asmlinkage ssize_t hook_preadv2(const struct pt_regs *re
     if (is_blocked_proc_file(file)) {
         fput(file);
         return -ENOENT;
+    }
+
+    {
+        ssize_t lf = lkrg_sysctl_fake_iov(file, iov, regs->dx,
+                                          lkrg_pos64(regs->r10, regs->r8), false);
+        if (lf != -1) {
+            fput(file);
+            return lf;
+        }
     }
 
     if (should_blank_tracefs()) {
@@ -3043,6 +3122,15 @@ static notrace noinline asmlinkage ssize_t hook_preadv_ia32(const struct pt_regs
         return -ENOENT;
     }
 
+    {
+        ssize_t lf = lkrg_sysctl_fake_iov(file, iov, regs->dx,
+                                          lkrg_pos64(regs->si, regs->di), true);
+        if (lf != -1) {
+            fput(file);
+            return lf;
+        }
+    }
+
     if (should_blank_tracefs()) {
         if (is_tracefs_list_file(file, "available_filter_functions") ||
             is_tracefs_list_file(file, "available_filter_functions_addrs")) {
@@ -3094,6 +3182,15 @@ static notrace noinline asmlinkage ssize_t hook_preadv2_ia32(const struct pt_reg
     if (is_blocked_proc_file(file)) {
         fput(file);
         return -ENOENT;
+    }
+
+    {
+        ssize_t lf = lkrg_sysctl_fake_iov(file, iov, regs->dx,
+                                          lkrg_pos64(regs->si, regs->di), true);
+        if (lf != -1) {
+            fput(file);
+            return lf;
+        }
     }
 
     if (should_blank_tracefs()) {
@@ -3150,6 +3247,17 @@ static notrace noinline asmlinkage ssize_t hook_readv(const struct pt_regs *regs
         return -ENOENT;
     }
 
+    {
+        ssize_t lf = lkrg_sysctl_fake_iov(file, iov, regs->dx, file->f_pos,
+                                          false);
+        if (lf != -1) {
+            if (lf > 0)
+                file->f_pos += lf;
+            fput(file);
+            return lf;
+        }
+    }
+
     if (should_blank_tracefs()) {
         if (is_tracefs_list_file(file, "available_filter_functions") ||
             is_tracefs_list_file(file, "available_filter_functions_addrs")) {
@@ -3202,6 +3310,17 @@ static notrace noinline asmlinkage ssize_t hook_readv_ia32(const struct pt_regs 
     if (is_blocked_proc_file(file)) {
         fput(file);
         return -ENOENT;
+    }
+
+    {
+        ssize_t lf = lkrg_sysctl_fake_iov(file, iov, regs->dx, file->f_pos,
+                                          true);
+        if (lf != -1) {
+            if (lf > 0)
+                file->f_pos += lf;
+            fput(file);
+            return lf;
+        }
     }
 
     if (should_blank_tracefs()) {
