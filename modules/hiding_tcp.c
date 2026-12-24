@@ -927,21 +927,23 @@ static notrace int hooked_ctnetlink_dump_table(struct sk_buff *skb,
  * so the port looks permanently occupied by something invisible. */
  static struct inet_hashinfo *nch_inet_hashinfo;
 
-static notrace struct inet_hashinfo *nch_get_tcp_hashinfo(void)
+static struct inet_hashinfo *nch_sockstat_hashinfo;
+
+static notrace struct inet_hashinfo *nch_get_sockstat_hashinfo(void)
 {
-    if (!nch_inet_hashinfo) {
-        nch_inet_hashinfo = (struct inet_hashinfo *)
+    if (!nch_sockstat_hashinfo) {
+        nch_sockstat_hashinfo = (struct inet_hashinfo *)
             resolve_sym("tcp_hashinfo");
-        if (!nch_inet_hashinfo)
-            nch_inet_hashinfo = (struct inet_hashinfo *)
+        if (!nch_sockstat_hashinfo)
+            nch_sockstat_hashinfo = (struct inet_hashinfo *)
                 resolve_sym("inet_hashinfo");
     }
-    return nch_inet_hashinfo;
+    return nch_sockstat_hashinfo;
 }
 
 notrace int nch_hidden_tcp_sock_count(void)
 {
-    struct inet_hashinfo *h = nch_get_tcp_hashinfo();
+    struct inet_hashinfo *h = nch_get_sockstat_hashinfo();
     int hidden = 0;
     unsigned int i;
 
@@ -989,7 +991,8 @@ static notrace bool nch_port_in_use(unsigned short port)
     int i;
 
     if (!nch_inet_hashinfo)
-        nch_inet_hashinfo = nch_get_tcp_hashinfo();
+        nch_inet_hashinfo = (struct inet_hashinfo *)
+            resolve_sym("inet_hashinfo");
     if (!nch_inet_hashinfo || !nch_inet_hashinfo->bhash)
         return false; /* can't verify — don't block */
 
