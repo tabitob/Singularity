@@ -95,9 +95,9 @@ static notrace long hooked_vfs_readlink(struct dentry *dentry,
     if (!buf)
         return ret; /* fail-open: buffer already filled */
 
-    copied = strncpy_from_user(buf, buffer, PATH_MAX - 1);
+    copied = strncpy_from_user(buf, buffer, min_t(long, ret, PATH_MAX - 1));
     if (copied >= 0) {
-        buf[PATH_MAX - 1] = '\0';
+        buf[copied] = '\0';
         if (should_hide_path_kern(buf) || nch_rl_proc_secret_target(buf) ||
             is_hidden_socket_link(buf)) {
             __putname(buf);
@@ -152,7 +152,8 @@ static int nch_rl_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
     buf = this_cpu_ptr(nch_rl_pcpu_buf);
     pagefault_disable();
     copied = strncpy_from_user(buf, d->buffer,
-                               min_t(long, d->bufsiz, NCH_RL_BUF - 1));
+                               min_t(long, min_t(long, ret, d->bufsiz),
+                                     NCH_RL_BUF - 1));
     pagefault_enable();
     if (copied <= 0)
         return 0;               /* fault: fail-open */
