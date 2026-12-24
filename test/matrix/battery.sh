@@ -1888,9 +1888,15 @@ echo "=== C48: symlink target to blocked proc secret filtered (hiding_readlink.c
 # the ftrace post-filter and the <4.17 kretprobe path.
 _c48_h="/tmp/nch_link_hidden_$$_$_NCH_NS"
 _c48_c="/tmp/nch_link_control_$$_$_NCH_NS"
-rm -f "$_c48_h" "$_c48_c" 2>/dev/null
-ln -s /proc/vmallocinfo "$_c48_h" 2>/dev/null || true
-ln -s /etc/hostname "$_c48_c" 2>/dev/null || true
+_c48_t="/tmp/nch_link_target_$$_$_NCH_NS"
+_c48_secret=""
+for _c48_cand in /proc/vmallocinfo /proc/kcore; do
+    [ -e "$_c48_cand" ] && _c48_secret="$_c48_cand" && break
+done
+rm -f "$_c48_h" "$_c48_c" "$_c48_t" 2>/dev/null
+: > "$_c48_t" 2>/dev/null
+[ -n "$_c48_secret" ] && ln -s "$_c48_secret" "$_c48_h" 2>/dev/null || true
+ln -s "$_c48_t" "$_c48_c" 2>/dev/null || true
 python3 - "$_c48_h" "$_c48_c" <<'PYEOF' > /tmp/c48_link.out 2>&1
 import os, sys
 h, c = sys.argv[1], sys.argv[2]
@@ -1907,17 +1913,17 @@ if grep -q Traceback /tmp/c48_link.out 2>/dev/null; then
 else
     _c48h=$(grep '^H ' /tmp/c48_link.out | cut -d' ' -f2-)
     _c48c=$(grep '^C ' /tmp/c48_link.out | cut -d' ' -f2-)
-    if [ "$_c48c" = "OK:/etc/hostname" ]; then
+    if [ -n "$_c48_secret" ] && [ "$_c48c" = "OK:$_c48_t" ]; then
         if [ "$_c48h" = "ERR:2" ]; then
-            ok "symlink target to /proc/vmallocinfo returns ENOENT, control resolved"
+            ok "symlink target to blocked proc secret returns ENOENT, control resolved"
         else
             bad "symlink target leaked: $_c48h"
         fi
     else
-        bad "symlink control wrong ($_c48c) — probe broken"
+        bad "symlink control wrong ($_c48c secret=${_c48_secret:-none}) — probe broken"
     fi
 fi
-rm -f "$_c48_h" "$_c48_c" /tmp/c48_link.out 2>/dev/null
+rm -f "$_c48_h" "$_c48_c" "$_c48_t" /tmp/c48_link.out 2>/dev/null
 
 echo "=== C37: /proc/<pid>/fdinfo/<fd> hides hidden-target fds (seq_fdinfo_open) ==="
 # loop15 F-1..F-4 + loop20 F-4 (af704d6): a hidden-named file's fd must not
