@@ -95,3 +95,14 @@ exec/unlink existence oracle; fd/handle aliases; SELinux fake-enforce breadth (c
   Accepted: narrowing it would break the boot/update path.
 - Zero-on-exit: armed in-place `rmmod` is denied by design (C38; `delete_module` returns ENOENT), and the supported removal is `uninstall.sh` + reboot, which discards RAM — so a `module_exit` scrub is not a production path and is not claimed. Unarmed/debug unload leaves module pages freed unzeroed by `free_module()` (structural residual).
 - Offline initrd hardening (cheap, not closure): stager blob key is split into XOR halves (A = key^mask, B = mask, fresh mask per build) and reconstructed into a stack buffer that is zeroed after use; `.cache_helper` comm name is runtime-decoded (XOR 0x5a) instead of a `.rodata` literal; stager is `strip --strip-all`. Initrd member names `.cache_helper`/`.cache_sysdata` remain by design (hidden_pids keys on the `.cache_` prefix). Offline disk forensics stays a structural residual — without the module there are no hooks.
+
+### C52 closed (2026-12-24)
+
+- `linkat(AT_EMPTY_PATH)` on a hidden fd: the branch now resolves the fd
+  inode (`fget` + `nch_hidden_ino_hit_verified`) before orig_linkat on x64,
+  and ia32 `linkat32` gained the missing newpath/newdfd checks.
+- Probe lesson: do the fd leg with a live `O_CREAT|O_WRONLY` fd on a new
+  hidden name (create-class allowed while armed), not with an `O_PATH` fd
+  captured in the unlock window; the unlock-cache timing made that probe
+  unreliable, and a `RENAME_EXCHANGE` on the real hidden path garbles
+  which inode the path names afterwards (use a disposable hidden name).

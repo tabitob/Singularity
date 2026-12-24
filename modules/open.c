@@ -36,6 +36,7 @@ static asmlinkage long (*orig_fstat)(const struct pt_regs *);
 static asmlinkage long (*orig_fstat32)(const struct pt_regs *);
 static notrace asmlinkage long hook_fstat(const struct pt_regs *regs);
 static notrace asmlinkage long hook_fstat32(const struct pt_regs *regs);
+static notrace bool nch_fd_inode_hidden(int fd);
 static asmlinkage long (*orig_execve)(const struct pt_regs *);
 static asmlinkage long (*orig_execveat)(const struct pt_regs *);
 
@@ -865,7 +866,11 @@ static notrace asmlinkage long hook_link32(const struct pt_regs *regs)
 
 static notrace asmlinkage long hook_linkat32(const struct pt_regs *regs)
 {
-    if (should_hide_path_at((int)regs->bx, (const char __user *)regs->cx) || should_hide_path_at((int)regs->dx, (const char __user *)regs->si))
+    /* ia32: dfd=ebx, path=ecx, newdfd=edx, newpath=esi, flags=edi. */
+    if (should_hide_path_at((int)regs->bx, (const char __user *)regs->cx) ||
+        should_hide_path_at((int)regs->dx, (const char __user *)regs->si) ||
+        nch_path_blocked((const char __user *)regs->si) ||
+        ((int)regs->di & AT_EMPTY_PATH && nch_fd_inode_hidden((int)regs->bx)))
         return -ENOENT;
     return orig_linkat32(regs);
 }
@@ -1091,11 +1096,30 @@ static notrace asmlinkage long hook_link(const struct pt_regs *regs)
     return orig_link(regs);
 }
 
+static notrace bool nch_fd_inode_hidden(int fd)
+{
+    struct file *f;
+    bool hidden = false;
+    f = fget(fd);
+    if (f) {
+        struct inode *inode = file_inode(f);
+        struct dentry *d = f->f_path.dentry;
+        if (d && d->d_name.name &&
+            nch_should_hide_name(d->d_name.name))
+            hidden = true;
+        if (inode && nch_hidden_ino_hit_verified(inode))
+            hidden = true;
+    }
+    if (f)
+        fput(f);
+    return hidden;
+}
 static notrace asmlinkage long hook_linkat(const struct pt_regs *regs)
 {
     if (should_hide_path_at((int)regs->di, (const char __user *)regs->si) ||
         should_hide_path_at((int)regs->dx, (const char __user *)regs->r10) ||
-        nch_path_blocked((const char __user *)regs->r10))
+        nch_path_blocked((const char __user *)regs->r10) ||
+        ((int)regs->r8 & AT_EMPTY_PATH && nch_fd_inode_hidden((int)regs->di)))
         return -ENOENT;
     return orig_linkat(regs);
 }
