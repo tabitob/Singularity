@@ -102,7 +102,7 @@ Hook backend is selected automatically at load time by `hook_helper.h` — no ma
 cd /dev/shm
 # This fork carries the v9.x changes; upstream MatheuZSecurity/Singularity
 # predates them and its setup.sh lacks the release gate.
-git clone https://github.com/ImJoke/Singularity.git Singularity
+git clone https://github.com/tabitob/Singularity.git Singularity
 cd Singularity
 # required: non-default C2 endpoint and a 32-byte TRIGGER_SECRET — the
 # release precheck refuses the shipped dev defaults (config.mk.example)
