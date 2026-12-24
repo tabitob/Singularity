@@ -398,12 +398,18 @@ if [ -x "$NCH_DIR/test/sysprobe" ]; then
         # ENOENT before the permission check is even reached. Both are the
         # expected phase values; anything else (EFAULT/EBADF) means the
         # ia32 register mapping is wrong.
+        # Armed is exact: the hook must deny with ENOENT. Unarmed the
+        # kernel decides on its own (ENOENT where an earlier layer already
+        # hides the name, EACCES where the 644 file is visible but not
+        # executable); anything else (EFAULT/EBADF) is a register-mapping
+        # bug, not a phase difference.
         if [ "$armed" = "1" ] || [ "$armed" = "2" ]; then
             [ "$r11" = "-2" ] && ok "ia32 execve(11) denies hidden probe (ENOENT)" \
                 || bad "ia32 execve(11) rc=$r11 (want -2: existence oracle)"
+        elif [ "$r11" = "-13" ] || [ "$r11" = "-2" ]; then
+            ok "ia32 execve(11) unarmed: no mapping fault (rc=$r11)"
         else
-            [ "$r11" = "-13" ] && ok "ia32 execve(11) unarmed: probe EACCES (file exists)" \
-                || bad "ia32 execve(11) rc=$r11 (want -13 unarmed)"
+            bad "ia32 execve(11) rc=$r11 (mapping fault unarmed)"
         fi
     else
         bad "ia32 stat(106/195/300) not exercised: cannot create $_ia32_probe"
