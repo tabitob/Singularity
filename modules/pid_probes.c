@@ -312,6 +312,17 @@ DEFINE_PID_HOOK(get_robust_list, regs->di)
 DEFINE_PID_HOOK(perf_event_open, regs->si)
 #endif
 
+static asmlinkage long (*orig_ioprio_set)(const struct pt_regs *);
+static notrace asmlinkage long hook_ioprio_set(const struct pt_regs *regs)
+{
+    if ((int)regs->di == NCH_IOPRIO_WHO_PROCESS &&
+        should_hide_probe((int)regs->si))
+        return -ESRCH;
+    if (!orig_ioprio_set)
+        return -ENOSYS;
+    return orig_ioprio_set(regs);
+}
+
 static asmlinkage long (*orig_ioprio_get)(const struct pt_regs *);
 static notrace asmlinkage long hook_ioprio_get(const struct pt_regs *regs)
 {
@@ -515,6 +526,17 @@ DEFINE_PID_HOOK_IA32_1(get_robust_list, regs->bx)
 DEFINE_PID_HOOK_IA32_1(perf_event_open, regs->cx)
 #endif
 
+static asmlinkage long (*orig_ioprio_set_ia32)(const struct pt_regs *);
+static notrace asmlinkage long hook_ioprio_set_ia32(const struct pt_regs *regs)
+{
+    if ((int)regs->bx == NCH_IOPRIO_WHO_PROCESS &&
+        should_hide_probe((int)regs->cx))
+        return -ESRCH;
+    if (!orig_ioprio_set_ia32)
+        return -ENOSYS;
+    return orig_ioprio_set_ia32(regs);
+}
+
 static asmlinkage long (*orig_ioprio_get_ia32)(const struct pt_regs *);
 static notrace asmlinkage long hook_ioprio_get_ia32(const struct pt_regs *regs)
 {
@@ -590,6 +612,7 @@ static struct ftrace_hook hooks[] = {
      * so __x64_sys_perf_event_open has no ftrace call site before 5.16. */
     HOOK("__x64_sys_perf_event_open",         hook_perf_event_open,         &orig_perf_event_open),
 #endif
+    HOOK("__x64_sys_ioprio_set",              hook_ioprio_set,              &orig_ioprio_set),
     HOOK("__x64_sys_ioprio_get",              hook_ioprio_get,              &orig_ioprio_get),
 
     HOOK("__ia32_sys_kill",                   hook_kill_ia32,               &orig_kill_ia32),
@@ -625,6 +648,7 @@ static struct ftrace_hook hooks[] = {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5,16,0)
     HOOK("__ia32_sys_perf_event_open",        hook_perf_event_open_ia32,    &orig_perf_event_open_ia32),
 #endif
+    HOOK("__ia32_sys_ioprio_set",             hook_ioprio_set_ia32,         &orig_ioprio_set_ia32),
     HOOK("__ia32_sys_ioprio_get",             hook_ioprio_get_ia32,         &orig_ioprio_get_ia32),
     HOOK("__ia32_compat_sys_ptrace",          hook_ptrace_compat_ia32,      &orig_ptrace_compat_ia32),
     HOOK("__ia32_compat_sys_get_robust_list", hook_get_robust_list_compat_ia32, &orig_get_robust_list_compat_ia32),
@@ -703,6 +727,14 @@ DEFINE_PID_KP_1(sched_getattr, regs->di)
 DEFINE_PID_KP_1(get_robust_list, regs->di)
 DEFINE_PID_KP_1(perf_event_open, regs->si)
 
+static notrace int hook_ioprio_set_kp(struct pt_regs *regs)
+{
+    if ((int)regs->di == NCH_IOPRIO_WHO_PROCESS &&
+        should_hide_probe((int)regs->si))
+        return -ESRCH;
+    return 0;
+}
+
 static notrace int hook_ioprio_get_kp(struct pt_regs *regs)
 {
     if ((int)regs->di == NCH_IOPRIO_WHO_PROCESS &&
@@ -769,6 +801,7 @@ static struct ftrace_hook hooks[] = {
     HOOK("sys_sched_getattr",              hook_sched_getattr_kp,             NULL),
     HOOK("sys_get_robust_list",            hook_get_robust_list_kp,           NULL),
     HOOK("sys_perf_event_open",            hook_perf_event_open_kp,           NULL),
+    HOOK("sys_ioprio_set",                 hook_ioprio_set_kp,                NULL),
     HOOK("sys_ioprio_get",                 hook_ioprio_get_kp,                NULL),
 };
 

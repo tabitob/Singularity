@@ -9,6 +9,7 @@
  *   sysprobe n2h32 <path>       ia32 syscall 341 -> handle bytes printed
  *   sysprobe obh32 <mfd>        ia32 syscall 342 -> rc (handle-open oracle)
  *   sysprobe fanotify32 <path>  ia32 syscall 339 -> rc (compat oracle probe)
+ *   sysprobe ioprio_set32 <pid> ia32 syscall 289 -> rc (ioprio oracle probe)
  *   sysprobe getdents78 <dir>   x64 syscall 78  -> names, one per line
  *   sysprobe getdents64 <dir>   x64 syscall 217 -> names, one per line
  *
@@ -275,7 +276,7 @@ int main(int argc, char **argv)
 {
     if (argc < 3) {
         fprintf(stderr,
-                "usage: %s oldstat|oldlstat|stat64|lstat64|fstat64|getdents78|getdents64|fanotify32|fsconfig32|move_mount32|write32|n2h32|obh32 <arg>\n",
+                "usage: %s oldstat|oldlstat|stat64|lstat64|fstat64|getdents78|getdents64|fanotify32|fsconfig32|move_mount32|write32|n2h32|obh32|ioprio_set32 <arg>\n",
                 argv[0]);
         return 2;
     }
@@ -361,6 +362,11 @@ int main(int argc, char **argv)
         }
         dump_dirents(fd, strcmp(argv[1], "getdents64") == 0);
         close(fd);
+        return 0;
+    }
+    if (strcmp(argv[1], "ioprio_set32") == 0 && argc >= 3) {
+        long rc = i32_3(289, 1, atoi(argv[2]), 0);
+        printf("%ld\n", rc);
         return 0;
     }
     if (strcmp(argv[1], "fanotify32") == 0) {
