@@ -2457,6 +2457,15 @@ PYLP
         sleep 0.2
     done
     _lport=$(sed -n 's/^\([0-9]*\):.*/\1/p' /tmp/obs_lport 2>/dev/null)
+    # Deterministic partial-page fixture: a hidden task_struct spans page
+    # boundaries, so some pages carry a registered partial range. PR_SET_NAME
+    # to .cache_* triggers hidden_pids + sd_register_hidden_task while armed.
+    _hf_pids=""
+    for _hf_i in 1 2 3 4; do
+        python3 -c 'import ctypes,time; ctypes.CDLL(None).prctl(15,b".cache_obsfix",0,0,0); time.sleep(120)' >/dev/null 2>&1 &
+        _hf_pids="$_hf_pids $!"
+    done
+    sleep 0.3
     _sdrc=0; sudo -n insmod "$_OBS" lime_scan=1 "lime_port=${_lport:-0}" >/dev/null 2>&1 || _sdrc=$?
     if [ "$_sdrc" -eq 0 ]; then
         _sdw=0
@@ -2467,6 +2476,8 @@ PYLP
     fi
     _sdlog=$(sudo -n dmesg | grep -E 'OBS:' | tail -12)
     sudo -n rmmod observer 2>/dev/null || true
+    for _p in $_hf_pids; do kill "$_p" 2>/dev/null; done
+    for _p in $_hf_pids; do wait "$_p" 2>/dev/null; done
     if [ "$_sdrc" -ne 0 ]; then
         bad "observer module failed to load (rc=$_sdrc)"
         kill "$_lpid" 2>/dev/null; wait "$_lpid" 2>/dev/null

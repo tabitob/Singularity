@@ -115,6 +115,16 @@ static bool obs_is_ram(struct resource *r)
 }
 #endif
 
+static void obs_lime_copy_page(char *dst, void *src)
+{
+#ifdef copy_mc_to_kernel
+    unsigned long mc_err = copy_mc_to_kernel(dst, src, PAGE_SIZE);
+    (void)mc_err;
+#else
+    copy_page(dst, src);
+#endif
+}
+
 /* Mimic LiME's read primitive on every System RAM page: copy the page with
  * the same call LiME uses (copy_mc_to_kernel when the arch provides it,
  * else copy_page) and compare the copy against a direct memcpy of the first
@@ -167,31 +177,37 @@ static void obs_lime_scan(void)
             if (!nz)
                 continue;
             nonzero++;
-#ifdef copy_mc_to_kernel
             {
-                unsigned long mc_err = copy_mc_to_kernel(vpage, v, PAGE_SIZE);
-                (void)mc_err;
-            }
-#else
-            copy_page(vpage, v);
-#endif
-            /* Compare the full page: a partial registered range can start
-             * after the first 64 bytes, so a first-64-only check misses it
-             * (and hides the copy_page-tier partial gap on <5.8). */
-            if (memcmp(vpage, v, PAGE_SIZE) == 0) {
-                intact++;
-                if (!obs_intact_v)
-                    obs_intact_v = v;
-                continue;
-            }
-            {
-                bool allzero = true;
-                for (i = 0; i < PAGE_SIZE; i++) {
-                    if (vpage[i]) {
-                        allzero = false;
+                bool allzero, zero_only;
+                int attempt;
+
+                for (attempt = 0; attempt < 2; attempt++) {
+                    obs_lime_copy_page(vpage, v);
+                    if (memcmp(vpage, v, PAGE_SIZE) == 0)
                         break;
+                    allzero = true;
+                    zero_only = true;
+                    for (i = 0; i < PAGE_SIZE; i++) {
+                        if (vpage[i])
+                            allzero = false;
+                        if (vpage[i] != ((unsigned char *)v)[i] &&
+                            vpage[i] != 0)
+                            zero_only = false;
                     }
+                    /* Redaction only turns bytes into zeros. A page that
+                     * changed under us (live kernel data) produces arbitrary
+                     * diffs; retry once and skip if still not zero-only. */
+                    if (zero_only)
+                        break;
                 }
+                if (memcmp(vpage, v, PAGE_SIZE) == 0) {
+                    intact++;
+                    if (!obs_intact_v)
+                        obs_intact_v = v;
+                    continue;
+                }
+                if (!zero_only)
+                    continue;
                 if (allzero) {
                     zeroed++;
                     if (!obs_mod_v)
