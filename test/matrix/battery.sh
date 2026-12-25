@@ -655,6 +655,34 @@ PYA
             && ok "C6c-ia32 fanotify_mark hidden path denied (ENOENT)" \
             || bad "C6c-ia32 fanotify_mark rc=$_a (want -2 ENOENT)"
         rm -f "$_f32h"
+        # ia32 fsconfig SET_PATH/SET_PATH_EMPTY (nr 431): the ia32 hook must
+        # deny a hidden pathname with -ENOENT; fd=-1 would give -EINVAL if
+        # the hook did not fire.
+        _fsc32h="/tmp/jira_fsc32_hidden_$_NCH_NS"
+        : > "$_fsc32h"
+        _fsc3=$(sudo -n "$_sp" fsconfig32 3 "$_fsc32h" 2>/dev/null)
+        _fsc4=$(sudo -n "$_sp" fsconfig32 4 "$_fsc32h" 2>/dev/null)
+        [ "$_fsc3" = "-2" ] \
+            && ok "C6c-ia32 fsconfig SET_PATH hidden path denied (ENOENT)" \
+            || bad "C6c-ia32 fsconfig SET_PATH rc=$_fsc3 (want -2 ENOENT)"
+        [ "$_fsc4" = "-2" ] \
+            && ok "C6c-ia32 fsconfig SET_PATH_EMPTY hidden path denied (ENOENT)" \
+            || bad "C6c-ia32 fsconfig SET_PATH_EMPTY rc=$_fsc4 (want -2 ENOENT)"
+        rm -f "$_fsc32h"
+        # ia32 move_mount (nr 429): visible-named path resolving through the
+        # dirfd (../symlink) into a hidden target, flags=1 (F_SYMLINKS).
+        _mv32d="/tmp/jira_mv32_dir_$_NCH_NS"
+        _mv32l="/tmp/jira_mv32_link_$_NCH_NS"
+        _mv32h="/tmp/.cache_mv32_$_NCH_NS"
+        _mv32t="/tmp/jira_mv32_dst_$_NCH_NS"
+        mkdir -p "$_mv32d" "$_mv32t"
+        : > "$_mv32h"
+        ln -sf ".cache_mv32_$_NCH_NS" "$_mv32l"
+        _mm32=$(sudo -n "$_sp" move_mount32 "$_mv32d" "../jira_mv32_link_$_NCH_NS" "$_mv32t" 1 2>/dev/null)
+        [ "$_mm32" = "-2" ] \
+            && ok "C6c-ia32 move_mount dirfd hidden denied (ENOENT)" \
+            || bad "C6c-ia32 move_mount dirfd rc=$_mm32 (want -2 ENOENT)"
+        rm -f "$_mv32l" "$_mv32t" 2>/dev/null; rmdir "$_mv32t" 2>/dev/null
     else
         bad "C6c-ia32: sysprobe missing, ia32 fanotify oracle untested"
     fi

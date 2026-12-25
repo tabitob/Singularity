@@ -106,6 +106,7 @@ struct i32_stat64 {
 /* int 0x80 truncates pointers to 32 bits: every buffer handed to the ia32
  * syscalls must live in the low 4 GB (static .bss of a non-PIE binary). */
 static char i32_path[512];
+static char i32_path2[512];
 static unsigned char i32_buf[256] __attribute__((aligned(8)));
 /* write32 payload: must sit in .bss so int 0x80 sees the low-4GB pointer. */
 static char i32_text[256] __attribute__((aligned(8)));
@@ -274,7 +275,7 @@ int main(int argc, char **argv)
 {
     if (argc < 3) {
         fprintf(stderr,
-                "usage: %s oldstat|oldlstat|stat64|lstat64|fstat64|getdents78|getdents64|fanotify32|write32|n2h32|obh32 <arg>\n",
+                "usage: %s oldstat|oldlstat|stat64|lstat64|fstat64|getdents78|getdents64|fanotify32|fsconfig32|move_mount32|write32|n2h32|obh32 <arg>\n",
                 argv[0]);
         return 2;
     }
@@ -431,6 +432,38 @@ int main(int argc, char **argv)
          * verified absence, same contract as C6. */
         obh_flow(argv[2], argv[3], "HIDDEN");
         obh_flow(argv[4], argv[5], "CONTROL");
+        return 0;
+    }
+    if (strcmp(argv[1], "fsconfig32") == 0 && argc >= 4) {
+        /* ia32 fsconfig (nr 431): fd, cmd, key, value, aux -> bx,cx,dx,si,di.
+         * cmd 3/4 (FSCONFIG_SET_PATH / SET_PATH_EMPTY) carry a pathname in
+         * value and a dirfd in aux; the ia32 hook must deny a hidden path
+         * with -ENOENT (fd=-1 proves the hook fired before the kernel's
+         * fd validation, which would return -EINVAL). */
+        long rc;
+        memset(i32_buf, 0, sizeof(i32_buf));
+        snprintf((char *)i32_buf, sizeof(i32_buf), "source");
+        snprintf(i32_path, sizeof(i32_path), "%s", argv[3]);
+        rc = i32_5(431, -1, atoi(argv[2]), (long)i32_buf, (long)i32_path, -100);
+        printf("%ld\n", rc);
+        return 0;
+    }
+    if (strcmp(argv[1], "move_mount32") == 0 && argc >= 6) {
+        /* ia32 move_mount (nr 429): from_dfd, from_path, to_dfd, to_path,
+         * flags -> bx,cx,dx,si,di. argv[2] is opened as from_dfd; a hidden
+         * path that only resolves through that dirfd must be denied with
+         * -ENOENT when flags includes MOVE_MOUNT_F_SYMLINKS (1). */
+        long rc;
+        int dfd = open(argv[2], O_RDONLY);
+        if (dfd < 0) {
+            printf("ERR %d\n", -errno);
+            return 0;
+        }
+        snprintf(i32_path, sizeof(i32_path), "%s", argv[3]);
+        snprintf(i32_path2, sizeof(i32_path2), "%s", argv[4]);
+        rc = i32_5(429, dfd, (long)i32_path, -100, (long)i32_path2, atoi(argv[5]));
+        close(dfd);
+        printf("%ld\n", rc);
         return 0;
     }
     if (strcmp(argv[1], "execve32") == 0) {
