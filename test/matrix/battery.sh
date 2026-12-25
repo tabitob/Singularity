@@ -1759,26 +1759,25 @@ case "$hp_state" in
 esac
 rm -f /tmp/hp.out
 
-echo "=== C51: sockstat inuse excludes hidden sockets ==="
-# sockstat's TCP: inuse counts live IPv4 TCP socks (TCP6 has its own file);
-# /proc/net/tcp rows show what the reader may see. Host-verified baseline:
-# inuse == v4 rows (55 == 55) on a clean kernel, TIME_WAIT rows excluded
-# (state 06 is counted in the tw field, not inuse). While armed,
-# hiding_tcp.c subtracts each hidden sock from inuse AND hides its row, so
-# a healthy armed cell keeps inuse == rows; if either filter stops
-# subtracting, inuse > rows and the leak is caught below (the C2 relay
-# listener on C2_PORT is hidden and live all battery, so armed always has
-# at least one hidden sock to account for).
+echo "=== C51: sockstat inuse matches visible v4 tcp rows ==="
+# sockstat's TCP: inuse counts live IPv4 TCP socks (TCP6 has its own file,
+# TIME_WAIT is a separate field and is excluded here as state 06 rows).
+# /proc/net/tcp rows are what the reader may see. Healthy state is equality
+# in BOTH phases: clean by kernel accounting (host: 55 == 55), armed iff
+# hiding_tcp.c subtracts exactly the hidden socks whose rows the seq filter
+# drops. A dead sockstat filter on an armed cell leaves inuse above rows
+# (the C2 relay listener on C2_PORT is hidden and live all battery); a
+# double subtraction leaves it below. Both fail.
 _c51_inuse=$(awk '/^TCP:/{for(i=1;i<=NF;i++) if($i=="inuse"){print $(i+1); exit}}' /proc/net/sockstat 2>/dev/null)
 _c51_rows=$(sudo -n cat /proc/net/tcp 2>/dev/null | awk 'FNR>1 && $4 != "06"' | wc -l)
 if [ -z "$_c51_inuse" ]; then
     bad "C51: /proc/net/sockstat unreadable"
-elif [ "$_c51_inuse" -gt "$_c51_rows" ]; then
-    bad "C51 sockstat inuse ($_c51_inuse) > v4 rows ($_c51_rows) — filter over-subtracting"
+elif [ "$_c51_inuse" -ne "$_c51_rows" ]; then
+    bad "C51 sockstat inuse ($_c51_inuse) != v4 rows ($_c51_rows) armed=$_MACT"
     echo "--- C51 diag: sockstat ---"; sudo -n cat /proc/net/sockstat
     echo "--- C51 diag: /proc/net/tcp ---"; sudo -n cat /proc/net/tcp
 else
-    ok "C51 sockstat inuse excludes hidden sockets (inuse=$_c51_inuse rows=$_c51_rows armed=$_MACT)"
+    ok "C51 sockstat inuse == v4 tcp rows ($_c51_inuse armed=$_MACT)"
 fi
 
 echo "=== C13b: hidden-pattern AF_UNIX path filtered from /proc/net/unix ==="
