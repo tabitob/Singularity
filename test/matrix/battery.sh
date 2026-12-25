@@ -520,8 +520,14 @@ calls = [
     ('move_mount', 429, (-1, p, -1, b'/tmp/c6c_mv', 0), (5, 2)),
     # fsconfig(FSCONFIG_SET_STRING, "source", <hidden path>) would let a
     # caller bind the hidden path as a filesystem source without any
-    # path-taking mount syscall seeing it.
+    # path-taking mount syscall seeing it. SET_PATH (3) and
+    # SET_PATH_EMPTY (4) carry the same kind of path string (4 resolves
+    # it relative to the aux dirfd), so they must be denied too.
     ('fsconfig', 431, (-1, 1, b'source', p, 0), (5, 2)),
+    ('fsconfig_set_path', 431, (-1, 3, b'source', p, -100), (5, 2)),
+    ('fsconfig_set_path_empty', 431, (-1, 4, b'source', p, -100), (5, 2)),
+    ('fsconfig_set_path_empty_dirfd', 431,
+     (-1, 4, b'source', b'.cache_c6c_dirfd', os.open('/tmp', os.O_RDONLY)), (5, 2)),
 ]
 kept = []
 absent = []

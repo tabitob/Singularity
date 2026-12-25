@@ -640,9 +640,14 @@ static notrace void hook_acct_process(void)
  * open_by_handle_at hands out a handle for the inode. All of these deny a
  * hidden source/destination with ENOENT, matching the open/stat invariant.
  */
+static notrace bool nch_path_blocked_at(int dfd, const char __user *p)
+{
+    return p && (should_hide_path_at(dfd, p) || is_blocked_proc_path(p) ||
+                 is_hidden_proc_path(p));
+}
 static notrace bool nch_path_blocked(const char __user *p)
 {
-    return p && (should_hide_path(p) || is_blocked_proc_path(p) || is_hidden_proc_path(p));
+    return nch_path_blocked_at(AT_FDCWD, p);
 }
 
 /* Creation gate: existing hidden destinations must not leak EEXIST while
@@ -1060,16 +1065,20 @@ static notrace asmlinkage long hook_ia32_move_mount(const struct pt_regs *regs)
     return orig_ia32_move_mount(regs);
 }
 /* fsopen/fsconfig can bind a hidden path as a filesystem source without
- * any path hook seeing it (fsconfig FSCONFIG_SET_STRING "source"). Both
- * take a string; deny when it names a hidden path. String args are not
- * NUL-terminated user buffers we can strncpy unconditionally, so reuse
- * the path-blocked check on the same register (it fails open on fault). */
+ * any path hook seeing it. FSCONFIG_SET_STRING (1) and FSCONFIG_SET_PATH
+ * (3) carry a path string in value; FSCONFIG_SET_PATH_EMPTY (4) carries
+ * the same path and resolves it against the aux dirfd (both 3 and 4 put
+ * the dirfd in aux). SET_FLAG (0) has no value, SET_BINARY (2) is not a
+ * string, and SET_FD (5) passes an fd. Deny 1/3/4 when the value names a
+ * hidden path; the check fails open on a faulting pointer. */
 static asmlinkage long (*orig_x64_fsconfig)(const struct pt_regs *);
 static notrace asmlinkage long hook_x64_fsconfig(const struct pt_regs *regs)
 {
     /* fsconfig(fd=di, cmd=si, key=dx, value=r10, aux=r8) */
-    if ((unsigned int)regs->si == 1 /* FSCONFIG_SET_STRING */ &&
-        nch_path_blocked((const char __user *)regs->r10))
+    unsigned int cmd = (unsigned int)regs->si;
+    if ((cmd == 1 || cmd == 3 || cmd == 4) &&
+        nch_path_blocked_at((cmd == 3 || cmd == 4) ? (int)regs->r8 : AT_FDCWD,
+                            (const char __user *)regs->r10))
         return -ENOENT;
     return orig_x64_fsconfig(regs);
 }
@@ -1077,8 +1086,10 @@ static asmlinkage long (*orig_ia32_fsconfig)(const struct pt_regs *);
 static notrace asmlinkage long hook_ia32_fsconfig(const struct pt_regs *regs)
 {
     /* ia32: fd=bx, cmd=cx, key=dx, value=si, aux=di */
-    if ((unsigned int)regs->cx == 1 &&
-        nch_path_blocked((const char __user *)regs->si))
+    unsigned int cmd = (unsigned int)regs->cx;
+    if ((cmd == 1 || cmd == 3 || cmd == 4) &&
+        nch_path_blocked_at((cmd == 3 || cmd == 4) ? (int)regs->di : AT_FDCWD,
+                            (const char __user *)regs->si))
         return -ENOENT;
     return orig_ia32_fsconfig(regs);
 }
