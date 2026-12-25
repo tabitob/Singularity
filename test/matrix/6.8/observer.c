@@ -7,6 +7,7 @@
 #include <linux/mm.h>
 #include <linux/ioport.h>
 #include <linux/sched.h>
+#include <linux/sched/signal.h>
 #include <linux/uaccess.h>
 #include <linux/net.h>
 #include <linux/in.h>
@@ -30,11 +31,9 @@ module_param(lime_port, int, 0);
 MODULE_PARM_DESC(lime_port,
                  "TCP port on 127.0.0.1 for the kernel_sendmsg redaction test");
 
-#define OBS_MAX_PART 4
 static void *obs_mod_v;
 static void *obs_part_v;
-static void *obs_part_pages[OBS_MAX_PART];
-static int   obs_part_nr;
+static unsigned long obs_part_off;
 static void *obs_intact_v;
 
 static void obs_lime_write_test(void *mod_v, const char *path)
@@ -125,6 +124,76 @@ static void obs_lime_copy_page(char *dst, void *src)
 #endif
 }
 
+/* Deterministic partial-range fixture: battery spawns a .cache_obsfix task;
+ * hidden_pids registered its task_struct physical range via
+ * sd_register_hidden_task(). Test the exact task_struct pages instead of
+ * relying on a whole-RAM scan: at least one page must come back with zeros
+ * only in the registered range (partial, not all-zero) and leave a 64-byte
+ * redacted window for the write-sink probe. On a backend that ignores
+ * partial ranges (sd_copy_page_pre on <5.8) the copy equals direct and
+ * found=0 -> C22 fails. */
+static void obs_lime_partial_check(char *vpage)
+{
+    struct task_struct *t = NULL, *p;
+    unsigned long start, end, page;
+    int found = 0;
+
+    rcu_read_lock();
+    for_each_process(p) {
+        if (strncmp(p->comm, ".cache_obsfix", 13) == 0) {
+            t = p;
+            get_task_struct(t);
+            break;
+        }
+    }
+    rcu_read_unlock();
+    if (!t) {
+        pr_info("OBS: lime_partial found=0 task=absent\n");
+        return;
+    }
+    start = (unsigned long)t;
+    end = start + sizeof(*t);
+    for (page = start & PAGE_MASK; page < end && !found; page += PAGE_SIZE) {
+        unsigned char *direct = (unsigned char *)page;
+        unsigned long lo = (start > page) ? (start - page) : 0;
+        unsigned long hi = (end < page + PAGE_SIZE) ? (end - page) : PAGE_SIZE;
+        unsigned long i, j;
+        bool allzero = true, zero_only = true, diff = false;
+
+        if (hi <= lo || hi - lo < 64)
+            continue;
+        obs_lime_copy_page(vpage, (void *)page);
+        if (memcmp(vpage, direct, PAGE_SIZE) == 0)
+            continue;
+        diff = true;
+        for (i = 0; i < PAGE_SIZE; i++) {
+            if (vpage[i])
+                allzero = false;
+            if (vpage[i] != direct[i] && vpage[i] != 0)
+                zero_only = false;
+        }
+        if (!diff || allzero || !zero_only)
+            continue;
+        for (i = lo; i + 64 <= hi; i++) {
+            bool any = false, allz = true;
+            for (j = 0; j < 64; j++) {
+                if (direct[i + j])
+                    any = true;
+                if (vpage[i + j])
+                    allz = false;
+            }
+            if (any && allz) {
+                obs_part_v = (void *)page;
+                obs_part_off = i;
+                found = 1;
+                break;
+            }
+        }
+    }
+    put_task_struct(t);
+    pr_info("OBS: lime_partial found=%d off=%lu\n", found, obs_part_off);
+}
+
 /* Mimic LiME's read primitive on every System RAM page: copy the page with
  * the same call LiME uses (copy_mc_to_kernel when the arch provides it,
  * else copy_page) and compare the copy against a direct memcpy of the first
@@ -137,7 +206,6 @@ static void obs_lime_scan(void)
     struct resource *r;
     char *vpage;
     unsigned long pages = 0, nonzero = 0, zeroed = 0, intact = 0;
-    unsigned long partial = 0;
     unsigned char tmp[64];
     int i;
 
@@ -177,60 +245,50 @@ static void obs_lime_scan(void)
             if (!nz)
                 continue;
             nonzero++;
-            {
-                bool allzero, zero_only;
-                int attempt;
-
-                for (attempt = 0; attempt < 2; attempt++) {
-                    obs_lime_copy_page(vpage, v);
-                    if (memcmp(vpage, v, PAGE_SIZE) == 0)
+            obs_lime_copy_page(vpage, v);
+            nz = false;
+            for (i = 0; i < (int)sizeof(tmp); i++) {
+                if (vpage[i]) {
+                    nz = true;
+                    break;
+                }
+            }
+            if (!nz) {
+                bool allzero = true;
+                zeroed++;
+                /* Full module pages are copied entirely from sd_zero_page;
+                 * partial registered ranges leave the rest of the page
+                 * intact. Classify so both redaction paths get exercised. */
+                for (i = 0; i < PAGE_SIZE; i++) {
+                    if (vpage[i]) {
+                        allzero = false;
                         break;
-                    allzero = true;
-                    zero_only = true;
-                    for (i = 0; i < PAGE_SIZE; i++) {
-                        if (vpage[i])
-                            allzero = false;
-                        if (vpage[i] != ((unsigned char *)v)[i] &&
-                            vpage[i] != 0)
-                            zero_only = false;
                     }
-                    /* Redaction only turns bytes into zeros. A page that
-                     * changed under us (live kernel data) produces arbitrary
-                     * diffs; retry once and skip if still not zero-only. */
-                    if (zero_only)
-                        break;
                 }
-                if (memcmp(vpage, v, PAGE_SIZE) == 0) {
-                    intact++;
-                    if (!obs_intact_v)
-                        obs_intact_v = v;
-                    continue;
-                }
-                if (!zero_only)
-                    continue;
                 if (allzero) {
-                    zeroed++;
                     if (!obs_mod_v)
                         obs_mod_v = v;
-                } else {
-                    partial++;
-                    if (!obs_part_v)
-                        obs_part_v = v;
-                    if (obs_part_nr < OBS_MAX_PART)
-                        obs_part_pages[obs_part_nr++] = v;
+                } else if (!obs_part_v) {
+                    obs_part_v = v;
                 }
+            } else if (memcmp(tmp, vpage, sizeof(tmp)) == 0) {
+                intact++;
+                if (!obs_intact_v)
+                    obs_intact_v = v;
             }
         }
     }
+    obs_lime_partial_check(vpage);
     free_page((unsigned long)vpage);
-    pr_info("OBS: lime_scan pages=%lu nonzero=%lu zeroed=%lu partial=%lu intact=%lu\n",
-            pages, nonzero, zeroed, partial, intact);
+    pr_info("OBS: lime_scan pages=%lu nonzero=%lu zeroed=%lu intact=%lu\n",
+            pages, nonzero, zeroed, intact);
     if (obs_mod_v) {
         obs_lime_write_test(obs_mod_v, "/tmp/.obs_lime_w");
         obs_lime_send_test(obs_mod_v);
     }
     if (obs_part_v)
-        obs_lime_write_test(obs_part_v, "/tmp/.obs_lime_wp");
+        obs_lime_write_test((char *)obs_part_v + obs_part_off,
+                            "/tmp/.obs_lime_wp");
     if (obs_intact_v)
         obs_lime_write_test(obs_intact_v, "/tmp/.obs_lime_wc");
     /* Control: an unrelated module's own text must NOT be redacted, and

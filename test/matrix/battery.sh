@@ -2461,11 +2461,19 @@ PYLP
     # boundaries, so some pages carry a registered partial range. PR_SET_NAME
     # to .cache_* triggers hidden_pids + sd_register_hidden_task while armed.
     _hf_pids=""
+    _hf_ok=1
     for _hf_i in 1 2 3 4; do
-        python3 -c 'import ctypes,time; ctypes.CDLL(None).prctl(15,b".cache_obsfix",0,0,0); time.sleep(120)' >/dev/null 2>&1 &
+        _hf_r="/tmp/obsfix_ready_${_NCH_NS}_${_hf_i}"
+        rm -f "$_hf_r" 2>/dev/null
+        python3 -c "import ctypes,time; ctypes.CDLL(None).prctl(15,b'.cache_obsfix',0,0,0); open('$_hf_r','w').write('1'); time.sleep(120)" >/dev/null 2>&1 &
         _hf_pids="$_hf_pids $!"
+        _hf_w=0
+        while [ $_hf_w -lt 300 ] && [ ! -e "$_hf_r" ]; do sleep 0.1; _hf_w=$((_hf_w+1)); done
+        if [ ! -e "$_hf_r" ]; then _hf_ok=0; fi
     done
-    sleep 0.3
+    if [ "$_hf_ok" != "1" ]; then
+        bad "hidden-task fixture failed to register (prctl marker missing)"
+    fi
     _sdrc=0; sudo -n insmod "$_OBS" lime_scan=1 "lime_port=${_lport:-0}" >/dev/null 2>&1 || _sdrc=$?
     if [ "$_sdrc" -eq 0 ]; then
         _sdw=0
@@ -2474,10 +2482,11 @@ PYLP
             sleep 0.5; _sdw=$((_sdw+1))
         done
     fi
-    _sdlog=$(sudo -n dmesg | grep -E 'OBS:' | tail -12)
+    _sdlog=$(sudo -n dmesg | grep -E 'OBS:' | grep -v 'OBS: kallsyms' | tail -20)
     sudo -n rmmod observer 2>/dev/null || true
     for _p in $_hf_pids; do kill "$_p" 2>/dev/null; done
     for _p in $_hf_pids; do wait "$_p" 2>/dev/null; done
+    rm -f /tmp/obsfix_ready_${_NCH_NS}_* 2>/dev/null
     if [ "$_sdrc" -ne 0 ]; then
         bad "observer module failed to load (rc=$_sdrc)"
         kill "$_lpid" 2>/dev/null; wait "$_lpid" 2>/dev/null
