@@ -197,7 +197,7 @@ static int obs_conc_thread(void *data)
  * found=0 -> C22 fails. */
 static void obs_lime_partial_check(char *vpage)
 {
-    struct task_struct *tasks[4], *p;
+    struct task_struct *tasks[16], *p;
     int nt = 0, ti;
     int found = 0;
 

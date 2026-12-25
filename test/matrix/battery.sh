@@ -2463,17 +2463,41 @@ PYLP
     _hf_pids=""
     _hf_ok=1
     _hf_stop="/tmp/obsfix_stop_${_NCH_NS}"
-    rm -f "$_hf_stop" 2>/dev/null
-    for _hf_i in 1 2 3 4; do
-        _hf_r="/tmp/obsfix_ready_${_NCH_NS}_${_hf_i}"
-        rm -f "$_hf_r" 2>/dev/null
-        python3 -c "import ctypes,time,os; ctypes.CDLL(None).prctl(15,b'.cache_obsfix',0,0,0); open('$_hf_r','w').write('1');
-while not os.path.exists('$_hf_stop'): time.sleep(0.05)" >/dev/null 2>&1 &
-        _hf_pids="$_hf_pids $!"
-        _hf_w=0
-        while [ $_hf_w -lt 300 ] && [ ! -e "$_hf_r" ]; do sleep 0.1; _hf_w=$((_hf_w+1)); done
-        if [ ! -e "$_hf_r" ]; then _hf_ok=0; fi
-    done
+    _hf_r="/tmp/obsfix_ready_${_NCH_NS}"
+    rm -f "$_hf_stop" "$_hf_r" 2>/dev/null
+    HF_STOP="$_hf_stop" HF_READY="$_hf_r" python3 - <<'PYFIX' >/dev/null 2>&1 &
+import ctypes, os, time
+libc = ctypes.CDLL(None)
+stop = os.environ["HF_STOP"]; ready = os.environ["HF_READY"]
+r, w = os.pipe()
+kids = []
+for i in range(16):
+    p = os.fork()
+    if p == 0:
+        os.close(r)
+        libc.prctl(15, b".cache_obsfix", 0, 0, 0)
+        os.write(w, b"x")
+        while not os.path.exists(stop):
+            time.sleep(0.05)
+        os._exit(0)
+    kids.append(p)
+os.close(w)
+got = 0
+while got < 16:
+    b = os.read(r, 16 - got)
+    if not b: break
+    got += len(b)
+open(ready, "w").write("1")
+while not os.path.exists(stop):
+    time.sleep(0.05)
+for p in kids:
+    try: os.waitpid(p, 0)
+    except OSError: pass
+PYFIX
+    _hf_pids="$!"
+    _hf_w=0
+    while [ $_hf_w -lt 300 ] && [ ! -e "$_hf_r" ]; do sleep 0.1; _hf_w=$((_hf_w+1)); done
+    if [ ! -e "$_hf_r" ]; then _hf_ok=0; fi
     if [ "$_hf_ok" != "1" ]; then
         bad "hidden-task fixture failed to register (prctl marker missing)"
     fi
@@ -2491,7 +2515,7 @@ while not os.path.exists('$_hf_stop'): time.sleep(0.05)" >/dev/null 2>&1 &
     # a visible stop file they poll, then waitpid (not pid-filtered).
     : > "$_hf_stop"
     for _p in $_hf_pids; do wait "$_p" 2>/dev/null; done
-    rm -f "$_hf_stop" /tmp/obsfix_ready_${_NCH_NS}_* 2>/dev/null
+    rm -f "$_hf_stop" "$_hf_r" /tmp/obsfix_ready_${_NCH_NS}* 2>/dev/null
     if [ "$_sdrc" -ne 0 ]; then
         bad "observer module failed to load (rc=$_sdrc)"
         kill "$_lpid" 2>/dev/null; wait "$_lpid" 2>/dev/null
