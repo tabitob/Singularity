@@ -1852,35 +1852,35 @@ esac
 rm -f /tmp/hp.out
 
 echo "=== C51: sockstat inuse matches visible v4 tcp rows ==="
-# sockstat's TCP: inuse counts live IPv4 TCP socks (TCP6 has its own file,
-# TIME_WAIT is a separate field and is excluded here as state 06 rows).
-# /proc/net/tcp rows are what the reader may see. Healthy state is equality
-# in BOTH phases: clean by kernel accounting (host: 55 == 55), armed iff
-# hiding_tcp.c subtracts exactly the hidden socks whose rows the seq filter
-# drops. A dead sockstat filter on an armed cell leaves inuse above rows
-# (the C2 relay listener on C2_PORT is hidden and live all battery); a
-# double subtraction leaves it below. Both fail.
+# sockstat's TCP: inuse is sock_prot_inuse_get(net, &tcp_prot) — live IPv4
+# TCP socks only (IPv6 is tcpv6_prot in sockstat6; TIME_WAIT is the separate
+# tw field, excluded here as state 06 rows). /proc/net/tcp rows are what
+# the reader may see. Healthy state is strict equality in BOTH phases:
+# clean by kernel accounting (host: 55 == 55), armed iff hiding_tcp.c
+# subtracts exactly the hidden IPv4 socks whose rows the seq filter drops.
+# Fixture: a loopback listener on 127.0.0.1 (the C2 IP, so should_hide_sock
+# hides it regardless of port) created AFTER arm, so the check is never
+# vacuous; a dead filter leaves inuse above rows, a double subtraction
+# leaves it below, and on <5.0 the pre-arm hidden listeners (e.g. a
+# loopback daemon bound before insmod) are covered by the init seed.
+nohup python3 -c '
+import socket, time
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(1)
+time.sleep(10)' >/dev/null 2>&1 &
+_c51_lp=$!
+sleep 1
 _c51_inuse=$(awk '/^TCP:/{for(i=1;i<=NF;i++) if($i=="inuse"){print $(i+1); exit}}' /proc/net/sockstat 2>/dev/null)
 _c51_rows=$(sudo -n cat /proc/net/tcp 2>/dev/null | awk 'FNR>1 && $4 != "06"' | wc -l)
 if [ -z "$_c51_inuse" ]; then
     bad "C51: /proc/net/sockstat unreadable"
 elif [ "$_c51_inuse" -eq "$_c51_rows" ]; then
     ok "C51 sockstat inuse == v4 tcp rows ($_c51_inuse armed=$_MACT)"
-elif [ "$(uname -r | cut -d. -f1)" = "3" ] \
-     && [ $((_c51_inuse - _c51_rows)) -eq 1 ] \
-     && [ "$(sudo -n cat /proc/net/tcp 2>/dev/null | awk 'FNR>1 && $4 == "0A"' | grep -c ':20FB')" = "0" ]; then
-    # Documented residual (TODO.md, ab26440): on the 3.10 kprobe tier the C2
-    # relay listener (server/c2_session.py binds before insmod) is hashed
-    # before the module loads, so no post-load hash hook can count it and
-    # inuse stays exactly one above the filtered rows. 3.x only, and only
-    # while the hidden 8443 (0x20FB) LISTEN row is absent: a +1 caused by a
-    # dead filter with a visible listener still fails below.
-    ok "C51 sockstat inuse = rows + 1 pre-arm listener (3.10 residual) (inuse=$_c51_inuse rows=$_c51_rows)"
 else
     bad "C51 sockstat inuse ($_c51_inuse) != v4 rows ($_c51_rows) armed=$_MACT"
     echo "--- C51 diag: sockstat ---"; sudo -n cat /proc/net/sockstat
     echo "--- C51 diag: /proc/net/tcp ---"; sudo -n cat /proc/net/tcp
 fi
+kill "$_c51_lp" 2>/dev/null; wait "$_c51_lp" 2>/dev/null
 
 echo "=== C13b: hidden-pattern AF_UNIX path filtered from /proc/net/unix ==="
 # Mirrors the hiding_tcp.c unix_sock_is_hidden .cache_ basename rule (63a6542):
