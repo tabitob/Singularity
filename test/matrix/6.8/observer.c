@@ -362,8 +362,21 @@ static void obs_lime_conc_test(void)
     atomic_set(&obs_conc_go, 1);
     kthread_stop(t0);
     kthread_stop(t1);
-    pr_info("OBS: lime_conc pair=1 a=%d b=%d offA=%lu offB=%lu ret0=%d ret1=%d\n",
-            a, b, offA, offB, arg0.ret, arg1.ret);
+    {
+        struct file *f0 = filp_open("/tmp/.obs_lime_c0", O_RDONLY, 0);
+        struct file *f1 = filp_open("/tmp/.obs_lime_c1", O_RDONLY, 0);
+        long long s0 = -1, s1 = -1;
+        if (!IS_ERR(f0)) {
+            s0 = (long long)i_size_read(file_inode(f0));
+            filp_close(f0, NULL);
+        }
+        if (!IS_ERR(f1)) {
+            s1 = (long long)i_size_read(file_inode(f1));
+            filp_close(f1, NULL);
+        }
+        pr_info("OBS: lime_conc pair=1 a=%d b=%d offA=%lu offB=%lu ret0=%d ret1=%d s0=%lld s1=%lld\n",
+                a, b, offA, offB, arg0.ret, arg1.ret, s0, s1);
+    }
 }
 
 /* Mimic LiME's read primitive on every System RAM page: copy the page with
