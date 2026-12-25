@@ -1158,7 +1158,8 @@ _sp = os.environ.get("SYSPROBE", "")
 if _sp and os.path.exists(_sp):
     def _ia32_ioprio_set(p):
         r = subprocess.run([_sp, "ioprio_set32", str(p)],
-                           capture_output=True, text=True)
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           universal_newlines=True)
         try:
             return int(r.stdout.strip())
         except ValueError:

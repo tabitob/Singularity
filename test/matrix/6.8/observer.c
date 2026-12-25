@@ -296,31 +296,38 @@ static void obs_lime_conc_test(void)
      * the other's expected-zero window. */
     for (i = 0; i < obs_cand_nr && a < 0; i++) {
         for (j = 0; j < obs_cand_nr && a < 0; j++) {
-            int detect = 0;
+            unsigned long oa, ob;
             if (i == j)
                 continue;
-            offA = obs_cands[i].off;
-            offB = obs_cands[j].off;
-            if (offA >= offB) {
-                for (k = 0; k < 64; k++) {
-                    if (obs_cands[j].copy[offA + k]) {
-                        detect = 1;
+            for (oa = obs_cands[i].lo; oa + 64 <= obs_cands[i].hi && a < 0;
+                 oa += 64) {
+                for (ob = obs_cands[j].lo; ob + 64 <= obs_cands[j].hi;
+                     ob += 64) {
+                    int detect = 0;
+                    if (oa >= ob) {
+                        for (k = 0; k < 64; k++) {
+                            if (obs_cands[j].copy[oa + k]) {
+                                detect = 1;
+                                break;
+                            }
+                        }
+                    }
+                    if (!detect && ob >= oa) {
+                        for (k = 0; k < 64; k++) {
+                            if (obs_cands[i].copy[ob + k]) {
+                                detect = 1;
+                                break;
+                            }
+                        }
+                    }
+                    if (detect) {
+                        a = i;
+                        b = j;
+                        offA = oa;
+                        offB = ob;
                         break;
                     }
                 }
-            }
-            if (!detect && offB >= offA) {
-                for (k = 0; k < 64; k++) {
-                    if (obs_cands[i].copy[offB + k]) {
-                        detect = 1;
-                        break;
-                    }
-                }
-            }
-            if (detect) {
-                a = i;
-                b = j;
-                break;
             }
         }
     }
