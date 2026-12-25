@@ -140,7 +140,12 @@ test, not deleting the gate.
   move_mount_dirfd_hidden) plus a visible-target move_mount control; 26
   path-taking syscalls verified with exact errno on >=5.2 cells (3.10/4.4
   correctly report the syscalls absent). open_tree/fspick/mount_setattr
-  were already dfd-aware via NCH_DENY_DFD_PATH.
+  were already dfd-aware via NCH_DENY_DFD_PATH. ia32 parity is
+  behavior-verified too (891af91 + 4cfd53b): sysprobe fsconfig32 (nr 431,
+  cmd 3/4) and move_mount32 (nr 429, dirfd + ../symlink +
+  MOVE_MOUNT_F_SYMLINKS) return -ENOENT for the hidden target and the
+  visible control returns -EINVAL, on every >=4.17 cell (matrix
+  51751417574, 8/8).
 - D-Bus `systemctl` service-name filtering on `>=4.17`: **closed** (2c0a0db) — a manually registered kretprobe on `__x64_sys_recvmsg` now runs on the ftrace tier, dereferencing `regs->di` as the syscall `pt_regs`; C45 runs on every kernel.
 - pidfd-based syscalls (`pidfd_getfd`, `pidfd_send_signal`, `process_mrelease`) take pidfds, not numeric PIDs; no PID-argument oracle hook needed.
 
