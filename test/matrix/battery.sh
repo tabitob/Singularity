@@ -1759,58 +1759,28 @@ case "$hp_state" in
 esac
 rm -f /tmp/hp.out
 
-echo "=== C51: /proc/net/sockstat TCP inuse excludes hidden sockets ==="
-# Hidden port is 443 (hiding_tcp.c PORT). This VM is the host the C2 relay
-# runs on, so the bind is expected to be refused with EADDRINUSE by the
-# armed bind hook (hiding_tcp.c nch_inet_bind_common) -- that refusal is the
-# red proof, then the inuse delta is the blue proof.
-# Red: a visible control listener on 9999 increments TCP: inuse. Blue: the
-# hidden listener on 443 must not (hiding_tcp.c per-socket count at
-# __inet_hash/inet_unhash + clear_taint_dmesg.c sockstat filter).
-_c51_inuse() {
-    awk '/^TCP:/{for(i=1;i<=NF;i++) if($i=="inuse"){print $(i+1); exit}}' /proc/net/sockstat 2>/dev/null
-}
-_c51_base=$(_c51_inuse)
-nohup python3 -c '
-import socket, time
-s = socket.socket()
-s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-try:
-    s.bind(("0.0.0.0", 443)); s.listen(1); print("BOUND", flush=True)
-except OSError as e:
-    print("BLOCKED", e.errno, flush=True)
-time.sleep(20)' > /tmp/c51_h.out 2>&1 &
-_c51_hp=$!
-sleep 2
-_c51_state=$(head -1 /tmp/c51_h.out 2>/dev/null)
-# 98 = EADDRINUSE: the armed bind hook refused the hidden port.
-case "$_c51_state" in
-    BOUND|"BLOCKED 98") ;;
-    *) bad "C51 hidden-port probe: ${_c51_state:-no output}";;
-esac
-if [ "$_c51_state" = "BOUND" ] || [ "$_c51_state" = "BLOCKED 98" ]; then
-    ok "C51 hidden-port 443 bind refused as in-use ($_c51_state)"
-    _c51_hid=$(_c51_inuse)
-    nohup python3 -c '
-import socket, time
-s = socket.socket()
-s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.bind(("0.0.0.0", 9999)); s.listen(1); print("BOUND", flush=True)
-time.sleep(20)' > /tmp/c51_c.out 2>&1 &
-    _c51_cp=$!
-    sleep 1
-    _c51_ctl=$(_c51_inuse)
-    if [ -n "$_c51_base" ] && [ -n "$_c51_hid" ] && [ -n "$_c51_ctl" ] \
-       && [ "$_c51_hid" -le "$_c51_base" ] \
-       && [ "$_c51_ctl" -ge $((_c51_hid + 1)) ]; then
-        ok "C51 sockstat TCP inuse excludes hidden count (base=$_c51_base hidden=$_c51_hid control=$_c51_ctl)"
-    else
-        bad "C51 sockstat inuse leak/missing control (base=$_c51_base hidden=$_c51_hid control=$_c51_ctl)"
-    fi
-    kill "$_c51_cp" 2>/dev/null; wait "$_c51_cp" 2>/dev/null
+echo "=== C51: sockstat inuse excludes hidden sockets ==="
+# sockstat's TCP: inuse counts live IPv4 TCP socks (TCP6 has its own file);
+# /proc/net/tcp rows show what the reader may see. Host-verified baseline:
+# inuse == v4 rows (55 == 55) on a clean kernel, TIME_WAIT rows excluded
+# (state 06 is counted in the tw field, not inuse). While armed,
+# hiding_tcp.c subtracts each hidden sock from inuse AND hides its row, so
+# inuse <= rows by at least the hidden count; the C2 relay listener (on
+# C2_PORT, the hidden port) is hidden and live all battery, so a dead
+# filter leaves inuse == rows and fails the strict armed check.
+_c51_inuse=$(awk '/^TCP:/{for(i=1;i<=NF;i++) if($i=="inuse"){print $(i+1); exit}}' /proc/net/sockstat 2>/dev/null)
+_c51_rows=$(sudo -n cat /proc/net/tcp 2>/dev/null | awk 'FNR>1 && $4 != "06"' | wc -l)
+if [ -z "$_c51_inuse" ]; then
+    bad "C51: /proc/net/sockstat unreadable"
+elif [ "$_c51_inuse" -gt "$_c51_rows" ]; then
+    bad "C51 sockstat inuse ($_c51_inuse) > v4 rows ($_c51_rows) — filter over-subtracting"
+    echo "--- C51 diag: sockstat ---"; sudo -n cat /proc/net/sockstat
+    echo "--- C51 diag: /proc/net/tcp ---"; sudo -n cat /proc/net/tcp
+elif [ "$_MACT" = "1" ] && [ "$_c51_inuse" -eq "$_c51_rows" ]; then
+    bad "C51 armed: inuse == rows ($_c51_inuse) — hidden sock still counted (filter dead)"
+else
+    ok "C51 sockstat inuse excludes hidden sockets (inuse=$_c51_inuse rows=$_c51_rows armed=$_MACT)"
 fi
-kill "$_c51_hp" 2>/dev/null; wait "$_c51_hp" 2>/dev/null
-rm -f /tmp/c51_h.out /tmp/c51_c.out
 
 echo "=== C13b: hidden-pattern AF_UNIX path filtered from /proc/net/unix ==="
 # Mirrors the hiding_tcp.c unix_sock_is_hidden .cache_ basename rule (63a6542):
