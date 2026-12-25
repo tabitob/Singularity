@@ -658,7 +658,7 @@ PYA
         # ia32 fsconfig SET_PATH/SET_PATH_EMPTY (nr 431): the ia32 hook must
         # deny a hidden pathname with -ENOENT; fd=-1 would give -EINVAL if
         # the hook did not fire.
-        _fsc32h="/tmp/jira_fsc32_hidden_$_NCH_NS"
+        _fsc32h="/tmp/.cache_fsc32_$_NCH_NS"
         : > "$_fsc32h"
         _fsc3=$(sudo -n "$_sp" fsconfig32 3 "$_fsc32h" 2>/dev/null)
         _fsc4=$(sudo -n "$_sp" fsconfig32 4 "$_fsc32h" 2>/dev/null)
@@ -671,18 +671,32 @@ PYA
         rm -f "$_fsc32h"
         # ia32 move_mount (nr 429): visible-named path resolving through the
         # dirfd (../symlink) into a hidden target, flags=1 (F_SYMLINKS).
-        _mv32d="/tmp/jira_mv32_dir_$_NCH_NS"
-        _mv32l="/tmp/jira_mv32_link_$_NCH_NS"
-        _mv32h="/tmp/.cache_mv32_$_NCH_NS"
-        _mv32t="/tmp/jira_mv32_dst_$_NCH_NS"
+        # Fixture names must not contain a hidden pattern themselves: the
+        # dirfd and the visible-named symlink have to be openable while
+        # armed, only the .cache_ target is hidden.
+        _mv32d="/tmp/c6cmv32_dir_$_NCH_NS"
+        _mv32l="/tmp/c6cmv32_link_$_NCH_NS"
+        _mv32h="/tmp/.cache_c6cmv32_$_NCH_NS"
+        _mv32t="/tmp/c6cmv32_dst_$_NCH_NS"
+        _mv32cl="/tmp/c6cmv32_ctl_$_NCH_NS"
+        _mv32ct="/tmp/c6cmv32_ctlt_$_NCH_NS"
         mkdir -p "$_mv32d" "$_mv32t"
         : > "$_mv32h"
-        ln -sf ".cache_mv32_$_NCH_NS" "$_mv32l"
-        _mm32=$(sudo -n "$_sp" move_mount32 "$_mv32d" "../jira_mv32_link_$_NCH_NS" "$_mv32t" 1 2>/dev/null)
+        : > "$_mv32ct"
+        ln -sf ".cache_c6cmv32_$_NCH_NS" "$_mv32l"
+        ln -sf "c6cmv32_ctlt_$_NCH_NS" "$_mv32cl"
+        _mm32=$(sudo -n "$_sp" move_mount32 "$_mv32d" "../c6cmv32_link_$_NCH_NS" "$_mv32t" 1 2>/dev/null)
         [ "$_mm32" = "-2" ] \
             && ok "C6c-ia32 move_mount dirfd hidden denied (ENOENT)" \
             || bad "C6c-ia32 move_mount dirfd rc=$_mm32 (want -2 ENOENT)"
-        rm -f "$_mv32l" "$_mv32t" 2>/dev/null; rmdir "$_mv32t" 2>/dev/null
+        _mm32c=$(sudo -n "$_sp" move_mount32 "$_mv32d" "../c6cmv32_ctl_$_NCH_NS" "$_mv32t" 1 2>/dev/null)
+        if [ -n "$_mm32c" ] && [ "$_mm32c" != "-2" ] && [ "${_mm32c#ERR}" = "$_mm32c" ]; then
+            ok "C6c-ia32 move_mount dirfd control visible (rc=$_mm32c)"
+        else
+            bad "C6c-ia32 move_mount dirfd control rc=$_mm32c (want non-ENOENT)"
+        fi
+        rm -f "$_mv32l" "$_mv32cl" "$_mv32ct" "$_mv32t" 2>/dev/null
+        rmdir "$_mv32t" 2>/dev/null
     else
         bad "C6c-ia32: sysprobe missing, ia32 fanotify oracle untested"
     fi
