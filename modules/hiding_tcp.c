@@ -1961,7 +1961,9 @@ static notrace int nch_seed_hidden_listeners(void)
     if (!h)
         return 0;
     rcu_read_lock();
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,5,0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5,4,0)
+    /* 6.1+ has lhash2 only; 5.4 has both (lhash2 carries every listener
+     * that was hashed by port+addr, superset of listening_hash). */
     if (h->lhash2) {
         unsigned int i;
         for (i = 0; i <= h->lhash2_mask; i++) {
@@ -1975,12 +1977,28 @@ static notrace int nch_seed_hidden_listeners(void)
             }
         }
     }
-#else
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5,0,0)
     {
+        /* 5.x listening_hash bucket head is a plain hlist_head. */
         int i;
         for (i = 0; i < INET_LHTABLE_SIZE; i++) {
             struct sock *sk;
             sk_for_each_rcu(sk, &h->listening_hash[i].head) {
+                if (sk->sk_state == TCP_LISTEN && should_hide_sock(sk)) {
+                    nch_hidden_tcp_sock_acquire(sk);
+                    seeded++;
+                }
+            }
+        }
+    }
+#else
+    {
+        /* 3.10..4.x: listening_hash bucket head is an hlist_nulls_head. */
+        int i;
+        for (i = 0; i < INET_LHTABLE_SIZE; i++) {
+            struct sock *sk;
+            struct hlist_nulls_node *node;
+            sk_nulls_for_each_rcu(sk, node, &h->listening_hash[i].head) {
                 if (sk->sk_state == TCP_LISTEN && should_hide_sock(sk)) {
                     nch_hidden_tcp_sock_acquire(sk);
                     seeded++;
