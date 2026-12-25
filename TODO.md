@@ -89,7 +89,26 @@ test, not deleting the gate.
   needs a cache keyed on the canonical result, which requires the same
   path walk it is meant to save. The double evaluation stays.
 - Write-hook hash substitution on fd>2 for comm-gated hash tools (sha256sum/aide/tripwire/md5sum): **closed** (C50, 97c84dd) — taint/marker content filtering remains stdout/pipes by design.
-- `/proc/net/sockstat` hidden-socket accounting: **accepted residual,
+- `/proc/net/sockstat` hidden-socket accounting: **closed for 7/8 cells
+  (2026-12-25); 3.10 kprobe tier is the accepted residual.** Implemented
+  as the cached-count design the earlier entry prescribed: hiding_tcp.c
+  keeps a per-socket count (own spinlocked pointer table, NOT sk_mark,
+  which trace.c owns for the C2 tag) incremented at the hash entry points
+  (`__inet_hash` on the ftrace tier; `inet_hash` + `__inet_hash_nolisten`
+  + `inet_unhash` on the kprobe tier, since 3.10's `__inet_hash` is
+  static and established sockets enter via `__inet_hash_nolisten` from
+  `inet_hash_connect`), and clear_taint_dmesg.c subtracts it from
+  sockstat's TCP inuse on all three read paths. Battery C51 asserts
+  `sockstat inuse == visible v4 tcp rows` on both phases. Residual: on
+  3.10 the C2 relay listener is hashed before the module loads, so no
+  post-load hook can ever see it (inuse stays one above rows). Seeding
+  that from an init-time listening-table walk was attempted and reverted
+  (1743922): the walk crashed init on 5.4/5.10 (followed a nulls end
+  marker: CR2=0x3fffffab, RBX=0x3fffff99, because inet_hashinfo layouts
+  and distro-backported listener tables differ per kernel and cannot be
+  trusted from compile-time headers). No hashinfo walk remains in any
+  path. Earlier history kept below for the record.
+- `/proc/net/sockstat` hidden-socket accounting (earlier attempt): **accepted residual,
   structurally hard to close in the read path.** C51 was reverted
   (bf9a168) after page faults on 3.10/5.4+. Re-examination of the
   surviving serial logs (2026-12-24): the 3.10 oops
