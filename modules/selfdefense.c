@@ -89,9 +89,17 @@ notrace void sd_init_self_range(void)
 #if defined(NCH_HAVE_MOD_MEM)
     {
         enum mod_mem_type s;
-        for (s = 0; s < MOD_MEM_NUM_TYPES; s++)
+        /* Skip init-class sections: the kernel frees them once module init
+         * returns (mod_mem_type_is_init) and later module_alloc() can reuse
+         * the VA range for another module. Keeping them in nch_self() made
+         * sd_caller_is_self() skip write-sink redaction for that unrelated
+         * module (6.12 C22 flake: kernel_write returned module code). */
+        for (s = 0; s < MOD_MEM_NUM_TYPES; s++) {
+            if (mod_mem_type_is_init(s))
+                continue;
             nch_add_range((unsigned long)THIS_MODULE->mem[s].base,
                           (unsigned long)THIS_MODULE->mem[s].size);
+        }
     }
 #else
     nch_add_range(NCH_TEXT_BASE(THIS_MODULE),
@@ -465,7 +473,7 @@ static notrace void sd_module_phys_range(unsigned long *phys_start,
         for (s = 0; s < MOD_MEM_NUM_TYPES; s++) {
             unsigned long b = (unsigned long)THIS_MODULE->mem[s].base;
             unsigned long z = (unsigned long)THIS_MODULE->mem[s].size;
-            if (!b || !z)
+            if (!b || !z || mod_mem_type_is_init(s))
                 continue;
             if (b < lo)
                 lo = b;
@@ -621,7 +629,10 @@ static void sd_init_mod_pages(void)
         for (s = 0; s < MOD_MEM_NUM_TYPES; s++) {
             va   = (unsigned long)THIS_MODULE->mem[s].base;
             size = THIS_MODULE->mem[s].size;
-            if (!va || !size)
+            /* Init pages are freed after module init and may be handed to
+             * unrelated allocations; a stale phys entry would make
+             * copy_mc/copy_page zero those pages in a LiME scan. */
+            if (!va || !size || mod_mem_type_is_init(s))
                 continue;
             for (offset = 0; offset < size &&
                  sd_mod_phys_count < SD_MAX_MOD_PAGES; offset += PAGE_SIZE) {
