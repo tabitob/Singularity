@@ -13,7 +13,8 @@ extern bool nch_self(unsigned long addr);
 notrace int  selfdefense_init(void);
 notrace void selfdefense_exit(void);
 
-notrace void sd_register_phys_range(const void *va, size_t size);
+notrace void sd_register_mod_pages(const void *va, size_t size);
+notrace void sd_unregister_mod_pages(const void *va, size_t size);
 notrace void sd_register_hidden_task(struct task_struct *task);
 extern struct kobject *nch_mod_kobj;
 

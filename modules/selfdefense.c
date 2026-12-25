@@ -675,41 +675,147 @@ static notrace bool sd_is_mod_page(unsigned long phys)
     return false;
 }
 
+static notrace unsigned long sd_va_phys(const void *va)
+{
+    if (virt_addr_valid(va))
+        return virt_to_phys(va) & PAGE_MASK;
+    {
+        struct page *pg = vmalloc_to_page(va);
+        return pg ? (page_to_phys(pg) & PAGE_MASK) : 0;
+    }
+}
+
+/* Dynamic ftrace trampolines (>=5.10) live in module_alloc pages outside our
+ * module's mem[] sections. They are module-owned code pages, so register the
+ * WHOLE page in sd_mod_phys: copy_mc/copy_page/write-sink redaction then
+ * zero it completely, and it never consumes a partial-range slot. */
+notrace void sd_register_mod_pages(const void *va, size_t size)
+{
+    unsigned long addr = (unsigned long)va & PAGE_MASK;
+    unsigned long end  = (unsigned long)va + size;
+    int i;
+
+    while (addr < end) {
+        unsigned long phys = sd_va_phys((void *)addr);
+        if (phys) {
+            for (i = 0; i < sd_mod_phys_count; i++)
+                if (sd_mod_phys_pages[i] == phys)
+                    break;
+            if (i == sd_mod_phys_count &&
+                sd_mod_phys_count < SD_MAX_MOD_PAGES)
+                sd_mod_phys_pages[sd_mod_phys_count++] = phys;
+        }
+        addr += PAGE_SIZE;
+    }
+}
+
+notrace void sd_unregister_mod_pages(const void *va, size_t size)
+{
+    unsigned long addr = (unsigned long)va & PAGE_MASK;
+    unsigned long end  = (unsigned long)va + size;
+    int i;
+
+    while (addr < end) {
+        unsigned long phys = sd_va_phys((void *)addr);
+        if (phys) {
+            for (i = 0; i < sd_mod_phys_count; i++) {
+                if (sd_mod_phys_pages[i] != phys)
+                    continue;
+                sd_mod_phys_pages[i] =
+                    sd_mod_phys_pages[sd_mod_phys_count - 1];
+                sd_mod_phys_count--;
+                break;
+            }
+        }
+        addr += PAGE_SIZE;
+    }
+}
+
 static char sd_zero_page[PAGE_SIZE] __attribute__((aligned(PAGE_SIZE)));
 
 static char sd_scratch_page[PAGE_SIZE] __attribute__((aligned(PAGE_SIZE)));
 static DEFINE_SPINLOCK(sd_scratch_lock);
 
-#define SD_MAX_PARTIAL 256
+#define SD_MAX_PARTIAL 768
 struct sd_partial_entry {
     unsigned long phys;
     unsigned long off;
     unsigned long len;
+    int           owner_pid;    /* 0 = ownerless (never pruned) */
+    u64           owner_start;
 };
 static struct sd_partial_entry sd_partial[SD_MAX_PARTIAL];
 static int sd_partial_count = 0;
 static DEFINE_SPINLOCK(sd_pages_lock);
 
-notrace void sd_register_phys_range(const void *va, size_t size)
+static notrace u64 sd_task_start_time(const struct task_struct *t)
 {
-    unsigned long addr = (unsigned long)va & PAGE_MASK;
-    unsigned long end  = (unsigned long)va + size;
-    unsigned long flags;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 17, 0)
+    return t->start_time;
+#else
+    return (u64)t->start_time.tv_sec * NSEC_PER_SEC + t->start_time.tv_nsec;
+#endif
+}
 
+static notrace bool sd_owner_alive(int pid, u64 start)
+{
+    struct task_struct *t;
+    bool alive = false;
+
+    if (pid <= 0)
+        return false;
+    rcu_read_lock();
+    t = pid_task(find_vpid(pid), PIDTYPE_PID);
+    if (t && sd_task_start_time(t) == start)
+        alive = true;
+    rcu_read_unlock();
+    return alive;
+}
+
+/* Called with sd_pages_lock held. Drop ranges whose owning hidden task has
+ * exited (or whose pid was reused); task_struct pages are freed then and can
+ * be handed to unrelated allocations, so keeping stale ranges both leaked
+ * capacity and zeroed unrelated pages. */
+static notrace void sd_prune_partial_locked(void)
+{
+    int i, w = 0;
+
+    for (i = 0; i < sd_partial_count; i++) {
+        if (sd_partial[i].owner_pid &&
+            !sd_owner_alive(sd_partial[i].owner_pid,
+                            sd_partial[i].owner_start))
+            continue;
+        if (w != i)
+            sd_partial[w] = sd_partial[i];
+        w++;
+    }
+    sd_partial_count = w;
+}
+
+notrace void sd_register_hidden_task(struct task_struct *task)
+{
+    unsigned long addr, end, flags;
+    int owner_pid;
+    u64 owner_start;
+
+    if (!task)
+        return;
+    owner_pid = task->pid;
+    owner_start = sd_task_start_time(task);
+
+    spin_lock_irqsave(&sd_pages_lock, flags);
+    sd_prune_partial_locked();
+    spin_unlock_irqrestore(&sd_pages_lock, flags);
+
+    addr = (unsigned long)task & PAGE_MASK;
+    end  = (unsigned long)task + sizeof(*task);
     while (addr < end) {
         unsigned long pg_end = addr + PAGE_SIZE;
-        unsigned long off    = ((unsigned long)va > addr)
-                                ? ((unsigned long)va - addr) : 0;
+        unsigned long off    = ((unsigned long)task > addr)
+                               ? ((unsigned long)task - addr) : 0;
         unsigned long len    = min(pg_end, end) - (addr + off);
-        unsigned long phys;
+        unsigned long phys   = sd_va_phys((void *)addr);
         int i;
-
-        if (virt_addr_valid((void *)addr))
-            phys = virt_to_phys((void *)addr) & PAGE_MASK;
-        else {
-            struct page *pg = vmalloc_to_page((void *)addr);
-            phys = pg ? (page_to_phys(pg) & PAGE_MASK) : 0;
-        }
 
         if (phys) {
             spin_lock_irqsave(&sd_pages_lock, flags);
@@ -722,23 +828,18 @@ notrace void sd_register_phys_range(const void *va, size_t size)
                 }
             }
             if (sd_partial_count < SD_MAX_PARTIAL) {
-                sd_partial[sd_partial_count].phys = phys;
-                sd_partial[sd_partial_count].off  = off;
-                sd_partial[sd_partial_count].len  = len;
+                sd_partial[sd_partial_count].phys        = phys;
+                sd_partial[sd_partial_count].off         = off;
+                sd_partial[sd_partial_count].len         = len;
+                sd_partial[sd_partial_count].owner_pid   = owner_pid;
+                sd_partial[sd_partial_count].owner_start = owner_start;
                 sd_partial_count++;
             }
 next:
             spin_unlock_irqrestore(&sd_pages_lock, flags);
         }
-
         addr += PAGE_SIZE;
     }
-}
-
-notrace void sd_register_hidden_task(struct task_struct *task)
-{
-    if (task)
-        sd_register_phys_range(task, sizeof(*task));
 }
 
 static struct kprobe sd_copy_mc_kp;

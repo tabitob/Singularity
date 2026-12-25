@@ -189,8 +189,8 @@ notrace int fh_install_hook(struct ftrace_hook *hook)
      * pointer back into our hidden module. Register it so physical-dump
      * filters zero it too (the module's own mem[] pages do not cover it). */
     if (hook->ops.trampoline && hook->ops.trampoline_size)
-        sd_register_phys_range((void *)hook->ops.trampoline,
-                               hook->ops.trampoline_size);
+        sd_register_mod_pages((void *)hook->ops.trampoline,
+                              hook->ops.trampoline_size);
 #endif
     return 0;
 }
@@ -200,6 +200,11 @@ static atomic_t fh_stale_ops = ATOMIC_INIT(0);
 notrace void fh_remove_hook(struct ftrace_hook *hook)
 {
     int err;
+#if defined(CONFIG_DYNAMIC_FTRACE) && \
+    LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+    unsigned long tr = (unsigned long)hook->ops.trampoline;
+    unsigned long trsz = hook->ops.trampoline_size;
+#endif
 
     if (!hook->address)
         return;
@@ -216,6 +221,11 @@ notrace void fh_remove_hook(struct ftrace_hook *hook)
                    hook->name, err);
         }
         hook->installed = false;
+#if defined(CONFIG_DYNAMIC_FTRACE) && \
+    LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+        if (tr && trsz)
+            sd_unregister_mod_pages((void *)tr, trsz);
+#endif
     }
     err = ftrace_set_filter_ip(&hook->ops, hook->address, 1, 0);
     if (err)
