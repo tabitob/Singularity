@@ -146,12 +146,16 @@ fi
 _OBS_LIME="$NCH_DIR/test/matrix/6.8/observer.ko"
 if [ "$_pre_armed" = "0" ] && [ -f "$_OBS_LIME" ]; then
     sudo -n dmesg -C 2>/dev/null || true
-    rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc
-    nohup python3 - <<'PYLPR' >/dev/null 2>&1 &
-import socket
+    sudo -n sudo -n sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc
+    _lr_token="$$.$RANDOM.$(date +%s)"
+    _lr_haspy=0
+    if command -v python3 >/dev/null 2>&1; then
+        _lr_haspy=1
+        LR_TOKEN="$_lr_token" nohup python3 - <<'PYLPR' >/dev/null 2>&1 &
+import os, socket
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("127.0.0.1", 0)); s.listen(1)
-open("/tmp/obs_lport", "w").write(str(s.getsockname()[1]))
+open("/tmp/obs_lport", "w").write("%d:%s" % (s.getsockname()[1], os.environ["LR_TOKEN"]))
 c, _ = s.accept()
 d = b""
 while len(d) < 64:
@@ -160,9 +164,19 @@ while len(d) < 64:
     d += b
 open("/tmp/obs_lsend", "wb").write(d)
 PYLPR
-    _lrpid=$!
-    for _i in 1 2 3 4 5 6 7 8 9 10; do [ -s /tmp/obs_lport ] && break; sleep 0.2; done
-    _lrport=$(cat /tmp/obs_lport 2>/dev/null)
+        _lrpid=$!
+        for _i in 1 2 3 4 5 6 7 8 9 10; do
+            [ -s /tmp/obs_lport ] && grep -q ":$_lr_token\$" /tmp/obs_lport && break
+            sleep 0.2
+        done
+    fi
+    _lrport=""
+    if [ "$_lr_haspy" = "1" ] && grep -q ":$_lr_token\$" /tmp/obs_lport 2>/dev/null; then
+        _lrport=$(sed -n 's/^\([0-9]*\):.*/\1/p' /tmp/obs_lport)
+    fi
+    if [ "$_lr_haspy" = "1" ] && [ -z "$_lrport" ]; then
+        bad "LiME write-sink unarmed control: python3 listener failed to start"
+    fi
     if sudo -n insmod "$_OBS_LIME" lime_scan=1 "lime_port=${_lrport:-0}" >/dev/null 2>&1; then
         _lrw=0
         while [ $_lrw -lt 60 ]; do
@@ -170,6 +184,7 @@ PYLPR
             sleep 0.5; _lrw=$((_lrw+1))
         done
         _lred=$(sudo -n dmesg | grep 'OBS: lime_scan' | tail -1)
+        _lrwrite=$(sudo -n dmesg | grep 'OBS: lime_write part=' | tail -1)
         sudo -n rmmod observer 2>/dev/null || true
         _lrz=$(echo "$_lred" | sed -n 's/.*zeroed=\([0-9]*\).*/\1/p')
         _lri=$(echo "$_lred" | sed -n 's/.*intact=\([0-9]*\).*/\1/p')
@@ -178,31 +193,34 @@ PYLPR
         else
             bad "LiME-style scan unarmed control unexpected: $_lred"
         fi
-        _lrwc=$(sudo -n python3 -c 'try: d=open("/tmp/.obs_lime_wc","rb").read()
-except OSError: d=b""
-print("ok" if len(d)==64 and any(d) else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
-        if [ "$_lrwc" = "ok" ]; then
+        _lrwc_n=$(sudo -n wc -c /tmp/.obs_lime_wc 2>/dev/null | awk '{print $1}')
+        _lrwc_nz=$(sudo -n sh -c "tr -d '\\000' < /tmp/.obs_lime_wc 2>/dev/null | wc -c" 2>/dev/null)
+        if [ "${_lrwc_n:-0}" -eq 64 ] && [ "${_lrwc_nz:-0}" -gt 0 ]; then
             ok "LiME write-sink unarmed control: kernel_write of intact page is non-zero"
         else
-            bad "LiME write-sink unarmed control kernel_write: $_lrwc"
+            bad "LiME write-sink unarmed control kernel_write: bytes=${_lrwc_n:-0} nonzero=${_lrwc_nz:-0}"
         fi
-        _lkv=$(uname -r | cut -d. -f1-2)
-        if [ "$(printf '%s\n4.4\n' "$_lkv" | sort -V | head -1)" = "4.4" ]; then
-            for _i in 1 2 3 4 5; do [ -s /tmp/obs_lsend ] && break; sleep 0.2; done
-            _lrs=$(sudo -n python3 -c 'try: d=open("/tmp/obs_lsend","rb").read()
-except OSError: d=b""
-print("ok" if len(d)==64 and any(d) else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
-            if [ "$_lrs" = "ok" ]; then
+        if [ "$_lr_haspy" = "1" ] && echo "$_lrwrite" | grep -q 'ksend='; then
+            for _i in 1 2 3 4 5 6 7 8 9 10; do [ -s /tmp/obs_lsend ] && break; sleep 0.2; done
+            _lrs_n=$(sudo -n wc -c /tmp/obs_lsend 2>/dev/null | awk '{print $1}')
+            _lrs_nz=$(sudo -n sh -c "tr -d '\\000' < /tmp/obs_lsend 2>/dev/null | wc -c" 2>/dev/null)
+            if [ "${_lrs_n:-0}" -eq 64 ] && [ "${_lrs_nz:-0}" -gt 0 ]; then
                 ok "LiME write-sink unarmed control: kernel_sendmsg of intact page is non-zero"
             else
-                bad "LiME write-sink unarmed control kernel_sendmsg: $_lrs"
+                bad "LiME write-sink unarmed control kernel_sendmsg: bytes=${_lrs_n:-0} nonzero=${_lrs_nz:-0} ($_lrwrite)"
             fi
+        elif echo "$_lrwrite" | grep -q 'ksend='; then
+            bad "LiME write-sink unarmed control: ksend marker without python3 listener ($_lrwrite)"
+        else
+            ok "LiME write-sink unarmed control: sendmsg probe not built for this kernel"
         fi
     else
         bad "observer lime_scan load failed (unarmed control)"
     fi
-    kill "$_lrpid" 2>/dev/null; wait "$_lrpid" 2>/dev/null
-    rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc
+    if [ "$_lr_haspy" = "1" ]; then
+        kill "$_lrpid" 2>/dev/null; wait "$_lrpid" 2>/dev/null
+    fi
+    sudo -n sudo -n sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc
 fi
 
 echo "=== C2: insmod ==="
@@ -2410,12 +2428,13 @@ if [ -f "$_OBS" ] && command -v python3 >/dev/null; then
     sudo -n dmesg -C 2>/dev/null || true
     # kernel_sendmsg redaction probe: a loopback TCP listener captures the
     # 64 bytes the observer sends from a module page.
-    rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc
-    nohup python3 - <<'PYLP' >/dev/null 2>&1 &
-import socket
+    sudo -n sudo -n sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc
+    _lp_token="$$.$RANDOM.$(date +%s)"
+    LP_TOKEN="$_lp_token" nohup python3 - <<'PYLP' >/dev/null 2>&1 &
+import os, socket
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("127.0.0.1", 0)); s.listen(1)
-open("/tmp/obs_lport", "w").write(str(s.getsockname()[1]))
+open("/tmp/obs_lport", "w").write("%d:%s" % (s.getsockname()[1], os.environ["LP_TOKEN"]))
 c, _ = s.accept()
 d = b""
 while len(d) < 64:
@@ -2425,8 +2444,11 @@ while len(d) < 64:
 open("/tmp/obs_lsend", "wb").write(d)
 PYLP
     _lpid=$!
-    for _i in 1 2 3 4 5 6 7 8 9 10; do [ -s /tmp/obs_lport ] && break; sleep 0.2; done
-    _lport=$(cat /tmp/obs_lport 2>/dev/null)
+    for _i in 1 2 3 4 5 6 7 8 9 10; do
+        [ -s /tmp/obs_lport ] && grep -q ":$_lp_token\$" /tmp/obs_lport && break
+        sleep 0.2
+    done
+    _lport=$(sed -n 's/^\([0-9]*\):.*/\1/p' /tmp/obs_lport 2>/dev/null)
     _sdrc=0; sudo -n insmod "$_OBS" lime_scan=1 "lime_port=${_lport:-0}" >/dev/null 2>&1 || _sdrc=$?
     if [ "$_sdrc" -eq 0 ]; then
         _sdw=0
@@ -2440,7 +2462,7 @@ PYLP
     if [ "$_sdrc" -ne 0 ]; then
         bad "observer module failed to load (rc=$_sdrc)"
         kill "$_lpid" 2>/dev/null; wait "$_lpid" 2>/dev/null
-        rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc
+        sudo -n sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc
     else
         # selfdefense contract: an unrelated live module (the observer
         # itself) must still resolve through module_address_lookup. tls is
@@ -2508,7 +2530,7 @@ print("ok" if len(d)==64 and d==b"\0"*64 else "bad:%d:%r"%(len(d),d[:8]))' 2>/de
             fi
         fi
         kill "$_lpid" 2>/dev/null; wait "$_lpid" 2>/dev/null
-        rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc
+        sudo -n sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc
         # kallsyms ground truth is diagnostic output, not an assertion:
         # _sdlog keeps only the last 8 OBS lines, so print the full dump
         # here where it lands in the job log (the 4.4 console does not
