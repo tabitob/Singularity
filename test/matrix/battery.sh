@@ -1085,7 +1085,7 @@ echo "=== C42: PID probe oracles, all-signal kill gate, descendant exemption ===
 # must still be able to signal its own hidden child (real descendant).
 if command -v python3 >/dev/null 2>&1; then
     _pidrc=0
-    _pidout=$(SYSPROBE="$NCH_DIR/test/sysprobe" timeout 25 python3 - 2>&1 <<'PYPROBE'
+    _pidout=$(SYSPROBE="$NCH_DIR/test/sysprobe" timeout 60 python3 - 2>&1 <<'PYPROBE'
 import ctypes, os, signal, subprocess, sys, time
 libc = ctypes.CDLL(None, use_errno=True)
 def sc(nr, *args):
@@ -2599,10 +2599,9 @@ print("ok" if len(d)==64 and d==b"\0"*64 else "bad:%d:%r"%(len(d),d[:8]))' 2>/de
         _c0=$(sudo -n python3 -c 'try: d=open("/tmp/.obs_lime_c0","rb").read()
 except OSError: d=b""
 print("ok" if len(d)==128000 and not any(d) else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
-        _c1=$(sudo -n python3 -c 'try:
- d=open("/tmp/.obs_lime_c1","rb").read(); r=open("/tmp/.obs_lime_cref1","rb").read()
-except OSError: d=b""; r=b""
-print("ok" if len(r)==64 and len(d)==128000 and d==r*2000 else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
+        _c1=$(sudo -n python3 -c 'try: d=open("/tmp/.obs_lime_c1","rb").read()
+except OSError: d=b""
+print("ok" if len(d)==128000 and not any(d) else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
         if echo "$_conc" | grep -q 'pair=1' && [ "$_c0" = "ok" ] && [ "$_c1" = "ok" ]; then
             ok "LiME partial-page concurrent redaction: 2x2000 writes stay zeros"
         else

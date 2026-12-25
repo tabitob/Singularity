@@ -284,51 +284,43 @@ static void obs_lime_conc_test(void)
     unsigned long offA = 0, offB = 0;
     struct task_struct *t0, *t1;
     struct obs_conc_arg arg0, arg1;
-    char *ref;
 
     if (!lime_conc)
         return;
+    /* Both threads write from inside their partial ranges (expected zeros).
+     * sd_redact_src memsets scratch[0..off) then copies from page+off, so a
+     * concurrent call at offA overwrites a buffer at offB with:
+     *   offB < offA  -> 0 (prefix memset)
+     *   offB >= offA -> redacted copy of page A at offB.
+     * Pick a pair where one overwrite direction produces a non-zero byte in
+     * the other's expected-zero window. */
     for (i = 0; i < obs_cand_nr && a < 0; i++) {
         for (j = 0; j < obs_cand_nr && a < 0; j++) {
-            unsigned long ranges[2][2], ri, off;
+            int detect = 0;
             if (i == j)
                 continue;
             offA = obs_cands[i].off;
-            ranges[0][0] = 0;
-            ranges[0][1] = (obs_cands[j].lo >= 64) ? obs_cands[j].lo : 0;
-            ranges[1][0] = obs_cands[j].hi;
-            ranges[1][1] = PAGE_SIZE;
-            for (ri = 0; ri < 2 && a < 0; ri++) {
-                unsigned long s0 = ranges[ri][0], e0 = ranges[ri][1];
-                for (off = s0; off + 64 <= e0; off += 8) {
-                    int any = 0, eq = 1, detect = 0;
-                    for (k = 0; k < 64; k++) {
-                        if (obs_cands[j].page[off + k])
-                            any = 1;
-                        if (obs_cands[j].copy[off + k] !=
-                            obs_cands[j].page[off + k])
-                            eq = 0;
-                    }
-                    if (!any || !eq)
-                        continue;
-                    if (off < offA) {
+            offB = obs_cands[j].off;
+            if (offA >= offB) {
+                for (k = 0; k < 64; k++) {
+                    if (obs_cands[j].copy[offA + k]) {
                         detect = 1;
-                    } else {
-                        for (k = 0; k < 64; k++) {
-                            if (obs_cands[i].copy[off + k] !=
-                                obs_cands[j].page[off + k]) {
-                                detect = 1;
-                                break;
-                            }
-                        }
-                    }
-                    if (detect) {
-                        a = i;
-                        b = j;
-                        offB = off;
                         break;
                     }
                 }
+            }
+            if (!detect && offB >= offA) {
+                for (k = 0; k < 64; k++) {
+                    if (obs_cands[i].copy[offB + k]) {
+                        detect = 1;
+                        break;
+                    }
+                }
+            }
+            if (detect) {
+                a = i;
+                b = j;
+                break;
             }
         }
     }
@@ -336,14 +328,6 @@ static void obs_lime_conc_test(void)
         pr_info("OBS: lime_conc pair=0 cands=%d\n", obs_cand_nr);
         return;
     }
-    ref = (char *)__get_free_page(GFP_KERNEL);
-    if (!ref) {
-        pr_info("OBS: lime_conc pair=0 no_ref_page\n");
-        return;
-    }
-    memcpy(ref, obs_cands[b].page + offB, 64);
-    obs_lime_write_test(ref, "/tmp/.obs_lime_cref1");
-    free_page((unsigned long)ref);
     atomic_set(&obs_conc_go, 0);
     atomic_set(&obs_conc_started, 0);
     arg0.src = obs_cands[a].page + offA;
