@@ -2527,7 +2527,7 @@ print("ok" if len(d)==64 and d==b"\0"*64 else "bad:%d:%r"%(len(d),d[:8]))' 2>/de
                 bad "LiME write-sink redaction partial page: $_kwp"
             fi
         else
-            ok "LiME partial-page fixture not observed (part=${_part:-missing})"
+            bad "LiME partial-page fixture not observed (part=${_part:-missing})"
         fi
         _lkv=$(uname -r | cut -d. -f1-2)
         if [ "$(printf '%s\n4.4\n' "$_lkv" | sort -V | head -1)" = "4.4" ]; then
