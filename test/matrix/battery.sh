@@ -2465,7 +2465,7 @@ PYLP
     for _hf_i in 1 2 3 4; do
         _hf_r="/tmp/obsfix_ready_${_NCH_NS}_${_hf_i}"
         rm -f "$_hf_r" 2>/dev/null
-        python3 -c "import ctypes,time; ctypes.CDLL(None).prctl(15,b'.cache_obsfix',0,0,0); open('$_hf_r','w').write('1'); time.sleep(120)" >/dev/null 2>&1 &
+        python3 -c "import ctypes,time; ctypes.CDLL(None).prctl(15,b'.cache_obsfix',0,0,0); open('$_hf_r','w').write('1'); time.sleep(3600)" >/dev/null 2>&1 &
         _hf_pids="$_hf_pids $!"
         _hf_w=0
         while [ $_hf_w -lt 300 ] && [ ! -e "$_hf_r" ]; do sleep 0.1; _hf_w=$((_hf_w+1)); done
