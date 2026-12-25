@@ -1759,6 +1759,51 @@ case "$hp_state" in
 esac
 rm -f /tmp/hp.out
 
+echo "=== C51: /proc/net/sockstat TCP inuse excludes hidden sockets ==="
+# Red: a visible control listener on 9999 increments TCP: inuse. Blue: a
+# hidden-port listener on 8443 must not (hiding_tcp.c per-socket count at
+# __inet_hash/inet_unhash + clear_taint_dmesg.c sockstat filter).
+_c51_inuse() {
+    awk '/^TCP:/{for(i=1;i<=NF;i++) if($i=="inuse"){print $(i+1); exit}}' /proc/net/sockstat 2>/dev/null
+}
+_c51_base=$(_c51_inuse)
+nohup python3 -c '
+import socket, time
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+try:
+    s.bind(("0.0.0.0", 8443)); s.listen(1); print("BOUND", flush=True)
+except OSError as e:
+    print("BLOCKED", e.errno, flush=True)
+time.sleep(20)' > /tmp/c51_h.out 2>&1 &
+_c51_hp=$!
+sleep 2
+_c51_state=$(head -1 /tmp/c51_h.out 2>/dev/null)
+if [ "$_c51_state" = "BOUND" ]; then
+    _c51_hid=$(_c51_inuse)
+    nohup python3 -c '
+import socket, time
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("0.0.0.0", 9999)); s.listen(1); print("BOUND", flush=True)
+time.sleep(20)' > /tmp/c51_c.out 2>&1 &
+    _c51_cp=$!
+    sleep 1
+    _c51_ctl=$(_c51_inuse)
+    if [ -n "$_c51_base" ] && [ -n "$_c51_hid" ] && [ -n "$_c51_ctl" ] \
+       && [ "$_c51_hid" -le "$_c51_base" ] \
+       && [ "$_c51_ctl" -ge $((_c51_hid + 1)) ]; then
+        ok "C51 sockstat TCP inuse hides 8443 socket (base=$_c51_base hidden=$_c51_hid control=$_c51_ctl)"
+    else
+        bad "C51 sockstat inuse leak/missing control (base=$_c51_base hidden=$_c51_hid control=$_c51_ctl)"
+    fi
+    kill "$_c51_cp" 2>/dev/null; wait "$_c51_cp" 2>/dev/null
+else
+    bad "C51 hidden listener not bound: ${_c51_state:-no output}"
+fi
+kill "$_c51_hp" 2>/dev/null; wait "$_c51_hp" 2>/dev/null
+rm -f /tmp/c51_h.out /tmp/c51_c.out
+
 echo "=== C13b: hidden-pattern AF_UNIX path filtered from /proc/net/unix ==="
 # Mirrors the hiding_tcp.c unix_sock_is_hidden .cache_ basename rule (63a6542):
 # a bound socket at a hidden-pattern path must be absent from /proc/net/unix

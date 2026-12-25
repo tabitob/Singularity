@@ -495,7 +495,7 @@ def main():
         "C14", "C15", "C16", "C17", "C18", "C19", "C22", "C23", "C23-ia32",
         "C24", "C25", "C26", "C27", "C28", "C29", "C30", "C31", "C31b",
         "C32", "C33", "C34", "C35", "C36", "C37", "C38", "C39", "C40",
-        "C41", "C42", "C43", "C44", "C45", "C46", "C48", "C49", "C50",
+        "C41", "C42", "C43", "C44", "C45", "C46", "C48", "C49", "C50", "C51",
     }
     found_cases = set(re.findall(r'^\s*echo "=== (C[^":]+):', batt, re.M))
     check(
@@ -573,7 +573,7 @@ def main():
     MODULE_TEST_EXEMPT = {
         # module stem: (anchor case(s) in test/matrix/battery.sh, why no name ref)
         "beacon": ("C26", "hidden kthread row asserted via SysRq-T; naming it in the probe would be the leak"),
-        "clear_taint_dmesg": ("C3,C5,C5b,C10,C11,C12,C14,C18,C49", "kallsyms/taint/tracefs/dmesg/loadavg surfaces"),
+        "clear_taint_dmesg": ("C3,C5,C5b,C10,C11,C12,C14,C18,C49,C51", "kallsyms/taint/tracefs/dmesg/loadavg/sockstat surfaces"),
         "hidden_inodes": ("C30,C37,C46", "locks/fdinfo/statfs inode surfaces"),
         "hidden_patterns": ("C5b,C6", "pattern table exercised through its users"),
         "hide_module": ("C3,C4,C38", "module-list hiding + rmmod denial"),
@@ -581,7 +581,7 @@ def main():
         "hiding_notify": ("C6c,C43", "fsnotify/inotify event filter"),
         "hiding_readlink": ("C13e,C48", "vfs_readlink fd-target + proc-secret target filter"),
         "hiding_stat": ("C7,C15,C17", "stat/statx camouflage + unlock window"),
-        "hiding_tcp": ("C13,C13b,C13c,C27,C32,C33,C34,C35,C36,C41,C45", "proc/net + sock_diag + conntrack + D-Bus"),
+        "hiding_tcp": ("C13,C13b,C13c,C27,C32,C33,C34,C35,C36,C41,C45,C51", "proc/net + sock_diag + conntrack + D-Bus + sockstat"),
         "hooks_write": ("C15,C20,C50", "write-hash substitution + write gates"),
         "icmp": ("C8,C40,C41", "ICMP trigger + relay"),
         "icmp_chacha": ("C8", "encrypted trigger relay (C8 exercises the decrypt path)"),

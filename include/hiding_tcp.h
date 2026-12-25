@@ -6,5 +6,10 @@ void hiding_tcp_exit(void);
 notrace long tcp_hiding_filter_netlink(int protocol, unsigned char *buf, long len);
 notrace bool nch_filter_dbus_msg(unsigned char *kbuf, long len);
 notrace int nch_filter_diag_skb(struct sk_buff *skb);
+/* Live count of hidden TCP sockets, maintained per socket lifecycle (no
+ * hashinfo walk from a read path): sockstat subtracts it. */
+notrace int nch_hidden_tcp_sock_count(void);
+notrace void nch_hidden_tcp_sock_acquire(struct sock *sk);
+notrace void nch_hidden_tcp_sock_release(struct sock *sk);
 
 #endif
