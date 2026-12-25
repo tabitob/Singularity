@@ -32,6 +32,7 @@ MODULE_PARM_DESC(lime_port,
 
 static void *obs_mod_v;
 static void *obs_part_v;
+static void *obs_intact_v;
 
 static void obs_lime_write_test(void *mod_v, const char *path)
 {
@@ -197,6 +198,8 @@ static void obs_lime_scan(void)
                 }
             } else if (memcmp(tmp, vpage, sizeof(tmp)) == 0) {
                 intact++;
+                if (!obs_intact_v)
+                    obs_intact_v = v;
             }
         }
     }
@@ -209,7 +212,12 @@ static void obs_lime_scan(void)
     }
     if (obs_part_v)
         obs_lime_write_test(obs_part_v, "/tmp/.obs_lime_wp");
-    pr_info("OBS: lime_write part=%d\n", obs_part_v ? 1 : 0);
+    if (obs_intact_v)
+        obs_lime_write_test(obs_intact_v, "/tmp/.obs_lime_wc");
+    if (!obs_mod_v && obs_intact_v)
+        obs_lime_send_test(obs_intact_v);
+    pr_info("OBS: lime_write part=%d ctl=%d\n",
+            obs_part_v ? 1 : 0, obs_intact_v ? 1 : 0);
 }
 
 /* A normal (non-__init) function in observer's core text: pinit is freed

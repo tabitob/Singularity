@@ -136,15 +136,39 @@ else
     bad "no artifacts: $NCH_DIR"
 fi
 
-# LiME-style physical scan, unarmed control: before the module loads, the
-# observer's LiME read primitive (copy_mc_to_kernel when the arch defines
-# it, else copy_page) must copy every non-zero RAM page intact (zeroed=0,
-# intact>=1). C22 repeats this scan armed and expects module pages zeroed.
+# LiME-style physical scan + write-sink probe, unarmed control: before the
+# module loads, the observer's LiME read primitive (copy_mc_to_kernel when
+# the arch defines it, else copy_page) must copy every non-zero RAM page
+# intact (zeroed=0, intact>=1), and kernel_write / kernel_sendmsg from an
+# intact page must deliver the real non-zero bytes. C22 repeats this armed
+# and expects module pages zeroed / redacted to zeros while the intact
+# control page stays non-zero.
 _OBS_LIME="$NCH_DIR/test/matrix/6.8/observer.ko"
 if [ "$_pre_armed" = "0" ] && [ -f "$_OBS_LIME" ]; then
     sudo -n dmesg -C 2>/dev/null || true
-    if sudo -n insmod "$_OBS_LIME" lime_scan=1 >/dev/null 2>&1; then
-        sleep 1
+    rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc
+    nohup python3 - <<'PYLPR' >/dev/null 2>&1 &
+import socket
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", 0)); s.listen(1)
+open("/tmp/obs_lport", "w").write(str(s.getsockname()[1]))
+c, _ = s.accept()
+d = b""
+while len(d) < 64:
+    b = c.recv(64 - len(d))
+    if not b: break
+    d += b
+open("/tmp/obs_lsend", "wb").write(d)
+PYLPR
+    _lrpid=$!
+    for _i in 1 2 3 4 5 6 7 8 9 10; do [ -s /tmp/obs_lport ] && break; sleep 0.2; done
+    _lrport=$(cat /tmp/obs_lport 2>/dev/null)
+    if sudo -n insmod "$_OBS_LIME" lime_scan=1 "lime_port=${_lrport:-0}" >/dev/null 2>&1; then
+        _lrw=0
+        while [ $_lrw -lt 60 ]; do
+            sudo -n dmesg | grep -q 'OBS: lime_write part=' && break
+            sleep 0.5; _lrw=$((_lrw+1))
+        done
         _lred=$(sudo -n dmesg | grep 'OBS: lime_scan' | tail -1)
         sudo -n rmmod observer 2>/dev/null || true
         _lrz=$(echo "$_lred" | sed -n 's/.*zeroed=\([0-9]*\).*/\1/p')
@@ -154,9 +178,31 @@ if [ "$_pre_armed" = "0" ] && [ -f "$_OBS_LIME" ]; then
         else
             bad "LiME-style scan unarmed control unexpected: $_lred"
         fi
+        _lrwc=$(sudo -n python3 -c 'try: d=open("/tmp/.obs_lime_wc","rb").read()
+except OSError: d=b""
+print("ok" if len(d)==64 and any(d) else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
+        if [ "$_lrwc" = "ok" ]; then
+            ok "LiME write-sink unarmed control: kernel_write of intact page is non-zero"
+        else
+            bad "LiME write-sink unarmed control kernel_write: $_lrwc"
+        fi
+        _lkv=$(uname -r | cut -d. -f1-2)
+        if [ "$(printf '%s\n4.4\n' "$_lkv" | sort -V | head -1)" = "4.4" ]; then
+            for _i in 1 2 3 4 5; do [ -s /tmp/obs_lsend ] && break; sleep 0.2; done
+            _lrs=$(sudo -n python3 -c 'try: d=open("/tmp/obs_lsend","rb").read()
+except OSError: d=b""
+print("ok" if len(d)==64 and any(d) else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
+            if [ "$_lrs" = "ok" ]; then
+                ok "LiME write-sink unarmed control: kernel_sendmsg of intact page is non-zero"
+            else
+                bad "LiME write-sink unarmed control kernel_sendmsg: $_lrs"
+            fi
+        fi
     else
         bad "observer lime_scan load failed (unarmed control)"
     fi
+    kill "$_lrpid" 2>/dev/null; wait "$_lrpid" 2>/dev/null
+    rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc
 fi
 
 echo "=== C2: insmod ==="
@@ -344,12 +390,11 @@ if [ "$_MACT" = "1" ]; then
         ok "/dev/mem absent"
     fi
     if [ -e /dev/crash ]; then
-        sudo -n head -c 16 /dev/crash >/dev/null 2>&1
-        _crc=$?
-        if [ "$_crc" -eq 0 ]; then
-            bad "/dev/crash readable while armed (crash driver exposes RAM)"
+        _crbytes=$(sudo -n dd if=/dev/crash bs=16 count=1 2>/dev/null | wc -c)
+        if [ "${_crbytes:-0}" -gt 0 ]; then
+            bad "/dev/crash returned $_crbytes bytes while armed (crash driver exposes RAM)"
         else
-            ok "/dev/crash present but unreadable (rc=$_crc)"
+            ok "/dev/crash present but returns 0 bytes (not a RAM source)"
         fi
     else
         ok "/dev/crash absent"
@@ -2365,7 +2410,7 @@ if [ -f "$_OBS" ] && command -v python3 >/dev/null; then
     sudo -n dmesg -C 2>/dev/null || true
     # kernel_sendmsg redaction probe: a loopback TCP listener captures the
     # 64 bytes the observer sends from a module page.
-    rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp
+    rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc
     nohup python3 - <<'PYLP' >/dev/null 2>&1 &
 import socket
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -2383,13 +2428,19 @@ PYLP
     for _i in 1 2 3 4 5 6 7 8 9 10; do [ -s /tmp/obs_lport ] && break; sleep 0.2; done
     _lport=$(cat /tmp/obs_lport 2>/dev/null)
     _sdrc=0; sudo -n insmod "$_OBS" lime_scan=1 "lime_port=${_lport:-0}" >/dev/null 2>&1 || _sdrc=$?
-    sleep 1
+    if [ "$_sdrc" -eq 0 ]; then
+        _sdw=0
+        while [ $_sdw -lt 60 ]; do
+            sudo -n dmesg | grep -q 'OBS: lime_write part=' && break
+            sleep 0.5; _sdw=$((_sdw+1))
+        done
+    fi
     _sdlog=$(sudo -n dmesg | grep -E 'OBS:' | tail -12)
     sudo -n rmmod observer 2>/dev/null || true
     if [ "$_sdrc" -ne 0 ]; then
         bad "observer module failed to load (rc=$_sdrc)"
         kill "$_lpid" 2>/dev/null; wait "$_lpid" 2>/dev/null
-        rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp
+        rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc
     else
         # selfdefense contract: an unrelated live module (the observer
         # itself) must still resolve through module_address_lookup. tls is
@@ -2416,6 +2467,19 @@ print("ok" if len(d)==64 and d==b"\0"*64 else "bad:%d:%r"%(len(d),d[:8]))' 2>/de
             bad "LiME write-sink redaction kernel_write: $_kwr"
         fi
         _part=$(echo "$_sdlog" | grep 'OBS: lime_write part=' | tail -1 | sed -n 's/.*part=\([0-9]*\).*/\1/p')
+        _ctl=$(echo "$_sdlog" | grep 'OBS: lime_write part=' | tail -1 | sed -n 's/.*ctl=\([0-9]*\).*/\1/p')
+        if [ "$_ctl" = "1" ]; then
+            _kwc=$(sudo -n python3 -c 'try: d=open("/tmp/.obs_lime_wc","rb").read()
+except OSError: d=b""
+print("ok" if len(d)==64 and any(d) else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
+            if [ "$_kwc" = "ok" ]; then
+                ok "LiME write-sink redaction: intact control page stays non-zero"
+            else
+                bad "LiME write-sink redaction intact control page: $_kwc"
+            fi
+        else
+            ok "LiME intact-page control not observed (ctl=${_ctl:-missing})"
+        fi
         if [ "$_part" = "1" ]; then
             _kwp=$(sudo -n python3 -c 'import sys
 d=open("/tmp/.obs_lime_wp","rb").read()
@@ -2444,7 +2508,7 @@ print("ok" if len(d)==64 and d==b"\0"*64 else "bad:%d:%r"%(len(d),d[:8]))' 2>/de
             fi
         fi
         kill "$_lpid" 2>/dev/null; wait "$_lpid" 2>/dev/null
-        rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp
+        rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc
         # kallsyms ground truth is diagnostic output, not an assertion:
         # _sdlog keeps only the last 8 OBS lines, so print the full dump
         # here where it lands in the job log (the 4.4 console does not

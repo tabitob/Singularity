@@ -28,7 +28,7 @@ Singularity is a sophisticated rootkit that operates at the kernel level, provid
 - **Remote Access**: ChaCha20-encrypted ICMP-triggered reverse shell with automatic hiding
 - **Anti-Detection**: Evade eBPF-based runtime security tools (Falco, Tracee), bypass Linux Kernel Runtime Guard (LKRG), and prevent io_uring bypass attempts
 - **Audit Evasion**: Drop audit messages for hidden processes at netlink level with statistics tracking and socket inode filtering
-- **Memory Forensics Evasion**: Block LiME and AVML acquisition paths and filter /proc/kcore, /proc/kallsyms, /proc/vmallocinfo (kernel >= 4.17; < 4.17 has no physical-dump zeroing); a raw physical-RAM dump of a live armed kernel still contains module text/rodata and hidden task_structs (structural residual)
+- **Memory Forensics Evasion**: Block LiME and AVML acquisition paths and filter /proc/kcore, /proc/kallsyms, /proc/vmallocinfo on all tiers — LiME page copies are zeroed for module pages and hidden task_struct ranges (`copy_mc_to_kernel` kprobe on >= 5.8, `copy_page` kprobe on < 5.8, plus write-sink redaction for kmap-based dumpers on `kernel_write`/`vfs_write`/`kernel_sendmsg`), /dev/mem System RAM reads are blocked by CONFIG_STRICT_DEVMEM, and /dev/crash is absent or unreadable; a raw physical-RAM dump through an uninstrumented kernel module still contains module text/rodata and hidden task_structs (structural residual)
 - **Cgroup Filtering**: Filter hidden PIDs from cgroup.procs
 - **Syslog Evasion**: Hook do_syslog to filter klogctl() kernel ring buffer access
 - **Debugfs Evasion**: Filter output of tools like debugfs that read raw block devices
@@ -61,7 +61,7 @@ Singularity is a sophisticated rootkit that operates at the kernel level, provid
 - Socket inode tracking for comprehensive network hiding
 - Cgroup PID filtering to prevent detection via `/sys/fs/cgroup/*/cgroup.procs`
 - TaskStats netlink blocking to prevent PID enumeration
-- Physical memory acquisition resistance (>= 4.17): kprobe on `copy_mc_to_kernel` intercepts LiME page copies and redirects module pages and hidden task_struct ranges to zeroed buffers; AVML blocked via /proc/kcore read hook
+- Physical memory acquisition resistance (all tiers): kprobe on `copy_mc_to_kernel` (>= 5.8) and `copy_page` (< 5.8) intercepts LiME page copies and redirects module pages and hidden task_struct ranges to zeroed buffers; kprobes on `kernel_write`, `vfs_write` (< 5.10, KERNEL_DS only) and `kernel_sendmsg` redact direct-map page buffers of kmap-based dumpers (LiME 1.7.5); AVML is blocked via /proc/kcore read denial, CONFIG_STRICT_DEVMEM (/dev/mem) and /dev/crash absence
 - /proc/kcore, /proc/kallsyms, /proc/vmallocinfo read filtering
 - do_syslog hook to filter klogctl() and prevent kernel ring buffer leaks
 - Block device output filtering to evade debugfs and similar disk forensics tools
@@ -419,7 +419,7 @@ Hidden processes and connections generate zero events visible to eBPF security t
 
 **Disk Forensics**: debugfs, e2fsck (output filtered via write hook)
 
-**Memory Forensics**: LiME (physical pages zeroed via `copy_mc_to_kernel` kprobe on kernels >= 4.17; on 3.10/4.4 the kprobe backend installs no RAM-walk hooks, so a physical dump sees module text), AVML (blocked at /proc/kcore read); Volatility `linux.hidden_modules` has not been run in CI — `mod_tree` removal is active on kernels >= 4.4 with CONFIG_MODULES_TREE_LOOKUP (C22 observer scan; 3.10 is list-only)
+**Memory Forensics**: LiME (physical pages zeroed on all tiers — `copy_mc_to_kernel` kprobe on >= 5.8, `copy_page` kprobe on < 5.8, and `kernel_write`/`vfs_write`/`kernel_sendmsg` buffer redaction for kmap-based LiME 1.7.5; armed observer scan in C22 verifies zeroed module pages against intact control pages), AVML (blocked at /proc/kcore read; /dev/mem System RAM denied by CONFIG_STRICT_DEVMEM; /dev/crash absent or unreadable), Volatility `linux.hidden_modules` has not been run in CI — `mod_tree` removal is active on kernels >= 4.4 with CONFIG_MODULES_TREE_LOOKUP (C22 observer scan; 3.10 is list-only). An arbitrary kernel module can still read the direct map with its own copy primitive (structural residual)
 
 **Network**: netstat, ss, lsof, tcpdump, wireshark, conntrack, nload, iftop, /proc/net/*
 
@@ -474,7 +474,8 @@ Hidden processes and connections generate zero events visible to eBPF security t
 | taskstats_user_cmd | task.c | Block TaskStats queries for hidden PIDs |
 | sched_process_fork (tracepoint) | trace.c | Track child processes |
 | wake_up_new_task | trace.c | Track child processes (fork paths that skip the tracepoint) |
-| copy_mc_to_kernel (kprobe) | selfdefense.c | Zero module pages and hidden task_struct ranges in LiME physical dumps |
+| copy_mc_to_kernel / copy_page (kprobe) | selfdefense.c | Zero module pages and hidden task_struct ranges in LiME physical dumps (>= 5.8 / < 5.8) |
+| kernel_write / vfs_write / kernel_sendmsg (kprobe) | selfdefense.c | Redact module-owned page buffers at write sinks (kmap-based LiME 1.7.5) |
 | bpf_ringbuf_reserve_dynptr | bpf_hook.c | Suppress dynptr-based ringbuffer writes from hidden tasks |
 | kprobe_ftrace_handler | lkrg_bypass.c | Bypass LKRG kprobe detection |
 | p_cmp_creds, p_cmp_tasks | lkrg_bypass.c | Bypass LKRG credential checks |
