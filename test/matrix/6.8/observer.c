@@ -214,6 +214,9 @@ static void obs_lime_scan(void)
         obs_lime_write_test(obs_part_v, "/tmp/.obs_lime_wp");
     if (obs_intact_v)
         obs_lime_write_test(obs_intact_v, "/tmp/.obs_lime_wc");
+    /* Control: an unrelated module's own text must NOT be redacted, and
+     * its return address must not be mistaken for a self-write. */
+    obs_lime_write_test((void *)obs_lime_scan, "/tmp/.obs_lime_wt");
     if (!obs_mod_v && obs_intact_v)
         obs_lime_send_test(obs_intact_v);
     pr_info("OBS: lime_write part=%d ctl=%d\n",

@@ -932,6 +932,35 @@ static int notrace sd_redact_write_buf(struct pt_regs *regs)
     return 0;
 }
 
+/* Precise self-write predicate: does ret_ip execute from THIS module?
+ * Checks our own memory map rather than nch_self(), and counts init-class
+ * sections only while the module is still coming up. Once MODULE_STATE_LIVE
+ * the kernel has freed init sections and module_alloc() can reuse both
+ * their VA and physical pages for an unrelated module; a stale range must
+ * not classify that module's write as ours (nor make copy_mc zero its
+ * pages). */
+static notrace bool sd_self_text(unsigned long addr)
+{
+#if defined(NCH_HAVE_MOD_MEM)
+    enum mod_mem_type s;
+    bool live = (READ_ONCE(THIS_MODULE->state) == MODULE_STATE_LIVE);
+
+    for (s = 0; s < MOD_MEM_NUM_TYPES; s++) {
+        unsigned long b, z;
+
+        if (live && mod_mem_type_is_init(s))
+            continue;
+        b = (unsigned long)THIS_MODULE->mem[s].base;
+        z = (unsigned long)THIS_MODULE->mem[s].size;
+        if (b && z && addr >= b && addr < b + z)
+            return true;
+    }
+    return false;
+#else
+    return nch_self(addr);
+#endif
+}
+
 /* The module itself writes loader_blob (module .rodata, a registered module
  * page) through nch_kernel_write/nch_portable; those calls must pass through
  * untouched. At kprobe entry the caller's return address is the word at
@@ -942,7 +971,7 @@ static notrace bool sd_caller_is_self(struct pt_regs *regs)
 
     if (regs && regs->sp)
         ret_ip = READ_ONCE(*(unsigned long *)regs->sp);
-    return nch_self(ret_ip);
+    return sd_self_text(ret_ip);
 }
 
 static int notrace sd_kernel_write_pre(struct kprobe *p, struct pt_regs *regs)
