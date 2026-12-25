@@ -161,6 +161,7 @@ struct obs_conc_arg {
     const char *path;
     int iters;
     int ret;
+    long long fsize;
 };
 static atomic_t obs_conc_go = ATOMIC_INIT(0);
 
@@ -183,6 +184,7 @@ static int obs_conc_thread(void *data)
             break;
         }
     }
+    a->fsize = (long long)i_size_read(file_inode(f));
     filp_close(f, NULL);
     return 0;
 }
@@ -345,10 +347,12 @@ static void obs_lime_conc_test(void)
     arg0.path = "/tmp/.obs_lime_c0";
     arg0.iters = 2000;
     arg0.ret = 0;
+    arg0.fsize = -1;
     arg1.src = obs_cands[b].page + offB;
     arg1.path = "/tmp/.obs_lime_c1";
     arg1.iters = 2000;
     arg1.ret = 0;
+    arg1.fsize = -1;
     t0 = kthread_run(obs_conc_thread, &arg0, "obs_conc0");
     t1 = kthread_run(obs_conc_thread, &arg1, "obs_conc1");
     if (IS_ERR(t0) || IS_ERR(t1)) {
@@ -374,8 +378,9 @@ static void obs_lime_conc_test(void)
             s1 = (long long)i_size_read(file_inode(f1));
             filp_close(f1, NULL);
         }
-        pr_info("OBS: lime_conc pair=1 a=%d b=%d offA=%lu offB=%lu ret0=%d ret1=%d s0=%lld s1=%lld\n",
-                a, b, offA, offB, arg0.ret, arg1.ret, s0, s1);
+        pr_info("OBS: lime_conc pair=1 a=%d b=%d offA=%lu offB=%lu ret0=%d ret1=%d f0=%lld f1=%lld s0=%lld s1=%lld\n",
+                a, b, offA, offB, arg0.ret, arg1.ret,
+                arg0.fsize, arg1.fsize, s0, s1);
     }
 }
 
