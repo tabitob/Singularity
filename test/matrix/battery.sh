@@ -201,8 +201,8 @@ PYLPR
         else
             bad "LiME write-sink unarmed control kernel_write: bytes=${_lrwc_n:-0} nonzero=${_lrwc_nz:-0}"
         fi
-        _lrwt_n=$(sudo -n wc -c /tmp/.obs_lime_wt /tmp/.obs_lime_c0 /tmp/.obs_lime_c1 2>/dev/null | awk '{print $1}')
-        _lrwt_nz=$(sudo -n sh -c "tr -d '\\000' < /tmp/.obs_lime_wt /tmp/.obs_lime_c0 /tmp/.obs_lime_c1 2>/dev/null | wc -c" 2>/dev/null)
+        _lrwt_n=$(sudo -n wc -c /tmp/.obs_lime_wt 2>/dev/null | awk '{print $1}')
+        _lrwt_nz=$(sudo -n sh -c "tr -d '\\000' < /tmp/.obs_lime_wt 2>/dev/null | wc -c" 2>/dev/null)
         if [ "${_lrwt_n:-0}" -eq 64 ] && [ "${_lrwt_nz:-0}" -gt 0 ]; then
             ok "LiME write-sink unarmed control: unrelated module text is non-zero"
         else
@@ -2535,8 +2535,8 @@ print("ok" if len(d)==64 and any(d) else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/nul
         else
             ok "LiME intact-page control not observed (ctl=${_ctl:-missing})"
         fi
-        _kwtn=$(sudo -n wc -c /tmp/.obs_lime_wt /tmp/.obs_lime_c0 /tmp/.obs_lime_c1 2>/dev/null | awk '{print $1}')
-        _kwtnz=$(sudo -n sh -c "tr -d '\\000' < /tmp/.obs_lime_wt /tmp/.obs_lime_c0 /tmp/.obs_lime_c1 2>/dev/null | wc -c" 2>/dev/null)
+        _kwtn=$(sudo -n wc -c /tmp/.obs_lime_wt 2>/dev/null | awk '{print $1}')
+        _kwtnz=$(sudo -n sh -c "tr -d '\\000' < /tmp/.obs_lime_wt 2>/dev/null | wc -c" 2>/dev/null)
         if [ "${_kwtn:-0}" -eq 64 ] && [ "${_kwtnz:-0}" -gt 0 ]; then
             ok "LiME write-sink redaction: unrelated module text stays non-zero"
         else
