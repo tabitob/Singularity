@@ -146,7 +146,7 @@ fi
 _OBS_LIME="$NCH_DIR/test/matrix/6.8/observer.ko"
 if [ "$_pre_armed" = "0" ] && [ -f "$_OBS_LIME" ]; then
     sudo -n dmesg -C 2>/dev/null || true
-    sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc /tmp/.obs_lime_wt
+    sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc /tmp/.obs_lime_wt /tmp/.obs_lime_c0 /tmp/.obs_lime_c1
     _lr_token="$$.$RANDOM.$(date +%s)"
     _lr_haspy=0
     if command -v python3 >/dev/null 2>&1; then
@@ -201,8 +201,8 @@ PYLPR
         else
             bad "LiME write-sink unarmed control kernel_write: bytes=${_lrwc_n:-0} nonzero=${_lrwc_nz:-0}"
         fi
-        _lrwt_n=$(sudo -n wc -c /tmp/.obs_lime_wt 2>/dev/null | awk '{print $1}')
-        _lrwt_nz=$(sudo -n sh -c "tr -d '\\000' < /tmp/.obs_lime_wt 2>/dev/null | wc -c" 2>/dev/null)
+        _lrwt_n=$(sudo -n wc -c /tmp/.obs_lime_wt /tmp/.obs_lime_c0 /tmp/.obs_lime_c1 2>/dev/null | awk '{print $1}')
+        _lrwt_nz=$(sudo -n sh -c "tr -d '\\000' < /tmp/.obs_lime_wt /tmp/.obs_lime_c0 /tmp/.obs_lime_c1 2>/dev/null | wc -c" 2>/dev/null)
         if [ "${_lrwt_n:-0}" -eq 64 ] && [ "${_lrwt_nz:-0}" -gt 0 ]; then
             ok "LiME write-sink unarmed control: unrelated module text is non-zero"
         else
@@ -228,7 +228,7 @@ PYLPR
     if [ "$_lr_haspy" = "1" ]; then
         kill "$_lrpid" 2>/dev/null; wait "$_lrpid" 2>/dev/null
     fi
-    sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc /tmp/.obs_lime_wt
+    sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc /tmp/.obs_lime_wt /tmp/.obs_lime_c0 /tmp/.obs_lime_c1
 fi
 
 echo "=== C2: insmod ==="
@@ -2436,7 +2436,7 @@ if [ -f "$_OBS" ] && command -v python3 >/dev/null; then
     sudo -n dmesg -C 2>/dev/null || true
     # kernel_sendmsg redaction probe: a loopback TCP listener captures the
     # 64 bytes the observer sends from a module page.
-    sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc /tmp/.obs_lime_wt
+    sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc /tmp/.obs_lime_wt /tmp/.obs_lime_c0 /tmp/.obs_lime_c1
     _lp_token="$$.$RANDOM.$(date +%s)"
     LP_TOKEN="$_lp_token" nohup python3 - <<'PYLP' >/dev/null 2>&1 &
 import os, socket
@@ -2477,7 +2477,7 @@ while not os.path.exists('$_hf_stop'): time.sleep(0.05)" >/dev/null 2>&1 &
     if [ "$_hf_ok" != "1" ]; then
         bad "hidden-task fixture failed to register (prctl marker missing)"
     fi
-    _sdrc=0; sudo -n insmod "$_OBS" lime_scan=1 "lime_port=${_lport:-0}" >/dev/null 2>&1 || _sdrc=$?
+    _sdrc=0; sudo -n insmod "$_OBS" lime_scan=1 lime_conc=1 "lime_port=${_lport:-0}" >/dev/null 2>&1 || _sdrc=$?
     if [ "$_sdrc" -eq 0 ]; then
         _sdw=0
         while [ $_sdw -lt 60 ]; do
@@ -2495,7 +2495,7 @@ while not os.path.exists('$_hf_stop'): time.sleep(0.05)" >/dev/null 2>&1 &
     if [ "$_sdrc" -ne 0 ]; then
         bad "observer module failed to load (rc=$_sdrc)"
         kill "$_lpid" 2>/dev/null; wait "$_lpid" 2>/dev/null
-        sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc /tmp/.obs_lime_wt
+        sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc /tmp/.obs_lime_wt /tmp/.obs_lime_c0 /tmp/.obs_lime_c1
     else
         # selfdefense contract: an unrelated live module (the observer
         # itself) must still resolve through module_address_lookup. tls is
@@ -2535,8 +2535,8 @@ print("ok" if len(d)==64 and any(d) else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/nul
         else
             ok "LiME intact-page control not observed (ctl=${_ctl:-missing})"
         fi
-        _kwtn=$(sudo -n wc -c /tmp/.obs_lime_wt 2>/dev/null | awk '{print $1}')
-        _kwtnz=$(sudo -n sh -c "tr -d '\\000' < /tmp/.obs_lime_wt 2>/dev/null | wc -c" 2>/dev/null)
+        _kwtn=$(sudo -n wc -c /tmp/.obs_lime_wt /tmp/.obs_lime_c0 /tmp/.obs_lime_c1 2>/dev/null | awk '{print $1}')
+        _kwtnz=$(sudo -n sh -c "tr -d '\\000' < /tmp/.obs_lime_wt /tmp/.obs_lime_c0 /tmp/.obs_lime_c1 2>/dev/null | wc -c" 2>/dev/null)
         if [ "${_kwtn:-0}" -eq 64 ] && [ "${_kwtnz:-0}" -gt 0 ]; then
             ok "LiME write-sink redaction: unrelated module text stays non-zero"
         else
@@ -2554,6 +2554,18 @@ print("ok" if len(d)==64 and d==b"\0"*64 else "bad:%d:%r"%(len(d),d[:8]))' 2>/de
         else
             bad "LiME partial-page fixture not observed (part=${_part:-missing})"
         fi
+        _conc=$(echo "$_sdlog" | grep 'OBS: lime_conc' | tail -1)
+        _c0=$(sudo -n python3 -c 'try: d=open("/tmp/.obs_lime_c0","rb").read()
+except OSError: d=b""
+print("ok" if len(d)==64 and d==b"\0"*64 else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
+        _c1=$(sudo -n python3 -c 'try: d=open("/tmp/.obs_lime_c1","rb").read()
+except OSError: d=b""
+print("ok" if len(d)==64 and d==b"\0"*64 else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
+        if echo "$_conc" | grep -q 'pair=1' && [ "$_c0" = "ok" ] && [ "$_c1" = "ok" ]; then
+            ok "LiME partial-page concurrent redaction: 2x2000 writes stay zeros"
+        else
+            bad "LiME partial-page concurrent redaction: $_conc c0=$_c0 c1=$_c1"
+        fi
         _lkv=$(uname -r | cut -d. -f1-2)
         if [ "$(printf '%s\n4.4\n' "$_lkv" | sort -V | head -1)" = "4.4" ]; then
             for _i in 1 2 3 4 5; do [ -s /tmp/obs_lsend ] && break; sleep 0.2; done
@@ -2570,7 +2582,7 @@ print("ok" if len(d)==64 and d==b"\0"*64 else "bad:%d:%r"%(len(d),d[:8]))' 2>/de
             fi
         fi
         kill "$_lpid" 2>/dev/null; wait "$_lpid" 2>/dev/null
-        sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc /tmp/.obs_lime_wt
+        sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc /tmp/.obs_lime_wt /tmp/.obs_lime_c0 /tmp/.obs_lime_c1
         # kallsyms ground truth is diagnostic output, not an assertion:
         # _sdlog keeps only the last 8 OBS lines, so print the full dump
         # here where it lands in the job log (the 4.4 console does not

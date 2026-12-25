@@ -14,6 +14,9 @@
 #include <linux/net.h>
 #include <linux/in.h>
 #include <linux/fs.h>
+#include <linux/kthread.h>
+#include <linux/delay.h>
+#include <linux/atomic.h>
 #include <net/net_namespace.h>
 #include <asm/module.h>
 #include <asm/pgtable.h>
@@ -33,15 +36,36 @@ module_param(lime_port, int, 0);
 MODULE_PARM_DESC(lime_port,
                  "TCP port on 127.0.0.1 for the kernel_sendmsg redaction test");
 
+static int lime_conc;
+module_param(lime_conc, int, 0);
+MODULE_PARM_DESC(lime_conc,
+                 "concurrent partial-page write redaction stress (2 kthreads)");
+
 static void *obs_mod_v;
 static void *obs_part_v;
 static unsigned long obs_part_off;
 static void *obs_intact_v;
 
+static ssize_t obs_write64(struct file *f, const void *buf)
+{
+    loff_t pos = 0;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+    return kernel_write(f, buf, 64, &pos);
+#else
+    {
+        mm_segment_t oldfs = get_fs();
+        ssize_t ret;
+        set_fs(KERNEL_DS);
+        ret = vfs_write(f, (const char __user *)buf, 64, &pos);
+        set_fs(oldfs);
+        return ret;
+    }
+#endif
+}
+
 static void obs_lime_write_test(void *mod_v, const char *path)
 {
     struct file *f;
-    loff_t pos = 0;
     ssize_t wret;
 
     f = filp_open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
@@ -49,16 +73,7 @@ static void obs_lime_write_test(void *mod_v, const char *path)
         pr_info("OBS: lime_write kwrite=open_fail\n");
         return;
     }
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
-    wret = kernel_write(f, mod_v, 64, &pos);
-#else
-    {
-        mm_segment_t oldfs = get_fs();
-        set_fs(KERNEL_DS);
-        wret = vfs_write(f, (const char __user *)mod_v, 64, &pos);
-        set_fs(oldfs);
-    }
-#endif
+    wret = obs_write64(f, mod_v);
     filp_close(f, NULL);
     pr_info("OBS: lime_write kwrite=%zd path=%s\n", wret, path);
 }
@@ -126,6 +141,46 @@ static void obs_lime_copy_page(char *dst, void *src)
 #endif
 }
 
+#define OBS_MAX_CAND 8
+struct obs_cand {
+    unsigned char *page;
+    unsigned long off;
+    unsigned char copy[PAGE_SIZE];
+};
+static struct obs_cand obs_cands[OBS_MAX_CAND];
+static int obs_cand_nr;
+
+struct obs_conc_arg {
+    const void *src;
+    const char *path;
+    int iters;
+    int ret;
+};
+static atomic_t obs_conc_go = ATOMIC_INIT(0);
+
+static int obs_conc_thread(void *data)
+{
+    struct obs_conc_arg *a = data;
+    struct file *f;
+    int i;
+
+    f = filp_open(a->path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (IS_ERR(f)) {
+        a->ret = -1;
+        return 0;
+    }
+    while (!atomic_read(&obs_conc_go))
+        msleep(1);
+    for (i = 0; i < a->iters; i++) {
+        if (obs_write64(f, a->src) != 64) {
+            a->ret = -2;
+            break;
+        }
+    }
+    filp_close(f, NULL);
+    return 0;
+}
+
 /* Deterministic partial-range fixture: battery spawns a .cache_obsfix task;
  * hidden_pids registered its task_struct physical range via
  * sd_register_hidden_task(). Test the exact task_struct pages instead of
@@ -136,57 +191,135 @@ static void obs_lime_copy_page(char *dst, void *src)
  * found=0 -> C22 fails. */
 static void obs_lime_partial_check(char *vpage)
 {
-    struct task_struct *t = NULL, *p;
-    unsigned long start, end, page;
+    struct task_struct *tasks[4], *p;
+    int nt = 0, ti;
     int found = 0;
 
+    obs_cand_nr = 0;
     rcu_read_lock();
     for_each_process(p) {
-        if (strncmp(p->comm, ".cache_obsfix", 13) == 0) {
-            t = p;
-            get_task_struct(t);
-            break;
+        if (strncmp(p->comm, ".cache_obsfix", 13) != 0)
+            continue;
+        if (nt < (int)ARRAY_SIZE(tasks)) {
+            get_task_struct(p);
+            tasks[nt++] = p;
         }
     }
     rcu_read_unlock();
-    if (!t) {
+    if (!nt) {
         pr_info("OBS: lime_partial found=0 task=absent\n");
         return;
     }
-    start = (unsigned long)t;
-    end = start + sizeof(*t);
-    for (page = start & PAGE_MASK; page < end && !found; page += PAGE_SIZE) {
-        unsigned char *direct = (unsigned char *)page;
-        unsigned long lo = (start > page) ? (start - page) : 0;
-        unsigned long hi = (end < page + PAGE_SIZE) ? (end - page) : PAGE_SIZE;
-        unsigned long i, j;
+    for (ti = 0; ti < nt; ti++) {
+        struct task_struct *t = tasks[ti];
+        unsigned long start = (unsigned long)t;
+        unsigned long end = start + sizeof(*t);
+        unsigned long page;
 
-        if (hi <= lo || hi - lo < 64)
-            continue;
-        obs_lime_copy_page(vpage, (void *)page);
-        /* The hook zeroes the registered [lo,hi) range; bytes outside it
-         * may change concurrently, so judge only a 64-byte window inside
-         * the registered range. A backend that ignores partial ranges
-         * (copy_page on <5.8) copies the page unchanged: no window is both
-         * all-zero in the copy and non-zero in direct memory. */
-        for (i = lo; i + 64 <= hi; i++) {
-            bool any = false, allz = true;
-            for (j = 0; j < 64; j++) {
-                if (direct[i + j])
-                    any = true;
-                if (vpage[i + j])
-                    allz = false;
+        for (page = start & PAGE_MASK; page < end; page += PAGE_SIZE) {
+            unsigned char *direct = (unsigned char *)page;
+            unsigned long lo = (start > page) ? (start - page) : 0;
+            unsigned long hi = (end < page + PAGE_SIZE)
+                               ? (end - page) : PAGE_SIZE;
+            unsigned long i, j;
+            bool partial_nonzero = false;
+
+            if (hi <= lo || hi - lo < 64)
+                continue;
+            obs_lime_copy_page(vpage, (void *)page);
+            for (j = 0; j < PAGE_SIZE; j++) {
+                if (vpage[j]) {
+                    partial_nonzero = true;
+                    break;
+                }
             }
-            if (any && allz) {
-                obs_part_v = (void *)page;
-                obs_part_off = i;
-                found = 1;
+            if (!partial_nonzero)
+                continue;
+            for (i = lo; i + 64 <= hi; i++) {
+                bool any = false, allz = true;
+                for (j = 0; j < 64; j++) {
+                    if (direct[i + j])
+                        any = true;
+                    if (vpage[i + j])
+                        allz = false;
+                }
+                if (any && allz) {
+                    if (!obs_part_v) {
+                        obs_part_v = (void *)page;
+                        obs_part_off = i;
+                        found = 1;
+                    }
+                    if (obs_cand_nr < OBS_MAX_CAND) {
+                        obs_cands[obs_cand_nr].page = direct;
+                        obs_cands[obs_cand_nr].off = i;
+                        memcpy(obs_cands[obs_cand_nr].copy, vpage,
+                               PAGE_SIZE);
+                        obs_cand_nr++;
+                    }
+                    break;
+                }
+            }
+        }
+        put_task_struct(t);
+    }
+    pr_info("OBS: lime_partial found=%d off=%lu cands=%d\n",
+            found, obs_part_off, obs_cand_nr);
+}
+
+static void obs_lime_conc_test(void)
+{
+    int a = -1, b = -1, i, j;
+    struct task_struct *t0, *t1;
+    struct obs_conc_arg arg0, arg1;
+
+    if (!lime_conc)
+        return;
+    for (i = 0; i < obs_cand_nr && a < 0; i++) {
+        for (j = 0; j < obs_cand_nr; j++) {
+            int k, nz = 0;
+            if (i == j)
+                continue;
+            for (k = 0; k < 64; k++) {
+                if (obs_cands[j].copy[obs_cands[i].off + k]) {
+                    nz = 1;
+                    break;
+                }
+            }
+            if (nz) {
+                a = i;
+                b = j;
                 break;
             }
         }
     }
-    put_task_struct(t);
-    pr_info("OBS: lime_partial found=%d off=%lu\n", found, obs_part_off);
+    if (a < 0) {
+        pr_info("OBS: lime_conc pair=0 cands=%d\n", obs_cand_nr);
+        return;
+    }
+    atomic_set(&obs_conc_go, 0);
+    arg0.src = obs_cands[a].page + obs_cands[a].off;
+    arg0.path = "/tmp/.obs_lime_c0";
+    arg0.iters = 2000;
+    arg0.ret = 0;
+    arg1.src = obs_cands[b].page + obs_cands[b].off;
+    arg1.path = "/tmp/.obs_lime_c1";
+    arg1.iters = 2000;
+    arg1.ret = 0;
+    t0 = kthread_run(obs_conc_thread, &arg0, "obs_conc0");
+    t1 = kthread_run(obs_conc_thread, &arg1, "obs_conc1");
+    if (IS_ERR(t0) || IS_ERR(t1)) {
+        pr_info("OBS: lime_conc pair=0 kthread_fail\n");
+        if (!IS_ERR(t0))
+            kthread_stop(t0);
+        if (!IS_ERR(t1))
+            kthread_stop(t1);
+        return;
+    }
+    atomic_set(&obs_conc_go, 1);
+    kthread_stop(t0);
+    kthread_stop(t1);
+    pr_info("OBS: lime_conc pair=1 a=%d b=%d ret0=%d ret1=%d\n",
+            a, b, arg0.ret, arg1.ret);
 }
 
 /* Mimic LiME's read primitive on every System RAM page: copy the page with
@@ -272,6 +405,7 @@ static void obs_lime_scan(void)
         }
     }
     obs_lime_partial_check(vpage);
+    obs_lime_conc_test();
     free_page((unsigned long)vpage);
     pr_info("OBS: lime_scan pages=%lu nonzero=%lu zeroed=%lu intact=%lu\n",
             pages, nonzero, zeroed, intact);
