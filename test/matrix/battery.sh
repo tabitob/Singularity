@@ -326,6 +326,28 @@ if [ "$_MACT" = "1" ]; then
     else
         ok "C47 baseline n/a (armed from initrd; kcore hidden by design)"
     fi
+    # /dev/mem on x86 is gated by CONFIG_STRICT_DEVMEM (drivers/char/mem.c
+    # read_mem -> page_is_allowed -> devmem_is_allowed): a System RAM read
+    # returns -EPERM, so AVML's /dev/mem fallback cannot dump RAM.
+    # /dev/crash exists only when the crash driver module is loaded (it is
+    # not in these cells). /proc/kcore is already denied above.
+    _devmcfg=$(grep -E '^CONFIG_STRICT_DEVMEM=y' "/boot/config-$(uname -r)" 2>/dev/null || true)
+    if [ -e /dev/mem ]; then
+        sudo -n dd if=/dev/mem bs=4096 skip=256 count=1 of=/dev/null 2>/dev/null
+        _dmrc=$?
+        if [ "$_dmrc" -ne 0 ]; then
+            ok "/dev/mem System RAM read denied (rc=$_dmrc, STRICT_DEVMEM=${_devmcfg:+y})"
+        else
+            bad "/dev/mem System RAM read succeeded while armed"
+        fi
+    else
+        ok "/dev/mem absent"
+    fi
+    if [ -e /dev/crash ]; then
+        bad "/dev/crash present while armed (crash driver exposes RAM)"
+    else
+        ok "/dev/crash absent"
+    fi
     # Hidden-task memory identity: enumeration oracles already prove the
     # task_struct is unreachable by PID APIs (C24/C42); it still exists in
     # RAM, so no raw-dump absence claim is made here.
@@ -2335,12 +2357,33 @@ echo "=== C22: selfdefense + mod_tree_hide (observer module) ==="
 _OBS="$NCH_DIR/test/matrix/6.8/observer.ko"
 if [ -f "$_OBS" ] && command -v python3 >/dev/null; then
     sudo -n dmesg -C 2>/dev/null || true
-    _sdrc=0; sudo -n insmod "$_OBS" lime_scan=1 >/dev/null 2>&1 || _sdrc=$?
+    # kernel_sendmsg redaction probe: a loopback TCP listener captures the
+    # 64 bytes the observer sends from a module page.
+    rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w
+    nohup python3 - <<'PYLP' >/dev/null 2>&1 &
+import socket
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", 0)); s.listen(1)
+open("/tmp/obs_lport", "w").write(str(s.getsockname()[1]))
+c, _ = s.accept()
+d = b""
+while len(d) < 64:
+    b = c.recv(64 - len(d))
+    if not b: break
+    d += b
+open("/tmp/obs_lsend", "wb").write(d)
+PYLP
+    _lpid=$!
+    for _i in 1 2 3 4 5 6 7 8 9 10; do [ -s /tmp/obs_lport ] && break; sleep 0.2; done
+    _lport=$(cat /tmp/obs_lport 2>/dev/null)
+    _sdrc=0; sudo -n insmod "$_OBS" lime_scan=1 "lime_port=${_lport:-0}" >/dev/null 2>&1 || _sdrc=$?
     sleep 1
-    _sdlog=$(sudo -n dmesg | grep -E 'OBS:' | tail -8)
+    _sdlog=$(sudo -n dmesg | grep -E 'OBS:' | tail -12)
     sudo -n rmmod observer 2>/dev/null || true
     if [ "$_sdrc" -ne 0 ]; then
         bad "observer module failed to load (rc=$_sdrc)"
+        kill "$_lpid" 2>/dev/null; wait "$_lpid" 2>/dev/null
+        rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w
     else
         # selfdefense contract: an unrelated live module (the observer
         # itself) must still resolve through module_address_lookup. tls is
@@ -2358,6 +2401,31 @@ if [ -f "$_OBS" ] && command -v python3 >/dev/null; then
         else
             bad "LiME-style scan armed: no module page zeroed or no control ($_lime_line)"
         fi
+        _kwr=$(sudo -n python3 -c 'import sys
+d=open("/tmp/.obs_lime_w","rb").read()
+print("ok" if len(d)==64 and d==b"\0"*64 else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
+        if [ "$_kwr" = "ok" ]; then
+            ok "LiME write-sink redaction: kernel_write of module page gives zeros"
+        else
+            bad "LiME write-sink redaction kernel_write: $_kwr"
+        fi
+        _lkv=$(uname -r | cut -d. -f1-2)
+        if [ "$(printf '%s\n4.4\n' "$_lkv" | sort -V | head -1)" = "4.4" ]; then
+            for _i in 1 2 3 4 5; do [ -s /tmp/obs_lsend ] && break; sleep 0.2; done
+            _ksr=$(sudo -n python3 -c 'import sys
+try:
+    d=open("/tmp/obs_lsend","rb").read()
+except OSError:
+    d=b""
+print("ok" if len(d)==64 and d==b"\0"*64 else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
+            if [ "$_ksr" = "ok" ]; then
+                ok "LiME write-sink redaction: kernel_sendmsg of module page gives zeros"
+            else
+                bad "LiME write-sink redaction kernel_sendmsg: $_ksr"
+            fi
+        fi
+        kill "$_lpid" 2>/dev/null; wait "$_lpid" 2>/dev/null
+        rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w
         # kallsyms ground truth is diagnostic output, not an assertion:
         # _sdlog keeps only the last 8 OBS lines, so print the full dump
         # here where it lands in the job log (the 4.4 console does not

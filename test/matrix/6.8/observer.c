@@ -8,16 +8,94 @@
 #include <linux/ioport.h>
 #include <linux/sched.h>
 #include <linux/uaccess.h>
+#include <linux/net.h>
+#include <linux/in.h>
+#include <linux/fs.h>
+#include <net/net_namespace.h>
 #include <asm/module.h>
 #include <asm/pgtable.h>
 #include <asm/page.h>
+#include <asm/uaccess.h>
 
 static unsigned long (*p_lookup)(const char *);
+extern struct resource iomem_resource;
 
 static int lime_scan;
 module_param(lime_scan, int, 0);
 MODULE_PARM_DESC(lime_scan,
                  "LiME-style physical scan: copy each RAM page and count zeroed module pages");
+
+static int lime_port;
+module_param(lime_port, int, 0);
+MODULE_PARM_DESC(lime_port,
+                 "TCP port on 127.0.0.1 for the kernel_sendmsg redaction test");
+
+static void *obs_mod_v;
+
+static void obs_lime_write_test(void *mod_v)
+{
+    struct file *f;
+    loff_t pos = 0;
+    ssize_t wret;
+
+    f = filp_open("/tmp/.obs_lime_w", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (IS_ERR(f)) {
+        pr_info("OBS: lime_write kwrite=open_fail\n");
+        return;
+    }
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+    wret = kernel_write(f, mod_v, 64, &pos);
+#else
+    {
+        mm_segment_t oldfs = get_fs();
+        set_fs(KERNEL_DS);
+        wret = vfs_write(f, (const char __user *)mod_v, 64, &pos);
+        set_fs(oldfs);
+    }
+#endif
+    filp_close(f, NULL);
+    pr_info("OBS: lime_write kwrite=%zd\n", wret);
+}
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0)
+static void obs_lime_send_test(void *mod_v)
+{
+    struct socket *sock = NULL;
+    struct sockaddr_in addr;
+    struct msghdr msg;
+    struct kvec iov;
+    int ret;
+
+    if (lime_port <= 0)
+        return;
+    ret = sock_create_kern(&init_net, AF_INET, SOCK_STREAM, 0, &sock);
+    if (ret < 0 || !sock) {
+        pr_info("OBS: lime_write ksend=create_fail:%d\n", ret);
+        return;
+    }
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((u16)lime_port);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ret = kernel_connect(sock, (struct sockaddr *)&addr, sizeof(addr), 0);
+    if (ret < 0) {
+        pr_info("OBS: lime_write ksend=connect_fail:%d\n", ret);
+        sock_release(sock);
+        return;
+    }
+    memset(&msg, 0, sizeof(msg));
+    iov.iov_base = mod_v;
+    iov.iov_len = 64;
+    ret = kernel_sendmsg(sock, &msg, &iov, 1, 64);
+    pr_info("OBS: lime_write ksend=%d\n", ret);
+    sock_release(sock);
+}
+#else
+static void obs_lime_send_test(void *mod_v)
+{
+    (void)mod_v;
+}
+#endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 6, 0)
 static bool obs_is_ram(struct resource *r)
@@ -40,17 +118,13 @@ static bool obs_is_ram(struct resource *r)
  * control pages that copied through unchanged. */
 static void obs_lime_scan(void)
 {
-    struct resource *root = (struct resource *)p_lookup("iomem_resource");
+    struct resource *root = &iomem_resource;
     struct resource *r;
     char *vpage;
     unsigned long pages = 0, nonzero = 0, zeroed = 0, intact = 0;
     unsigned char tmp[64];
     int i;
 
-    if (!root) {
-        pr_info("OBS: lime_scan iomem_resource unavailable\n");
-        return;
-    }
     vpage = (char *)__get_free_page(GFP_KERNEL);
     if (!vpage) {
         pr_info("OBS: lime_scan no page\n");
@@ -88,7 +162,10 @@ static void obs_lime_scan(void)
                 continue;
             nonzero++;
 #ifdef copy_mc_to_kernel
-            (void)copy_mc_to_kernel(vpage, v, PAGE_SIZE);
+            {
+                unsigned long mc_err = copy_mc_to_kernel(vpage, v, PAGE_SIZE);
+                (void)mc_err;
+            }
 #else
             copy_page(vpage, v);
 #endif
@@ -99,15 +176,22 @@ static void obs_lime_scan(void)
                     break;
                 }
             }
-            if (!nz)
+            if (!nz) {
                 zeroed++;
-            else if (memcmp(tmp, vpage, sizeof(tmp)) == 0)
+                if (!obs_mod_v)
+                    obs_mod_v = v;
+            } else if (memcmp(tmp, vpage, sizeof(tmp)) == 0) {
                 intact++;
+            }
         }
     }
     free_page((unsigned long)vpage);
     pr_info("OBS: lime_scan pages=%lu nonzero=%lu zeroed=%lu intact=%lu\n",
             pages, nonzero, zeroed, intact);
+    if (obs_mod_v) {
+        obs_lime_write_test(obs_mod_v);
+        obs_lime_send_test(obs_mod_v);
+    }
 }
 
 /* A normal (non-__init) function in observer's core text: pinit is freed
