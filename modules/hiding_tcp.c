@@ -975,15 +975,18 @@ notrace void nch_hidden_tcp_sock_release(struct sock *sk)
     }
     spin_unlock_irqrestore(&nch_sk_track.lock, flags);
 }
-static asmlinkage long (*orig_inet_open_sock)(const struct pt_regs *);
-static asmlinkage long (*orig_inet_close_sock)(const struct pt_regs *);
-static notrace asmlinkage long hooked_inet_open_sock(const struct pt_regs *regs)
+/* ftrace-tier hooks receive the traced function's own calling convention
+ * (the thunk redirects IP at function entry), NOT a pt_regs pointer:
+ * int __inet_hash(struct sock *sk, struct sock *osk) and
+ * void inet_unhash(struct sock *sk) on every supported >=4.17 kernel. */
+static int (*orig_inet_open_sock)(struct sock *sk, struct sock *osk);
+static void (*orig_inet_close_sock)(struct sock *sk);
+static notrace int hooked_inet_open_sock(struct sock *sk, struct sock *osk)
 {
-    /* __inet_hash(sk): the socket is on its chain here, so the bound
+    /* __inet_hash(sk, osk): the socket is on its chain here, so the bound
      * port/address are final and the hide decision is the same one
      * /proc/net/tcp makes for its row. */
-    struct sock *sk = (struct sock *)regs->di;
-    long ret = orig_inet_open_sock(regs);
+    int ret = orig_inet_open_sock(sk, osk);
     if (ret != 0 || !sk)
         return ret;
     /* Only live IPv4 TCP sockets count: sockstat's "TCP: inuse" is
@@ -1005,12 +1008,11 @@ static notrace asmlinkage long hooked_inet_open_sock(const struct pt_regs *regs)
         nch_hidden_tcp_sock_acquire(sk);
     return ret;
 }
-static notrace asmlinkage long hooked_inet_close_sock(const struct pt_regs *regs)
+static notrace void hooked_inet_close_sock(struct sock *sk)
 {
-    struct sock *sk = (struct sock *)regs->di;
     if (sk)
         nch_hidden_tcp_sock_release(sk);
-    return orig_inet_close_sock(regs);
+    orig_inet_close_sock(sk);
 }
 /* v6.2x (critic finding): "blocks new binds on hidden port" was claimed
  * but never implemented. Do it for real: deny bind() on the hidden port
