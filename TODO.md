@@ -127,7 +127,20 @@ test, not deleting the gate.
 - Remaining path edge-case battery coverage: `O_PATH`, `RENAME_EXCHANGE`,
   `linkat` (incl. `AT_EMPTY_PATH`) and dirfd-relative variants are now
   CI-covered by `test/regression/c52_path_variants_regression.sh` (C52,
-  475357b + this commit); the mount family variants stay deferred.
+  475357b + this commit). Mount family: **closed (2026-12-25)** —
+  fsconfig now denies FSCONFIG_SET_PATH (3) and FSCONFIG_SET_PATH_EMPTY
+  (4) as well as SET_STRING (1), resolving the path against the aux dirfd
+  (178cd9d; the hook previously only checked cmd 1, and fs/fsopen.c puts
+  the dirfd in aux for both 3 and 4); move_mount now resolves both
+  from_pathname and to_pathname against their own from_dfd/to_dfd instead
+  of AT_FDCWD, so a visible-named path that reaches a hidden target
+  through the dirfd (../symlink with MOVE_MOUNT_F_SYMLINKS) is denied
+  (277d79d). C6c gained four probes (fsconfig_set_path,
+  fsconfig_set_path_empty, fsconfig_set_path_empty_dirfd,
+  move_mount_dirfd_hidden) plus a visible-target move_mount control; 26
+  path-taking syscalls verified with exact errno on >=5.2 cells (3.10/4.4
+  correctly report the syscalls absent). open_tree/fspick/mount_setattr
+  were already dfd-aware via NCH_DENY_DFD_PATH.
 - D-Bus `systemctl` service-name filtering on `>=4.17`: **closed** (2c0a0db) — a manually registered kretprobe on `__x64_sys_recvmsg` now runs on the ftrace tier, dereferencing `regs->di` as the syscall `pt_regs`; C45 runs on every kernel.
 - pidfd-based syscalls (`pidfd_getfd`, `pidfd_send_signal`, `process_mrelease`) take pidfds, not numeric PIDs; no PID-argument oracle hook needed.
 
