@@ -185,6 +185,7 @@ PYLPR
         done
         _lred=$(sudo -n dmesg | grep 'OBS: lime_scan' | tail -1)
         _lrwrite=$(sudo -n dmesg | grep 'OBS: lime_write part=' | tail -1)
+        _lrks=$(sudo -n dmesg | grep 'OBS: lime_write ksend=' | tail -1)
         sudo -n rmmod observer 2>/dev/null || true
         _lrz=$(echo "$_lred" | sed -n 's/.*zeroed=\([0-9]*\).*/\1/p')
         _lri=$(echo "$_lred" | sed -n 's/.*intact=\([0-9]*\).*/\1/p')
@@ -200,7 +201,7 @@ PYLPR
         else
             bad "LiME write-sink unarmed control kernel_write: bytes=${_lrwc_n:-0} nonzero=${_lrwc_nz:-0}"
         fi
-        if [ "$_lr_haspy" = "1" ] && echo "$_lrwrite" | grep -q 'ksend='; then
+        if [ "$_lr_haspy" = "1" ] && [ -n "$_lrks" ]; then
             for _i in 1 2 3 4 5 6 7 8 9 10; do [ -s /tmp/obs_lsend ] && break; sleep 0.2; done
             _lrs_n=$(sudo -n wc -c /tmp/obs_lsend 2>/dev/null | awk '{print $1}')
             _lrs_nz=$(sudo -n sh -c "tr -d '\\000' < /tmp/obs_lsend 2>/dev/null | wc -c" 2>/dev/null)
@@ -209,8 +210,8 @@ PYLPR
             else
                 bad "LiME write-sink unarmed control kernel_sendmsg: bytes=${_lrs_n:-0} nonzero=${_lrs_nz:-0} ($_lrwrite)"
             fi
-        elif echo "$_lrwrite" | grep -q 'ksend='; then
-            bad "LiME write-sink unarmed control: ksend marker without python3 listener ($_lrwrite)"
+        elif [ -n "$_lrks" ]; then
+            bad "LiME write-sink unarmed control: ksend marker without python3 listener ($_lrks)"
         else
             ok "LiME write-sink unarmed control: sendmsg probe not built for this kernel"
         fi
