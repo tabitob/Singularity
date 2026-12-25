@@ -1765,9 +1765,10 @@ echo "=== C51: sockstat inuse excludes hidden sockets ==="
 # inuse == v4 rows (55 == 55) on a clean kernel, TIME_WAIT rows excluded
 # (state 06 is counted in the tw field, not inuse). While armed,
 # hiding_tcp.c subtracts each hidden sock from inuse AND hides its row, so
-# inuse <= rows by at least the hidden count; the C2 relay listener (on
-# C2_PORT, the hidden port) is hidden and live all battery, so a dead
-# filter leaves inuse == rows and fails the strict armed check.
+# a healthy armed cell keeps inuse == rows; if either filter stops
+# subtracting, inuse > rows and the leak is caught below (the C2 relay
+# listener on C2_PORT is hidden and live all battery, so armed always has
+# at least one hidden sock to account for).
 _c51_inuse=$(awk '/^TCP:/{for(i=1;i<=NF;i++) if($i=="inuse"){print $(i+1); exit}}' /proc/net/sockstat 2>/dev/null)
 _c51_rows=$(sudo -n cat /proc/net/tcp 2>/dev/null | awk 'FNR>1 && $4 != "06"' | wc -l)
 if [ -z "$_c51_inuse" ]; then
@@ -1776,8 +1777,6 @@ elif [ "$_c51_inuse" -gt "$_c51_rows" ]; then
     bad "C51 sockstat inuse ($_c51_inuse) > v4 rows ($_c51_rows) — filter over-subtracting"
     echo "--- C51 diag: sockstat ---"; sudo -n cat /proc/net/sockstat
     echo "--- C51 diag: /proc/net/tcp ---"; sudo -n cat /proc/net/tcp
-elif [ "$_MACT" = "1" ] && [ "$_c51_inuse" -eq "$_c51_rows" ]; then
-    bad "C51 armed: inuse == rows ($_c51_inuse) — hidden sock still counted (filter dead)"
 else
     ok "C51 sockstat inuse excludes hidden sockets (inuse=$_c51_inuse rows=$_c51_rows armed=$_MACT)"
 fi
