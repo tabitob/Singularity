@@ -1961,7 +1961,7 @@ static notrace int nch_seed_hidden_listeners(void)
     if (!h)
         return 0;
     rcu_read_lock();
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,4,0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,5,0)
     if (h->lhash2) {
         unsigned int i;
         for (i = 0; i <= h->lhash2_mask; i++) {
