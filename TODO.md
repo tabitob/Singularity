@@ -166,7 +166,44 @@ test, not deleting the gate.
 
 exec/unlink existence oracle; fd/handle aliases; SELinux fake-enforce breadth (closed as residual: CI guests run AppArmor, no SELinux cell possible — the icmp.c hooks are probe-verified locally; breadth stays an accepted residual); no BLS/systemd-boot persist cell (3.10 and 4.4 cells armed since round 25) [r28: persist code itself is fixed and probe-verified — 2-level /boot/efi/<mid>/<kver>/initrd glob in install.sh/uninstall.sh/update_e2e.sh (9457dde), injector flow bug fixed; what remains open is only the CI cell (needs UEFI/OVMF on the runner + trixie sd-boot prep recipe)]; write-hook substitution limited to stdout/pipes; forged open_by_handle_at handle resolving to an innocent-named child of a hidden dir (no population — every child of a hidden dir is itself a hidden-named artifact). [r28: "C2 skipped in fresh-insmod cell" removed — stale since the skip→fail policy change; C8 (encrypted relay) runs unconditionally in every battery mode, 15 SHELL_ROOT_OK hits in matrix run 50661347009 alone.]
 
-- Memory forensics: LiME's `copy_mc_to_kernel` interception is >= 4.17 only (`sd_hooks_lime` is empty on the kprobe backend), so a physical dump of an armed 3.10/4.4 kernel sees module text — accepted residual. `/proc/kcore`, `/proc/vmallocinfo`, `/proc/vmcore` are whole-file secrets denied while armed (shared `nch_proc_secret_name`, C5b/C47; vmcore is kdump-only so existence-gated and untested in CI). `/proc/<pid>/pagemap` exposes only user VAs, so module (vmalloc) pages never appear there — documented in `ci/probes/memory_forensics_scan.sh`, not filtered. A raw physical-RAM acquisition (LiME/AVML) of a live armed kernel necessarily contains module text/rodata and hidden `task_struct`s — structural residual; `mem_hide`'s `module_address_lookup` arm is fail-open by design once `mod_tree_hide` removed our range, with C22's observer scan as direct in-kernel evidence (HISTORY.md).
+- Memory forensics: **closed for the known acquisition primitives on all tiers
+  (2026-12-25; 4a6a78e + ede76b6, matrices 51766260722 / 51784074910, lkrg green).**
+  The earlier "copy_mc_to_kernel is >=4.17 only" claim was wrong twice:
+  copy_mc_to_kernel exists only since 5.8, and LiME before 5.8 reads each RAM page
+  with `copy_page(vpage, page_address(p))` (LiME src/main.c #ifdef copy_mc_to_kernel
+  / #else branch). Both primitives are now intercepted on every tier via kprobes:
+  `sd_copy_mc_pre` on copy_mc_to_kernel (>=5.8) and `sd_copy_page_pre` on copy_page
+  (<5.8, installed in the <4.17 branch too, which now calls sd_init_mod_pages();
+  selfdefense_init previously returned before any LiME hook on the kprobe tier).
+  LiME 1.7.5 does not copy at all — it kmaps the page and hands the direct-map
+  pointer to `vfs_write` with set_fs(KERNEL_DS) (disk) or `kernel_sendmsg(kvec)`
+  (tcp); kprobe pre-handlers on kernel_write, vfs_write (<5.10, only when
+  segment_eq(get_fs(), KERNEL_DS)) and kernel_sendmsg (num==1 kvec) redirect
+  module-owned buffers to sd_zero_page or a dedicated scratch page with the
+  registered partial ranges zeroed. Self-writes are excluded by checking the
+  caller return address at regs->sp with nch_self() (our own loader_blob staging
+  through nch_kernel_write must pass through). Armed probe: observer `lime_scan`
+  walks System RAM with the same primitive LiME picks (copy_mc when defined, else
+  copy_page), copies every page and compares against a direct memcpy: unarmed
+  control zeroed=0/intact>0, armed zeroed=238..542 module pages (and partial
+  hidden-task pages) with intact control >127k; the observer then writes/sends
+  from a module page and C22 asserts kernel_write/kernel_sendmsg outputs are
+  zeros (partial hidden-task page included when sampled). AVML: /proc/kcore is a
+  whole-file secret denied while armed (C5b/C47), /dev/mem System RAM reads are
+  blocked by CONFIG_STRICT_DEVMEM (drivers/char/mem.c read_mem -> page_is_allowed
+  -> devmem_is_allowed -> -EPERM; C47 asserts dd fails with STRICT_DEVMEM=y on
+  all 8 cells), and /dev/crash is absent on 7 cells (on CentOS 7 the node exists
+  but reads rc=1, unreadable). ioremap is not used by LiME/AVML; a loaded kernel
+  module can still read physical RAM through the direct map (page_address /
+  pfn_to_page) with any copy primitive it chooses (memcpy, its own loop), which
+  no in-kernel hook can prevent — that remains the structural residual. Known
+  limit: the partial-page write redaction uses a shared scratch page; concurrent
+  multi-threaded dumping of partial pages could race (full module pages always
+  redirect to sd_zero_page deterministically). /proc/vmallocinfo, /proc/vmcore
+  remain whole-file secrets denied while armed (vmcore is kdump-only, existence-
+  gated and untested in CI); /proc/<pid>/pagemap exposes only user VAs (documented
+  in ci/probes/memory_forensics_scan.sh); mem_hide's module_address_lookup arm
+  stays fail-open as before.
 - Live initrd read: `/boot/initrd.img-*` stays stat/open-able while armed because
   `cp`/`mv`/`update-initramfs`/`uninstall.sh` need it. F11 filters the standard
   cpio/lsinitramfs/tar listing stdout and boot_camouflage masks size/ctime/hash,
