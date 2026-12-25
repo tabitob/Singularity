@@ -164,6 +164,7 @@ struct obs_conc_arg {
     long long fsize;
 };
 static atomic_t obs_conc_go = ATOMIC_INIT(0);
+static atomic_t obs_conc_started = ATOMIC_INIT(0);
 
 static int obs_conc_thread(void *data)
 {
@@ -171,6 +172,7 @@ static int obs_conc_thread(void *data)
     struct file *f;
     int i;
 
+    atomic_inc(&obs_conc_started);
     f = filp_open(a->path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (IS_ERR(f)) {
         a->ret = -1;
@@ -343,6 +345,7 @@ static void obs_lime_conc_test(void)
     obs_lime_write_test(ref, "/tmp/.obs_lime_cref1");
     free_page((unsigned long)ref);
     atomic_set(&obs_conc_go, 0);
+    atomic_set(&obs_conc_started, 0);
     arg0.src = obs_cands[a].page + offA;
     arg0.path = "/tmp/.obs_lime_c0";
     arg0.iters = 2000;
@@ -363,6 +366,8 @@ static void obs_lime_conc_test(void)
             kthread_stop(t1);
         return;
     }
+    while (atomic_read(&obs_conc_started) < 2)
+        msleep(1);
     atomic_set(&obs_conc_go, 1);
     kthread_stop(t0);
     kthread_stop(t1);
