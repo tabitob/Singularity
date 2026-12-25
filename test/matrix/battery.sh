@@ -1085,8 +1085,8 @@ echo "=== C42: PID probe oracles, all-signal kill gate, descendant exemption ===
 # must still be able to signal its own hidden child (real descendant).
 if command -v python3 >/dev/null 2>&1; then
     _pidrc=0
-    _pidout=$(timeout 25 python3 - 2>&1 <<'PYPROBE'
-import ctypes, os, signal, sys, time
+    _pidout=$(SYSPROBE="$NCH_DIR/test/sysprobe" timeout 25 python3 - 2>&1 <<'PYPROBE'
+import ctypes, os, signal, subprocess, sys, time
 libc = ctypes.CDLL(None, use_errno=True)
 def sc(nr, *args):
     ctypes.set_errno(0)
@@ -1125,6 +1125,7 @@ for name, fn in (
     ("kill-SIGTERM", lambda: sc(62, pid, signal.SIGTERM)),
     ("get_robust_list", lambda: sc(274, pid, ctypes.create_string_buffer(16), ctypes.c_size_t(16))),
     ("ioprio_get", lambda: sc(252, 1, pid)),
+    ("ioprio_set", lambda: sc(251, 1, pid, 0)),
 ):
     emit(name, fn(), -3)  # -ESRCH
 # perf_event_open lives in kernel/events/core.c, which is compiled without
@@ -1151,6 +1152,20 @@ _buf64 = ctypes.create_string_buffer(64)
 _buf128 = ctypes.create_string_buffer(128)
 _sigbuf = ctypes.create_string_buffer(128)
 ctypes.c_int.from_buffer(_sigbuf, 8).value = -1  # si_code = SI_QUEUE
+pair("ioprio_set", lambda p: sc(251, 1, p, 0),
+     lambda p: sc(251, 1, p, 0))
+_sp = os.environ.get("SYSPROBE", "")
+if _sp and os.path.exists(_sp):
+    def _ia32_ioprio_set(p):
+        r = subprocess.run([_sp, "ioprio_set32", str(p)],
+                           capture_output=True, text=True)
+        try:
+            return int(r.stdout.strip())
+        except ValueError:
+            return -999
+    pair("ioprio_set32", _ia32_ioprio_set, _ia32_ioprio_set)
+else:
+    print("OK ioprio_set32 n/a sysprobe missing")
 pair("getpgid", lambda p: sc(121, p), lambda p: sc(121, p))
 pair("getsid", lambda p: sc(124, p), lambda p: sc(124, p))
 pair("getpriority", lambda p: sc(140, 0, p), lambda p: sc(140, 0, p))
@@ -2475,7 +2490,8 @@ for i in range(16):
     p = os.fork()
     if p == 0:
         os.close(r)
-        libc.prctl(15, b".cache_obsfix", 0, 0, 0)
+        if i % 2 == 0:
+            libc.prctl(15, b".cache_obsfix", 0, 0, 0)
         os.write(w, b"x")
         while not os.path.exists(stop):
             time.sleep(0.05)
