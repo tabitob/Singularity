@@ -4,10 +4,111 @@
 #include <linux/kernel.h> /* ARRAY_SIZE */
 #include <linux/string.h>
 #include <linux/kprobes.h>
+#include <linux/mm.h>
+#include <linux/ioport.h>
+#include <linux/sched.h>
+#include <linux/uaccess.h>
 #include <asm/module.h>
 #include <asm/pgtable.h>
+#include <asm/page.h>
 
 static unsigned long (*p_lookup)(const char *);
+
+static int lime_scan;
+module_param(lime_scan, int, 0);
+MODULE_PARM_DESC(lime_scan,
+                 "LiME-style physical scan: copy each RAM page and count zeroed module pages");
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 6, 0)
+static bool obs_is_ram(struct resource *r)
+{
+    return (r->flags & (IORESOURCE_SYSTEM_RAM | IORESOURCE_BUSY)) ==
+           (IORESOURCE_SYSTEM_RAM | IORESOURCE_BUSY);
+}
+#else
+static bool obs_is_ram(struct resource *r)
+{
+    return r->name && strcmp(r->name, "System RAM") == 0;
+}
+#endif
+
+/* Mimic LiME's read primitive on every System RAM page: copy the page with
+ * the same call LiME uses (copy_mc_to_kernel when the arch provides it,
+ * else copy_page) and compare the copy against a direct memcpy of the first
+ * 64 bytes. Pages whose direct bytes are non-zero but whose copy is zero are
+ * the ones the module redirected (its own pages); 'intact' counts the
+ * control pages that copied through unchanged. */
+static void obs_lime_scan(void)
+{
+    struct resource *root = (struct resource *)p_lookup("iomem_resource");
+    struct resource *r;
+    char *vpage;
+    unsigned long pages = 0, nonzero = 0, zeroed = 0, intact = 0;
+    unsigned char tmp[64];
+    int i;
+
+    if (!root) {
+        pr_info("OBS: lime_scan iomem_resource unavailable\n");
+        return;
+    }
+    vpage = (char *)__get_free_page(GFP_KERNEL);
+    if (!vpage) {
+        pr_info("OBS: lime_scan no page\n");
+        return;
+    }
+    for (r = root->child; r; r = r->sibling) {
+        unsigned long pfn, endpfn;
+
+        if (!obs_is_ram(r))
+            continue;
+        pfn = r->start >> PAGE_SHIFT;
+        endpfn = r->end >> PAGE_SHIFT;
+        for (; pfn <= endpfn; pfn++) {
+            struct page *pg;
+            void *v;
+            bool nz = false;
+
+            if (!(pfn & 0xfff))
+                cond_resched();
+            if (!pfn_valid(pfn))
+                continue;
+            pg = pfn_to_page(pfn);
+            v = page_address(pg);
+            if (!v)
+                continue;
+            pages++;
+            memcpy(tmp, v, sizeof(tmp));
+            for (i = 0; i < (int)sizeof(tmp); i++) {
+                if (tmp[i]) {
+                    nz = true;
+                    break;
+                }
+            }
+            if (!nz)
+                continue;
+            nonzero++;
+#ifdef copy_mc_to_kernel
+            (void)copy_mc_to_kernel(vpage, v, PAGE_SIZE);
+#else
+            copy_page(vpage, v);
+#endif
+            nz = false;
+            for (i = 0; i < (int)sizeof(tmp); i++) {
+                if (vpage[i]) {
+                    nz = true;
+                    break;
+                }
+            }
+            if (!nz)
+                zeroed++;
+            else if (memcmp(tmp, vpage, sizeof(tmp)) == 0)
+                intact++;
+        }
+    }
+    free_page((unsigned long)vpage);
+    pr_info("OBS: lime_scan pages=%lu nonzero=%lu zeroed=%lu intact=%lu\n",
+            pages, nonzero, zeroed, intact);
+}
 
 /* A normal (non-__init) function in observer's core text: pinit is freed
  * after module init and would not resolve in module_address_lookup(). */
@@ -158,6 +259,8 @@ static int __init pinit(void)
                     modname ? modname : "<null or missing>");
         }
     }
+    if (lime_scan)
+        obs_lime_scan();
     return 0;
 }
 

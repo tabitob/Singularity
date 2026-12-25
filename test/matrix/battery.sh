@@ -136,6 +136,29 @@ else
     bad "no artifacts: $NCH_DIR"
 fi
 
+# LiME-style physical scan, unarmed control: before the module loads, the
+# observer's LiME read primitive (copy_mc_to_kernel when the arch defines
+# it, else copy_page) must copy every non-zero RAM page intact (zeroed=0,
+# intact>=1). C22 repeats this scan armed and expects module pages zeroed.
+_OBS_LIME="$NCH_DIR/test/matrix/6.8/observer.ko"
+if [ "$_pre_armed" = "0" ] && [ -f "$_OBS_LIME" ]; then
+    sudo -n dmesg -C 2>/dev/null || true
+    if sudo -n insmod "$_OBS_LIME" lime_scan=1 >/dev/null 2>&1; then
+        sleep 1
+        _lred=$(sudo -n dmesg | grep 'OBS: lime_scan' | tail -1)
+        sudo -n rmmod observer 2>/dev/null || true
+        _lrz=$(echo "$_lred" | sed -n 's/.*zeroed=\([0-9]*\).*/\1/p')
+        _lri=$(echo "$_lred" | sed -n 's/.*intact=\([0-9]*\).*/\1/p')
+        if [ -n "$_lrz" ] && [ "$_lrz" -eq 0 ] && [ -n "$_lri" ] && [ "$_lri" -ge 1 ]; then
+            ok "LiME-style scan unarmed control: nothing zeroed (intact=$_lri)"
+        else
+            bad "LiME-style scan unarmed control unexpected: $_lred"
+        fi
+    else
+        bad "observer lime_scan load failed (unarmed control)"
+    fi
+fi
+
 echo "=== C2: insmod ==="
 # A second finit_module while the hidden copy is already loaded is not a
 # valid test: with the unlock token active the .ko becomes visible, and
@@ -2312,7 +2335,7 @@ echo "=== C22: selfdefense + mod_tree_hide (observer module) ==="
 _OBS="$NCH_DIR/test/matrix/6.8/observer.ko"
 if [ -f "$_OBS" ] && command -v python3 >/dev/null; then
     sudo -n dmesg -C 2>/dev/null || true
-    _sdrc=0; sudo -n insmod "$_OBS" >/dev/null 2>&1 || _sdrc=$?
+    _sdrc=0; sudo -n insmod "$_OBS" lime_scan=1 >/dev/null 2>&1 || _sdrc=$?
     sleep 1
     _sdlog=$(sudo -n dmesg | grep -E 'OBS:' | tail -8)
     sudo -n rmmod observer 2>/dev/null || true
@@ -2326,6 +2349,14 @@ if [ -f "$_OBS" ] && command -v python3 >/dev/null; then
             ok "selfdefense: unrelated module still resolves (observer)"
         else
             bad "selfdefense: unrelated lookup broken ($_sdlog)"
+        fi
+        _lime_line=$(echo "$_sdlog" | grep 'OBS: lime_scan' | tail -1)
+        _lime_z=$(echo "$_lime_line" | sed -n 's/.*zeroed=\([0-9]*\).*/\1/p')
+        _lime_i=$(echo "$_lime_line" | sed -n 's/.*intact=\([0-9]*\).*/\1/p')
+        if [ -n "$_lime_z" ] && [ "$_lime_z" -ge 1 ] && [ -n "$_lime_i" ] && [ "$_lime_i" -ge 1 ]; then
+            ok "LiME-style scan armed: module pages zeroed (zeroed=$_lime_z intact=$_lime_i)"
+        else
+            bad "LiME-style scan armed: no module page zeroed or no control ($_lime_line)"
         fi
         # kallsyms ground truth is diagnostic output, not an assertion:
         # _sdlog keeps only the last 8 OBS lines, so print the full dump
