@@ -1913,12 +1913,20 @@ static int hook_inet_unhash_kp(struct pt_regs *regs)
         nch_hidden_tcp_sock_release(sk);
     return 0;
 }
+/* 3.10 established sockets enter via __inet_hash_nolisten (called directly
+ * from inet_hash_connect), which never passes inet_hash. Same sock-arg
+ * register and same guards as inet_hash. */
+static int hook_inet_hash_nolisten_kp(struct pt_regs *regs)
+{
+    return hook_inet_hash_kp(regs);
+}
 
 static struct ftrace_hook hooks[] = {
     /* 3.10's __inet_hash is static (absent from kallsyms); the exported
      * wrapper inet_hash(sk) is the kprobe-tier entry point on every
      * supported kernel and takes the sock as its first argument. */
     HOOK("inet_hash", hook_inet_hash_kp, NULL),
+    HOOK("__inet_hash_nolisten", hook_inet_hash_nolisten_kp, NULL),
     HOOK("inet_unhash", hook_inet_unhash_kp, NULL),
     HOOK("tcp4_seq_show", hook_tcp4_seq_show_kp, NULL),
     HOOK("tcp6_seq_show", hook_tcp6_seq_show_kp, NULL),
