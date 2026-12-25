@@ -160,22 +160,15 @@ static void obs_lime_partial_check(char *vpage)
         unsigned long lo = (start > page) ? (start - page) : 0;
         unsigned long hi = (end < page + PAGE_SIZE) ? (end - page) : PAGE_SIZE;
         unsigned long i, j;
-        bool allzero = true, zero_only = true, diff = false;
 
         if (hi <= lo || hi - lo < 64)
             continue;
         obs_lime_copy_page(vpage, (void *)page);
-        if (memcmp(vpage, direct, PAGE_SIZE) == 0)
-            continue;
-        diff = true;
-        for (i = 0; i < PAGE_SIZE; i++) {
-            if (vpage[i])
-                allzero = false;
-            if (vpage[i] != direct[i] && vpage[i] != 0)
-                zero_only = false;
-        }
-        if (!diff || allzero || !zero_only)
-            continue;
+        /* The hook zeroes the registered [lo,hi) range; bytes outside it
+         * may change concurrently, so judge only a 64-byte window inside
+         * the registered range. A backend that ignores partial ranges
+         * (copy_page on <5.8) copies the page unchanged: no window is both
+         * all-zero in the copy and non-zero in direct memory. */
         for (i = lo; i + 64 <= hi; i++) {
             bool any = false, allz = true;
             for (j = 0; j < 64; j++) {
