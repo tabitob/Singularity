@@ -1961,9 +1961,10 @@ static notrace int nch_seed_hidden_listeners(void)
     if (!h)
         return 0;
     rcu_read_lock();
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5,4,0)
-    /* 6.1+ has lhash2 only; 5.4 has both (lhash2 carries every listener
-     * that was hashed by port+addr, superset of listening_hash). */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5,10,0)
+    /* 6.1+ has lhash2 only; 5.10/5.15 carry both tables for every listener,
+     * and the listen bucket there is a union whose nulls_head is the same
+     * memory as head. */
     if (h->lhash2) {
         unsigned int i;
         for (i = 0; i <= h->lhash2_mask; i++) {
@@ -1979,7 +1980,8 @@ static notrace int nch_seed_hidden_listeners(void)
     }
 #elif LINUX_VERSION_CODE >= KERNEL_VERSION(5,0,0)
     {
-        /* 5.x listening_hash bucket head is a plain hlist_head. */
+        /* 5.0/5.4: listening_hash bucket head is a plain hlist_head and
+         * every listener is inserted there (lhash2 is a parallel table). */
         int i;
         for (i = 0; i < INET_LHTABLE_SIZE; i++) {
             struct sock *sk;
