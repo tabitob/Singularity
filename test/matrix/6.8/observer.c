@@ -46,9 +46,8 @@ static void *obs_part_v;
 static unsigned long obs_part_off;
 static void *obs_intact_v;
 
-static ssize_t obs_write64(struct file *f, const void *buf)
+static ssize_t obs_write64_at(struct file *f, const void *buf, loff_t pos)
 {
-    loff_t pos = 0;
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
     return kernel_write(f, buf, 64, &pos);
 #else
@@ -61,6 +60,11 @@ static ssize_t obs_write64(struct file *f, const void *buf)
         return ret;
     }
 #endif
+}
+
+static ssize_t obs_write64(struct file *f, const void *buf)
+{
+    return obs_write64_at(f, buf, 0);
 }
 
 static void obs_lime_write_test(void *mod_v, const char *path)
@@ -172,7 +176,7 @@ static int obs_conc_thread(void *data)
     while (!atomic_read(&obs_conc_go))
         msleep(1);
     for (i = 0; i < a->iters; i++) {
-        if (obs_write64(f, a->src) != 64) {
+        if (obs_write64_at(f, a->src, (loff_t)i * 64) != 64) {
             a->ret = -2;
             break;
         }
@@ -274,10 +278,18 @@ static void obs_lime_conc_test(void)
 
     if (!lime_conc)
         return;
+    /* sd_redact_src memsets scratch[0..off) then copies from page+off, so a
+     * concurrent B overwrites A's buffer at offA only when offA >= offB,
+     * with B's full-page redacted copy at offA. Require that window to be
+     * non-zero so A's expected zeros become non-zero when B wins the race. */
     for (i = 0; i < obs_cand_nr && a < 0; i++) {
         for (j = 0; j < obs_cand_nr; j++) {
             int k, nz = 0;
             if (i == j)
+                continue;
+            if (obs_cands[i].off < obs_cands[j].off)
+                continue;
+            if (obs_cands[i].off + 64 > PAGE_SIZE)
                 continue;
             for (k = 0; k < 64; k++) {
                 if (obs_cands[j].copy[obs_cands[i].off + k]) {
