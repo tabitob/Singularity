@@ -496,6 +496,30 @@ buf = ctypes.create_string_buffer(256)
 h = ctypes.create_string_buffer(128)
 mnt = ctypes.c_int(0)
 ifd = libc.inotify_init1(0)
+# move_mount takes from_dfd/to_dfd: a visible-named path that only resolves
+# into a hidden path through the dirfd (../<visible symlink> -> .cache_*)
+# must still be denied; a dfd-blind check would look at cwd instead.
+_mvdir = '/tmp/c6c_mv_dir_%d' % os.getpid()
+_mvlink = '/tmp/c6c_mv_link_%d' % os.getpid()
+_mvhid = '/tmp/.cache_c6c_mv_%d' % os.getpid()
+_mvdst = '/tmp/c6c_mv_dst_%d' % os.getpid()
+_mvctl = '/tmp/c6c_mv_ctl_%d' % os.getpid()
+_mvctlt = '/tmp/c6c_mv_ctlt_%d' % os.getpid()
+os.makedirs(_mvdir, exist_ok=True)
+os.makedirs(_mvdst, exist_ok=True)
+open(_mvhid, 'w').close()
+open(_mvctlt, 'w').close()
+try:
+    os.symlink(os.path.basename(_mvhid), _mvlink)
+except FileExistsError:
+    pass
+try:
+    os.symlink(os.path.basename(_mvctlt), _mvctl)
+except FileExistsError:
+    pass
+_mvdfd = os.open(_mvdir, os.O_RDONLY)
+_mvrel = ('../' + os.path.basename(_mvlink)).encode()
+_mvctlrel = ('../' + os.path.basename(_mvctl)).encode()
 calls = [
     ('link', 86, (p, b'/tmp/c6c_link'), (0, 0)),
     ('statfs', 137, (p, buf), (0, 0)),
@@ -518,6 +542,10 @@ calls = [
     ('mount', 165, (b'none', p, b'tmpfs', 0, 0), (0, 0)),
     ('open_tree', 428, (-100, p, 0), (5, 2)),
     ('move_mount', 429, (-1, p, -1, b'/tmp/c6c_mv', 0), (5, 2)),
+    # flags=1 is MOVE_MOUNT_F_SYMLINKS: the kernel follows the symlink
+    # (without it move_mount would not follow and never reach the target).
+    ('move_mount_dirfd_hidden', 429,
+     (_mvdfd, _mvrel, -100, _mvdst.encode(), 1), (5, 2)),
     # fsconfig(FSCONFIG_SET_STRING, "source", <hidden path>) would let a
     # caller bind the hidden path as a filesystem source without any
     # path-taking mount syscall seeing it. SET_PATH (3) and
@@ -557,6 +585,16 @@ for n, got, want in mismatch:
 if absent:
     print('ABSENT %s' % ' '.join(absent))
 print('PROBES %d' % len(kept))
+# Control: the same dirfd-relative shape pointing at a VISIBLE target must
+# not be denied; the hook may only refuse the hidden resolution.
+_cgot = call(429, _mvdfd, _mvctlrel, -100, _mvdst.encode(), 1)
+print('CONTROL_MOVE_MOUNT_VISIBLE %d' % _cgot)
+for _q in (_mvlink, _mvhid, _mvctl, _mvctlt):
+    try: os.unlink(_q)
+    except OSError: pass
+for _d in (_mvdir, _mvdst):
+    try: os.rmdir(_d)
+    except OSError: pass
 sys.exit(1 if mismatch else 0)
 PY
 ); _c6c_rc=$?
@@ -575,6 +613,12 @@ else
     bad "hidden-path oracle leak or incomplete (rc=$_c6c_rc): $c6c"
 fi
 rm -f /tmp/jira_c6c_hidden /tmp/c6c_link
+_c6c_mvctl=$(printf '%s\n' "$c6c" | grep -E '^CONTROL_MOVE_MOUNT_VISIBLE [0-9]+$' | awk '{print $2}')
+if [ -n "$_c6c_mvctl" ] && [ "$_c6c_mvctl" != "2" ]; then
+    ok "C6c move_mount dirfd control visible (rc=$_c6c_mvctl)"
+else
+    bad "C6c move_mount dirfd control denied (rc=${_c6c_mvctl:-missing}) — over-broad dfd check"
+fi
 
 rm -rf /tmp/jira_c6c_new 2>/dev/null || true
 # C6c-ia32: the ia32 fanotify_mark hook must deny with the SPLIT_ARG64

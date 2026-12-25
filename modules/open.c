@@ -1051,16 +1051,21 @@ NCH_DENY_DFD_PATH(ia32_mount_setattr, bx, cx)
 static asmlinkage long (*orig_x64_move_mount)(const struct pt_regs *);
 static notrace asmlinkage long hook_x64_move_mount(const struct pt_regs *regs)
 {
-    if (nch_path_blocked((const char __user *)regs->si) ||
-        nch_path_blocked((const char __user *)regs->r10))
+    /* move_mount(from_dfd=di, from_pathname=si, to_dfd=dx, to_pathname=r10,
+     * flags=r8): both paths resolve against their own dirfd, so a
+     * visible-named path that reaches a hidden target through the dirfd
+     * (../symlink) is only caught with that dfd. */
+    if (nch_path_blocked_at((int)regs->di, (const char __user *)regs->si) ||
+        nch_path_blocked_at((int)regs->dx, (const char __user *)regs->r10))
         return -ENOENT;
     return orig_x64_move_mount(regs);
 }
 static asmlinkage long (*orig_ia32_move_mount)(const struct pt_regs *);
 static notrace asmlinkage long hook_ia32_move_mount(const struct pt_regs *regs)
 {
-    if (nch_path_blocked((const char __user *)regs->cx) ||
-        nch_path_blocked((const char __user *)regs->si))
+    /* ia32: from_dfd=bx, from_pathname=cx, to_dfd=dx, to_pathname=si */
+    if (nch_path_blocked_at((int)regs->bx, (const char __user *)regs->cx) ||
+        nch_path_blocked_at((int)regs->dx, (const char __user *)regs->si))
         return -ENOENT;
     return orig_ia32_move_mount(regs);
 }
