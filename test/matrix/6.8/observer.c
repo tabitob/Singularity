@@ -270,8 +270,6 @@ static void obs_lime_scan(void)
                 if (allzero) {
                     if (!obs_mod_v)
                         obs_mod_v = v;
-                } else if (!obs_part_v) {
-                    obs_part_v = v;
                 }
             } else if (memcmp(tmp, vpage, sizeof(tmp)) == 0) {
                 intact++;
