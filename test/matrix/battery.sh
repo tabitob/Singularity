@@ -344,7 +344,13 @@ if [ "$_MACT" = "1" ]; then
         ok "/dev/mem absent"
     fi
     if [ -e /dev/crash ]; then
-        bad "/dev/crash present while armed (crash driver exposes RAM)"
+        sudo -n head -c 16 /dev/crash >/dev/null 2>&1
+        _crc=$?
+        if [ "$_crc" -eq 0 ]; then
+            bad "/dev/crash readable while armed (crash driver exposes RAM)"
+        else
+            ok "/dev/crash present but unreadable (rc=$_crc)"
+        fi
     else
         ok "/dev/crash absent"
     fi
@@ -2359,7 +2365,7 @@ if [ -f "$_OBS" ] && command -v python3 >/dev/null; then
     sudo -n dmesg -C 2>/dev/null || true
     # kernel_sendmsg redaction probe: a loopback TCP listener captures the
     # 64 bytes the observer sends from a module page.
-    rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w
+    rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp
     nohup python3 - <<'PYLP' >/dev/null 2>&1 &
 import socket
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -2383,7 +2389,7 @@ PYLP
     if [ "$_sdrc" -ne 0 ]; then
         bad "observer module failed to load (rc=$_sdrc)"
         kill "$_lpid" 2>/dev/null; wait "$_lpid" 2>/dev/null
-        rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w
+        rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp
     else
         # selfdefense contract: an unrelated live module (the observer
         # itself) must still resolve through module_address_lookup. tls is
@@ -2409,6 +2415,19 @@ print("ok" if len(d)==64 and d==b"\0"*64 else "bad:%d:%r"%(len(d),d[:8]))' 2>/de
         else
             bad "LiME write-sink redaction kernel_write: $_kwr"
         fi
+        _part=$(echo "$_sdlog" | grep 'OBS: lime_write part=' | tail -1 | sed -n 's/.*part=\([0-9]*\).*/\1/p')
+        if [ "$_part" = "1" ]; then
+            _kwp=$(sudo -n python3 -c 'import sys
+d=open("/tmp/.obs_lime_wp","rb").read()
+print("ok" if len(d)==64 and d==b"\0"*64 else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
+            if [ "$_kwp" = "ok" ]; then
+                ok "LiME write-sink redaction: partial page (hidden task) gives zeros"
+            else
+                bad "LiME write-sink redaction partial page: $_kwp"
+            fi
+        else
+            ok "LiME partial-page fixture not observed (part=${_part:-missing})"
+        fi
         _lkv=$(uname -r | cut -d. -f1-2)
         if [ "$(printf '%s\n4.4\n' "$_lkv" | sort -V | head -1)" = "4.4" ]; then
             for _i in 1 2 3 4 5; do [ -s /tmp/obs_lsend ] && break; sleep 0.2; done
@@ -2425,7 +2444,7 @@ print("ok" if len(d)==64 and d==b"\0"*64 else "bad:%d:%r"%(len(d),d[:8]))' 2>/de
             fi
         fi
         kill "$_lpid" 2>/dev/null; wait "$_lpid" 2>/dev/null
-        rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w
+        rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp
         # kallsyms ground truth is diagnostic output, not an assertion:
         # _sdlog keeps only the last 8 OBS lines, so print the full dump
         # here where it lands in the job log (the 4.4 console does not

@@ -31,14 +31,15 @@ MODULE_PARM_DESC(lime_port,
                  "TCP port on 127.0.0.1 for the kernel_sendmsg redaction test");
 
 static void *obs_mod_v;
+static void *obs_part_v;
 
-static void obs_lime_write_test(void *mod_v)
+static void obs_lime_write_test(void *mod_v, const char *path)
 {
     struct file *f;
     loff_t pos = 0;
     ssize_t wret;
 
-    f = filp_open("/tmp/.obs_lime_w", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    f = filp_open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (IS_ERR(f)) {
         pr_info("OBS: lime_write kwrite=open_fail\n");
         return;
@@ -54,7 +55,7 @@ static void obs_lime_write_test(void *mod_v)
     }
 #endif
     filp_close(f, NULL);
-    pr_info("OBS: lime_write kwrite=%zd\n", wret);
+    pr_info("OBS: lime_write kwrite=%zd path=%s\n", wret, path);
 }
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0)
@@ -177,9 +178,23 @@ static void obs_lime_scan(void)
                 }
             }
             if (!nz) {
+                bool allzero = true;
                 zeroed++;
-                if (!obs_mod_v)
-                    obs_mod_v = v;
+                /* Full module pages are copied entirely from sd_zero_page;
+                 * partial registered ranges leave the rest of the page
+                 * intact. Classify so both redaction paths get exercised. */
+                for (i = 0; i < PAGE_SIZE; i++) {
+                    if (vpage[i]) {
+                        allzero = false;
+                        break;
+                    }
+                }
+                if (allzero) {
+                    if (!obs_mod_v)
+                        obs_mod_v = v;
+                } else if (!obs_part_v) {
+                    obs_part_v = v;
+                }
             } else if (memcmp(tmp, vpage, sizeof(tmp)) == 0) {
                 intact++;
             }
@@ -189,9 +204,12 @@ static void obs_lime_scan(void)
     pr_info("OBS: lime_scan pages=%lu nonzero=%lu zeroed=%lu intact=%lu\n",
             pages, nonzero, zeroed, intact);
     if (obs_mod_v) {
-        obs_lime_write_test(obs_mod_v);
+        obs_lime_write_test(obs_mod_v, "/tmp/.obs_lime_w");
         obs_lime_send_test(obs_mod_v);
     }
+    if (obs_part_v)
+        obs_lime_write_test(obs_part_v, "/tmp/.obs_lime_wp");
+    pr_info("OBS: lime_write part=%d\n", obs_part_v ? 1 : 0);
 }
 
 /* A normal (non-__init) function in observer's core text: pinit is freed
