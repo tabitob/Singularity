@@ -2462,10 +2462,13 @@ PYLP
     # to .cache_* triggers hidden_pids + sd_register_hidden_task while armed.
     _hf_pids=""
     _hf_ok=1
+    _hf_stop="/tmp/obsfix_stop_${_NCH_NS}"
+    rm -f "$_hf_stop" 2>/dev/null
     for _hf_i in 1 2 3 4; do
         _hf_r="/tmp/obsfix_ready_${_NCH_NS}_${_hf_i}"
         rm -f "$_hf_r" 2>/dev/null
-        python3 -c "import ctypes,time; ctypes.CDLL(None).prctl(15,b'.cache_obsfix',0,0,0); open('$_hf_r','w').write('1'); time.sleep(3600)" >/dev/null 2>&1 &
+        python3 -c "import ctypes,time,os; ctypes.CDLL(None).prctl(15,b'.cache_obsfix',0,0,0); open('$_hf_r','w').write('1');
+while not os.path.exists('$_hf_stop'): time.sleep(0.05)" >/dev/null 2>&1 &
         _hf_pids="$_hf_pids $!"
         _hf_w=0
         while [ $_hf_w -lt 300 ] && [ ! -e "$_hf_r" ]; do sleep 0.1; _hf_w=$((_hf_w+1)); done
@@ -2484,9 +2487,11 @@ PYLP
     fi
     _sdlog=$(sudo -n dmesg | grep -E 'OBS:' | grep -v 'OBS: kallsyms' | tail -20)
     sudo -n rmmod observer 2>/dev/null || true
-    for _p in $_hf_pids; do kill "$_p" 2>/dev/null; done
+    # Hidden pids reject kill() from a visible caller (-ESRCH); stop them via
+    # a visible stop file they poll, then waitpid (not pid-filtered).
+    : > "$_hf_stop"
     for _p in $_hf_pids; do wait "$_p" 2>/dev/null; done
-    rm -f /tmp/obsfix_ready_${_NCH_NS}_* 2>/dev/null
+    rm -f "$_hf_stop" /tmp/obsfix_ready_${_NCH_NS}_* 2>/dev/null
     if [ "$_sdrc" -ne 0 ]; then
         bad "observer module failed to load (rc=$_sdrc)"
         kill "$_lpid" 2>/dev/null; wait "$_lpid" 2>/dev/null
