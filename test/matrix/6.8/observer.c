@@ -387,9 +387,11 @@ static void obs_lime_conc_test(void)
                 break;
             }
         }
-        pr_info("OBS: lime_conc pair=1 a=%d b=%d matchA=%d matchB=%d sameAB=%d sameBA=%d directA=%d directB=%d diffA=%d diffB=%d\n",
+        pr_info("OBS: lime_conc pair=1 a=%d b=%d matchA=%d matchB=%d sameAB=%d sameBA=%d directA=%d directB=%d diffA=%d diffB=%d loA=%lu hiA=%lu loB=%lu hiB=%lu offA=%lu offB=%lu\n",
                 a, b, matchA, matchB, sameAB, sameBA, directA, directB,
-                diffA, diffB);
+                diffA, diffB, obs_cands[a].lo, obs_cands[a].hi,
+                obs_cands[b].lo, obs_cands[b].hi,
+                obs_cands[a].off, obs_cands[b].off);
     }
 }
 
