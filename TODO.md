@@ -89,6 +89,25 @@ test, not deleting the gate.
   needs a cache keyed on the canonical result, which requires the same
   path walk it is meant to save. The double evaluation stays.
 - Write-hook hash substitution on fd>2 for comm-gated hash tools (sha256sum/aide/tripwire/md5sum): **closed** (C50, 97c84dd) — taint/marker content filtering remains stdout/pipes by design.
+- `/proc/net/sockstat` IPv6 accounting: **closed on all 8 cells (2026-12-26;
+  36cf4b5 + 91e42b1, matrix 51889592298).** sockstat6 TCP6: inuse is
+  sock_prot_inuse_get(net, &tcpv6_prot); hiding_tcp.c now tracks AF_INET6
+  hidden sockets in a separate table/counter (acquire/release dispatch by
+  sk_family; __inet_hash on ftrace tier and __inet6_hash/inet6_hash on the
+  <4.17 kprobe tier for 3.10/4.x) and clear_taint_dmesg subtracts the v6 count
+  from TCP6: inuse on read/pread/readv/kretprobe paths. C51 runs a hidden ::1
+  listener and asserts TCP6 inuse == visible /proc/net/tcp6 rows (red 3 != 2 on
+  3.10 before 91e42b1, green on all 8 after). Accepted residual: UDP/RAW
+  protocol inuse counters in sockstat{,6} are not subtracted (UDP hashing is
+  udp_lib_hash/udp_unhash4 internals that changed across 3.10-6.12; hooking
+  them safely across all tiers is not viable without a per-version UDP table
+  walk). Rows in /proc/net/udp{,6}/raw are still filtered.
+- PID oracle ioprio_set: **closed (2026-12-26; 2dd7061, matrix 51889592298).**
+  ioprio_set(IOPRIO_WHO_PROCESS, hidden_pid, ...) returned 0 for a same-uid
+  hidden task (C42 red: hidden got=0 want=-3). Hooked __x64_sys_ioprio_set,
+  __ia32_sys_ioprio_set and sys_ioprio_set (kprobe tier) with the same
+  should_hide_probe gate as ioprio_get; sysprobe gained ioprio_set32 (ia32
+  nr 289) and C42 asserts x64+ia32 hidden=-ESRCH / visible=0 (38 probes).
 - `/proc/net/sockstat` hidden-socket accounting: **closed on all 8 cells
   (2026-12-25; 036c396, matrix 51763072163).** Implemented as the
   cached-count design: hiding_tcp.c keeps a per-socket count (own
@@ -97,7 +116,9 @@ test, not deleting the gate.
   all three read paths. Key facts settled by armed diag + source:
   - sockstat `TCP: inuse` is `sock_prot_inuse_get(net, &tcp_prot)`
     (net/ipv4/proc.c) — IPv4 only; IPv6 TCP lives on tcpv6_prot in
-    sockstat6. The counter therefore acquires AF_INET sockets only.
+    sockstat6. The v4 counter therefore acquires AF_INET sockets only; a
+    separate v6 counter/table for AF_INET6 (36cf4b5 + 91e42b1) subtracts
+    from sockstat6 TCP6: inuse.
   - ftrace-tier hooks on `__inet_hash(sk, osk)` / `inet_unhash(sk)` must
     use the traced function's own prototype (the thunk redirects IP at
     entry), NOT a pt_regs pointer: reading regs->di from the sock arg was
@@ -179,27 +200,45 @@ exec/unlink existence oracle; fd/handle aliases; SELinux fake-enforce breadth (c
   pointer to `vfs_write` with set_fs(KERNEL_DS) (disk) or `kernel_sendmsg(kvec)`
   (tcp); kprobe pre-handlers on kernel_write, vfs_write (<5.10, only when
   segment_eq(get_fs(), KERNEL_DS)) and kernel_sendmsg (num==1 kvec) redirect
-  module-owned buffers to sd_zero_page or a dedicated scratch page with the
-  registered partial ranges zeroed. Self-writes are excluded by checking the
-  caller return address at regs->sp with nch_self() (our own loader_blob staging
-  through nch_kernel_write must pass through). Armed probe: observer `lime_scan`
-  walks System RAM with the same primitive LiME picks (copy_mc when defined, else
+  module-owned buffers to sd_zero_page or a pool page with the registered
+  partial ranges zeroed. Self-writes are excluded by the precise predicate
+  sd_self_text(): THIS_MODULE->mem[] sections, ignoring init-class sections once
+  MODULE_STATE_LIVE (7111d6d). Partial-page redaction uses a 64-page scratch
+  pool claimed in the kretprobe entry handler and released in the ret handler
+  after the hooked function consumed the buffer (6d7038d), closing the
+  concurrent multi-threaded partial-page race; copy_page (<5.8) uses the same
+  partial-range redaction as copy_mc_to_kernel (1888a52); dynamic ftrace
+  trampolines register as full module pages in sd_mod_phys instead of
+  consuming sd_partial slots (932f7cc). Armed probe: observer `lime_scan` walks
+  System RAM with the same primitive LiME picks (copy_mc when defined, else
   copy_page), copies every page and compares against a direct memcpy: unarmed
   control zeroed=0/intact>0, armed zeroed=238..542 module pages (and partial
-  hidden-task pages) with intact control >127k; the observer then writes/sends
-  from a module page and C22 asserts kernel_write/kernel_sendmsg outputs are
-  zeros (partial hidden-task page included when sampled). AVML: /proc/kcore is a
-  whole-file secret denied while armed (C5b/C47), /dev/mem System RAM reads are
-  blocked by CONFIG_STRICT_DEVMEM (drivers/char/mem.c read_mem -> page_is_allowed
-  -> devmem_is_allowed -> -EPERM; C47 asserts dd fails with STRICT_DEVMEM=y on
-  all 8 cells), and /dev/crash is absent on 7 cells (on CentOS 7 the node exists
-  but reads rc=1, unreadable). ioremap is not used by LiME/AVML; a loaded kernel
-  module can still read physical RAM through the direct map (page_address /
-  pfn_to_page) with any copy primitive it chooses (memcpy, its own loop), which
-  no in-kernel hook can prevent — that remains the structural residual. Known
-  limit: the partial-page write redaction uses a shared scratch page; concurrent
-  multi-threaded dumping of partial pages could race (full module pages always
-  redirect to sd_zero_page deterministically). /proc/vmallocinfo, /proc/vmcore
+  hidden-task pages) with intact control >127k; the targeted hidden-task
+  fixture (16 alternating visible/hidden zombie tasks) asserts copy_mc/copy_page
+  partial redaction, write-sink partial redaction, and 2x500 concurrent
+  copy_mc reads staying intact on every cell (matrix 51889592298). AVML:
+  /proc/kcore is a whole-file secret denied while armed (C5b/C47), /dev/mem
+  System RAM reads are blocked by CONFIG_STRICT_DEVMEM (drivers/char/mem.c
+  read_mem -> page_is_allowed -> devmem_is_allowed -> -EPERM; C47 asserts dd
+  fails with STRICT_DEVMEM=y on all 8 cells), and /dev/crash is absent or
+  returns 0 bytes (C47). AVML source (microsoft/avml src/snapshot.rs, enum
+  Source + prepare_source) has only four userland memory sources: /dev/crash,
+  /dev/mem, /proc/kcore and a raw file — there is no kernel-module/ioremap/
+  vmalloc acquisition path. Hooking ioremap/vmap/map_kernel_range/
+  apply_to_page_range/set_memory would not close a real AVML/LiME path: ioremap
+  maps device/MMIO ranges (arch/x86/mm/ioremap.c ioremap_prot ->
+  ioremap_page_range) and does not unmap the direct map; a loaded kernel module
+  can read any System RAM page directly through page_address()/__va(PFN_PHYS)
+  (include/linux/mm.h, arch/x86/include/asm/page.h) with memcpy or its own loop,
+  which has no kernel hook point and cannot be blocked without breaking core
+  kernel memory access — that remains the structural residual. Volatility
+  linux.hidden_modules in hosted CI: not feasible for all 8 cells — the plugin
+  needs a per-kernel ISF/symbol table plus a full memory image, the 3.10/4.4
+  guests lack a compatible Python 3.8+ runtime, and no offline ISF exists for
+  every target; C22's observer covers the same observable (full 4K module-region
+  scan through __module_text_address: our module absent, unrelated observer
+  still resolves; mod_tree_hide removes our mod_tree nodes on >=4.4).
+  /proc/vmallocinfo, /proc/vmcore
   remain whole-file secrets denied while armed (vmcore is kdump-only, existence-
   gated and untested in CI); /proc/<pid>/pagemap exposes only user VAs (documented
   in ci/probes/memory_forensics_scan.sh); mem_hide's module_address_lookup arm
