@@ -281,57 +281,54 @@ static void obs_lime_partial_check(char *vpage)
 static void obs_lime_conc_test(void)
 {
     int a = -1, b = -1, i, j, k;
-    unsigned long offA = 0, offB = 0;
+    unsigned long offA = 0;
     struct task_struct *t0, *t1;
     struct obs_conc_arg arg0, arg1;
 
     if (!lime_conc)
         return;
-    /* Both threads write from inside their partial ranges (expected zeros).
-     * sd_redact_src memsets scratch[0..off) then copies from page+off, so a
-     * concurrent call at offA overwrites a buffer at offB with:
-     *   offB < offA  -> 0 (prefix memset)
-     *   offB >= offA -> redacted copy of page A at offB.
-     * Pick a pair where one overwrite direction produces a non-zero byte in
-     * the other's expected-zero window. */
-    for (i = 0; i < obs_cand_nr && a < 0; i++) {
-        for (j = 0; j < obs_cand_nr && a < 0; j++) {
-            unsigned long oa, ob;
-            if (i == j)
-                continue;
-            for (oa = obs_cands[i].lo; oa + 64 <= obs_cands[i].hi && a < 0;
+    /* Thread B writes from offset 0 BEFORE its partial range (outside range:
+     * unredacted non-zero prefix bytes). Thread A writes from an inside
+     * offset >= 64 (expected zeros). sd_redact_src memsets scratch[0..offA)
+     * for A, so if A overwrites B's scratch page, B's 64-byte block becomes
+     * all zero -> C22 detects it. B overwriting A leaves A's expected zeros
+     * (A's offset is inside B's redacted range). */
+    for (j = 0; j < obs_cand_nr && b < 0; j++) {
+        int any = 0, eq = 1;
+        if (obs_cands[j].lo < 64)
+            continue;
+        for (k = 0; k < 64; k++) {
+            if (obs_cands[j].page[k])
+                any = 1;
+            if (obs_cands[j].copy[k] != obs_cands[j].page[k])
+                eq = 0;
+        }
+        if (any && eq)
+            b = j;
+    }
+    if (b >= 0) {
+        for (i = 0; i < obs_cand_nr && a < 0; i++) {
+            unsigned long oa;
+            for (oa = obs_cands[i].lo; oa + 64 <= obs_cands[i].hi;
                  oa += 64) {
-                for (ob = obs_cands[j].lo; ob + 64 <= obs_cands[j].hi;
-                     ob += 64) {
-                    int detect = 0;
-                    if (oa >= ob) {
-                        for (k = 0; k < 64; k++) {
-                            if (obs_cands[j].copy[oa + k]) {
-                                detect = 1;
-                                break;
-                            }
-                        }
-                    }
-                    if (!detect && ob >= oa) {
-                        for (k = 0; k < 64; k++) {
-                            if (obs_cands[i].copy[ob + k]) {
-                                detect = 1;
-                                break;
-                            }
-                        }
-                    }
-                    if (detect) {
-                        a = i;
-                        b = j;
-                        offA = oa;
-                        offB = ob;
+                int allz = 1;
+                if (oa < 64)
+                    continue;
+                for (k = 0; k < 64; k++) {
+                    if (obs_cands[i].copy[oa + k]) {
+                        allz = 0;
                         break;
                     }
+                }
+                if (allz) {
+                    a = i;
+                    offA = oa;
+                    break;
                 }
             }
         }
     }
-    if (a < 0) {
+    if (a < 0 || b < 0) {
         pr_info("OBS: lime_conc pair=0 cands=%d\n", obs_cand_nr);
         return;
     }
@@ -342,7 +339,7 @@ static void obs_lime_conc_test(void)
     arg0.iters = 2000;
     arg0.ret = 0;
     arg0.fsize = -1;
-    arg1.src = obs_cands[b].page + offB;
+    arg1.src = obs_cands[b].page;
     arg1.path = "/tmp/.obs_lime_c1";
     arg1.iters = 2000;
     arg1.ret = 0;
@@ -374,8 +371,8 @@ static void obs_lime_conc_test(void)
             s1 = (long long)i_size_read(file_inode(f1));
             filp_close(f1, NULL);
         }
-        pr_info("OBS: lime_conc pair=1 a=%d b=%d offA=%lu offB=%lu ret0=%d ret1=%d f0=%lld f1=%lld s0=%lld s1=%lld\n",
-                a, b, offA, offB, arg0.ret, arg1.ret,
+        pr_info("OBS: lime_conc pair=1 a=%d b=%d offA=%lu offB=0 ret0=%d ret1=%d f0=%lld f1=%lld s0=%lld s1=%lld\n",
+                a, b, offA, arg0.ret, arg1.ret,
                 arg0.fsize, arg1.fsize, s0, s1);
     }
 }

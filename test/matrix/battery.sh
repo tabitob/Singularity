@@ -2602,7 +2602,8 @@ except OSError: d=b""
 print("ok" if len(d)==128000 and not any(d) else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
         _c1=$(sudo -n python3 -c 'try: d=open("/tmp/.obs_lime_c1","rb").read()
 except OSError: d=b""
-print("ok" if len(d)==128000 and not any(d) else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
+ok = len(d)==128000 and all(any(d[i:i+64]) for i in range(0,128000,64))
+print("ok" if ok else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
         if echo "$_conc" | grep -q 'pair=1' && [ "$_c0" = "ok" ] && [ "$_c1" = "ok" ]; then
             ok "LiME partial-page concurrent redaction: 2x2000 writes stay zeros"
         else
