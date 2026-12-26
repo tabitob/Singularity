@@ -23,6 +23,10 @@ Claims become findings only after deterministic Oracle verification on clean vs 
   against visible `/proc/net/tcp{,6}` rows by the hidden-socket counter
   (read/pread/readv parity, C51; matrix 51926887737), so hidden C2 sockets no longer
   leave a counting delta. `/proc/net/{raw,ping,packet}` rows remain filtered separately.
+- Accepted residual: hidden-socket inode tracking is append-only capped at 256
+  entries (`modules/audit.c`), and the child scan snapshot is capped at 512 of
+  16,384 tracked children; C28 covers one SCM_RIGHTS passed fd, not >256 unique
+  hidden inodes or >512 children.
 
 ## Audit and logs
 - `dmesg`, journald kernel log, `/var/log/{kern.log,syslog,audit/audit.log}`, taint, module-load audit records.

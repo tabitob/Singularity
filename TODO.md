@@ -171,6 +171,20 @@ test, not deleting the gate.
 
 ## Residual leaks accepted
 
+Fresh audit residuals (2026-12-26; code unchanged since matrix 51926887737 @ 821e9af, docs-only note):
+- `audit.c` hidden-socket inode tracking is append-only and capped at
+  `MAX_HIDDEN_INODES=256` (`modules/audit.c:20`); `scan_hidden_process_sockets()`
+  snapshots at most 512 child PIDs (`AUDIT_SCAN_CHILD_MAX`) even though
+  `MAX_CHILD_PIDS=16384`. C28 proves one passed SCM_RIGHTS fd and C51 proves
+  70 hidden TCP sockets, but a hidden daemon with >256 unique socket inodes or
+  >512 children remains an accepted residual until the table/scan is pruned or
+  enlarged with a >256-inode red-vs-blue fixture.
+- Other accepted residuals from the fresh sweep: BPF ia32/map batch/u64 keys
+  and ringbuf ext; short-read per-chunk filter bypass; legacy SysRq/statfs/
+  perf 4.17-5.15/wait4/negative-kill/audit args; proc magic-link/bind aliases,
+  children of hidden dirs, getcwd, fsnotify <5.9; selfdefense BTF slab and
+  write-sink cross-page; sock_diag UDP ANY.
+
 exec/unlink existence oracle; fd/handle aliases; SELinux fake-enforce breadth (closed as residual: CI guests run AppArmor, no SELinux cell possible — the icmp.c hooks are probe-verified locally; breadth stays an accepted residual); no BLS/systemd-boot persist cell (3.10 and 4.4 cells armed since round 25) [r28: persist code itself is fixed and probe-verified — 2-level /boot/efi/<mid>/<kver>/initrd glob in install.sh/uninstall.sh/update_e2e.sh (9457dde), injector flow bug fixed; what remains open is only the CI cell (needs UEFI/OVMF on the runner + trixie sd-boot prep recipe)]; write-hook substitution limited to stdout/pipes; forged open_by_handle_at handle resolving to an innocent-named child of a hidden dir (no population — every child of a hidden dir is itself a hidden-named artifact). [r28: "C2 skipped in fresh-insmod cell" removed — stale since the skip→fail policy change; C8 (encrypted relay) runs unconditionally in every battery mode, 15 SHELL_ROOT_OK hits in matrix run 50661347009 alone.]
 
 - Memory forensics: **closed for the known acquisition primitives on all tiers
