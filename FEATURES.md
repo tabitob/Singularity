@@ -1,8 +1,8 @@
 # Fitur net_core_helper — status verifikasi
 
-Legenda bukti: **B** = sel battery (`test/matrix/battery.sh`, log r58 di `test/matrix/logs/`), **P** = `test/matrix/6.8/feature-proofs-*.log` (terbaru = `feature-proofs-v9.19-r46-all10.log`), **C** = `feature-coverage-*.log`, **H** = probe manual (dicatat di `HISTORY.md`).
+Legenda bukti: **B** = sel battery (`test/matrix/battery.sh`), **P** = `test/matrix/6.8/feature-proofs-*.log`, **C** = `feature-coverage-*.log`, **H** = probe manual (dicatat di `HISTORY.md`).
 
-Run terakhir (r58, kernel 6.8.0-147-generic): battery **42 pass / 0 fail / 6 skip** (`test/matrix/logs/battery-6.8-r58.log`); matriks 4-kernel r58 hijau, 8-cell armed run 50736982326 hijau (`TODO.md:32`).
+Run terakhir: 8-cell armed matrix **51925166447** (commit 7cf2497) hijau untuk semua sel 3.10, 4.4, 5.4, 5.10, 5.15, 6.1, 6.8, 6.12; LKRG gate **51922732176** (a38d078) hijau. Rincian di `test/matrix/RESULTS.md` dan `TODO.md`.
 
 ## 1. Proven — fitur bekerja, ada bukti armed-VM
 
@@ -86,5 +86,5 @@ Run terakhir (r58, kernel 6.8.0-147-generic): battery **42 pass / 0 fail / 6 ski
 | Fitur proven dengan bukti armed-VM | 50 |
 | Teruji tapi terhalang environment lab | 1 |
 | Belum teruji langsung (alasan jelas) | 0 |
-| Sel battery | 26 sel (C1–C26, sebagian multi-assertion) |
-| Run armed (r58, 6.8) | 42 pass, 0 fail, 6 skip (`battery-6.8-r58.log`) |
+| Sel battery | C1–C52 (multi-assertion per sel) |
+| Run armed | 8-cell matrix 51925166447: semua sel 3.10–6.12 hijau |

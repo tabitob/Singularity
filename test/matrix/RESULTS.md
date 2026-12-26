@@ -1,6 +1,21 @@
 # Singularity LKM Matrix Results
 
-HEAD: r58 (64ee40d4d8) — 4-kernel hosted matrix green (see `TODO.md:32` for the separate 8-cell armed run 50736982326):
+## 2026-12-26 — armed matrix 51925166447 (7cf2497)
+
+All 8 cells green: 3.10, 4.4, 5.4, 5.10, 5.15, 6.1, 6.8, 6.12 (battery,
+regression, e2e, C2 negative). LKRG gate 51922732176 (a38d078) green.
+Key assertions exercised on every tier:
+
+- C51 sockstat v4/v6 read/pread/readv parity, plus 70 hidden TCP listeners
+  (>64) — tracker is a 1024-entry pointer table, not sk_mark (accepted-child
+  inheritance drift fixed in a38d078).
+- C42 TaskStats PID oracle (incl. <4.17 kprobe), C49 loadavg/ns_last_pid
+  pread/readv parity, C16 unlocked io_uring setup+enter and re-armed
+  pre-created ring denial, C47 /proc/iomem unchanged while armed.
+- C23 legacy <4.17 rename-to-hidden denial accepted as the valid deny path;
+  C22 missing intact control now fails instead of passing.
+
+## Prior — r58 (64ee40d4d8), 4-kernel hosted matrix green (8-cell armed run 50736982326):
 - Battery (root, clean install + reboot): 6.8 42/0/6, 5.4 39/0/8,
   6.12 41/0/6, 4.4 31/0/12; 0 kernel WARNING in all cells
   (`test/matrix/logs/battery-*-r58.log`).

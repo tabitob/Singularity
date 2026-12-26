@@ -36,7 +36,7 @@ Singularity is a sophisticated rootkit that operates at the kernel level, provid
 - **SELinux Evasion**: Automatic SELinux enforcing mode bypass on ICMP trigger
 - **LKRG Bypass**: Evade Linux Kernel Runtime Guard detection mechanisms
 - **eBPF Security Bypass**: Hide processes from eBPF-based runtime security tools (Falco, Tracee)
-- **Cross-Kernel Support**: Runs on kernels 3.10 through 6.12 — CentOS 7, Ubuntu 16.04/20.04/24.04, Debian 12/13; 6.8/5.4/6.12/4.4 green at r58 (`test/matrix/RESULTS.md`), 8-cell armed run 50736982326 green (`TODO.md`)
+- **Cross-Kernel Support**: Runs on kernels 3.10 through 6.12 — CentOS 7, Ubuntu 16.04/20.04/24.04, Debian 12/13; all 8 cells green in armed matrix 51925166447 (`test/matrix/RESULTS.md`, `TODO.md`)
 - **Automatic Hook Backend**: ftrace on kernels ≥4.17, kprobe-based fallback on older kernels — no manual selection required
 - **Persistence**: Survives reboots via initrd (Ubuntu/Debian), dracut (CentOS/RHEL), or systemd service (kernel 4.4)
 
@@ -69,7 +69,7 @@ Singularity is a sophisticated rootkit that operates at the kernel level, provid
 - SELinux enforcing mode bypass capability for ICMP-triggered shells
 - LKRG integrity checks bypass for hidden processes
 - Falco event hiding via BPF ringbuffer and perf event interception
-- Cross-kernel compatibility: 3.10 (CentOS 7) through 6.12; 6.8/5.4/6.12/4.4 green at r58, 8-cell armed run 50736982326 green (see `test/matrix/RESULTS.md`, `TODO.md`)
+- Cross-kernel compatibility: 3.10 (CentOS 7) through 6.12; all 8 cells green in armed matrix 51925166447 (see `test/matrix/RESULTS.md`, `TODO.md`)
 - Automatic hook backend selection: ftrace (≥4.17) or kprobe (<4.17) chosen at load time
 - Persistence across reboots: initrd/initramfs-tools (Ubuntu/Debian), dracut (CentOS 7), systemd kmod-net-mgr.service (kernel 4.4)
 - ChaCha20-encrypted ICMP reverse shell payload with stager supporting init_module and finit_module(memfd)
