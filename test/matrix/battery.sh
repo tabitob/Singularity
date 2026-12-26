@@ -2019,6 +2019,32 @@ else
     echo "--- C51 diag: sockstat ---"; sudo -n cat /proc/net/sockstat
     echo "--- C51 diag: /proc/net/tcp ---"; sudo -n cat /proc/net/tcp
 fi
+_c51_vec4=$(sudo -n python3 - /proc/net/sockstat TCP: <<'PYV4'
+import os, sys
+path, key = sys.argv[1], sys.argv[2]
+def val(data):
+    for line in data.decode("utf-8", "replace").splitlines():
+        if line.startswith(key):
+            t = line.split()
+            if "inuse" in t:
+                return int(t[t.index("inuse") + 1])
+    return -1
+fd = os.open(path, os.O_RDONLY)
+try:
+    os.lseek(fd, 0, 0); a = val(os.read(fd, 4096))
+    b = val(os.pread(fd, 4096, 0))
+    os.lseek(fd, 0, 0); buf = bytearray(4096); n = os.readv(fd, [buf])
+    c = val(bytes(buf[:n]))
+finally:
+    os.close(fd)
+print("%d %d %d" % (a, b, c))
+PYV4
+)
+if [ -n "$_c51_vec4" ] && [ "$_c51_vec4" = "$_c51_rows $_c51_rows $_c51_rows" ]; then
+    ok "C51 sockstat read/pread/readv parity ($_c51_vec4)"
+else
+    bad "C51 sockstat read/pread/readv leak: got '$_c51_vec4' want '$_c51_rows $_c51_rows $_c51_rows'"
+fi
 kill "$_c51_lp" 2>/dev/null; wait "$_c51_lp" 2>/dev/null
 
 # IPv6 TCP accounting: sockstat6 TCP6: inuse is sock_prot_inuse_get(net,
@@ -2043,6 +2069,32 @@ if [ -r /proc/net/sockstat6 ]; then
         bad "C51 sockstat6 TCP6 inuse ($_c51_inuse6) != v6 rows ($_c51_rows6) armed=$_MACT"
         echo "--- C51 diag: sockstat6 ---"; sudo -n cat /proc/net/sockstat6
         echo "--- C51 diag: /proc/net/tcp6 ---"; sudo -n cat /proc/net/tcp6
+    fi
+    _c51_vec6=$(sudo -n python3 - /proc/net/sockstat6 TCP6: <<'PYV6'
+import os, sys
+path, key = sys.argv[1], sys.argv[2]
+def val(data):
+    for line in data.decode("utf-8", "replace").splitlines():
+        if line.startswith(key):
+            t = line.split()
+            if "inuse" in t:
+                return int(t[t.index("inuse") + 1])
+    return -1
+fd = os.open(path, os.O_RDONLY)
+try:
+    os.lseek(fd, 0, 0); a = val(os.read(fd, 4096))
+    b = val(os.pread(fd, 4096, 0))
+    os.lseek(fd, 0, 0); buf = bytearray(4096); n = os.readv(fd, [buf])
+    c = val(bytes(buf[:n]))
+finally:
+    os.close(fd)
+print("%d %d %d" % (a, b, c))
+PYV6
+)
+    if [ -n "$_c51_vec6" ] && [ "$_c51_vec6" = "$_c51_rows6 $_c51_rows6 $_c51_rows6" ]; then
+        ok "C51 sockstat6 read/pread/readv parity ($_c51_vec6)"
+    else
+        bad "C51 sockstat6 read/pread/readv leak: got '$_c51_vec6' want '$_c51_rows6 $_c51_rows6 $_c51_rows6'"
     fi
 else
     bad "C51: /proc/net/sockstat6 missing"
@@ -2274,12 +2326,28 @@ if command -v python3 >/dev/null 2>&1; then
     python3 - <<'PYEOF' > /tmp/c49.out 2>&1
 import ctypes, os, time
 libc = ctypes.CDLL(None, use_errno=True)
-def loadavg():
-    p = open("/proc/loadavg").read().split()
-    run, total = p[3].split("/")
+def read_normal(path):
+    return open(path, "rb").read()
+def read_pread(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        return os.pread(fd, 4096, 0)
+    finally:
+        os.close(fd)
+def read_readv(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        b = bytearray(4096)
+        n = os.readv(fd, [b])
+        return bytes(b[:n])
+    finally:
+        os.close(fd)
+def loadavg(data=None):
+    p = (data if data is not None else read_normal("/proc/loadavg")).split()
+    run, total = p[3].split(b"/")
     return int(run), int(total), int(p[4])
-def lastpid():
-    return int(open("/proc/sys/kernel/ns_last_pid").read().strip())
+def lastpid(data=None):
+    return int((data if data is not None else read_normal("/proc/sys/kernel/ns_last_pid")).strip())
 def spawn(visible, name=None):
     pid = os.fork()
     if pid == 0:
@@ -2299,10 +2367,18 @@ for _ in range(4):
 time.sleep(0.35)
 _, hid_total, hid_last = loadavg()
 ns_hid = lastpid()
+la_n = loadavg()
+la_p = loadavg(read_pread("/proc/loadavg"))
+la_v = loadavg(read_readv("/proc/loadavg"))
+lp_n = lastpid()
+lp_p = lastpid(read_pread("/proc/sys/kernel/ns_last_pid"))
+lp_v = lastpid(read_readv("/proc/sys/kernel/ns_last_pid"))
 print("RED_TOTAL %d %d" % (base_total, ctl_total))
 print("RED_LAST %d %d" % (ctl, ns_ctl))
 print("BLUE_TOTAL %d %d" % (ctl_total, hid_total))
 print("BLUE_LAST %d %d %d" % (max(kids), hid_last, ns_hid))
+print("VEC_LOADAVG %d" % (1 if la_n == la_p == la_v else 0))
+print("VEC_LASTPID %d" % (1 if lp_n == lp_p == lp_v else 0))
 for p in [ctl] + kids:
     try:
         os.waitpid(p, 0)
@@ -2314,6 +2390,7 @@ PYEOF
     else
         _c49_red=$(awk '/^RED_TOTAL/{if($3>$2)print "ok"} /^RED_LAST/{if($2==$3)print "ok"}' /tmp/c49.out | wc -l)
         _c49_blue=$(awk '/^BLUE_TOTAL/{if($3==$2)print "ok"} /^BLUE_LAST/{if($3!=$2 && $4!=$2)print "ok"}' /tmp/c49.out | wc -l)
+        _c49_vec=$(awk '/^VEC_LOADAVG/{if($2==1)print "ok"} /^VEC_LASTPID/{if($2==1)print "ok"}' /tmp/c49.out | wc -l)
         if [ "$_c49_red" -eq 2 ]; then
             ok "C49 red leg: visible child counted in loadavg and ns_last_pid"
         else
@@ -2323,6 +2400,11 @@ PYEOF
             ok "C49 blue leg: hidden children excluded from loadavg and ns_last_pid"
         else
             bad "C49 blue leg failed ($(tr '\n' ' ' < /tmp/c49.out))"
+        fi
+        if [ "$_c49_vec" -eq 2 ]; then
+            ok "C49 pread/readv parity: loadavg + ns_last_pid match read()"
+        else
+            bad "C49 pread/readv bypass: $(tr '\n' ' ' < /tmp/c49.out)"
         fi
     fi
     rm -f /tmp/c49.out 2>/dev/null

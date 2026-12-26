@@ -1798,6 +1798,15 @@ static notrace int kpf_vfs_read(struct pt_regs *regs)
     struct file *file = (struct file *)regs->di;
     return is_blocked_proc_file(file) ? -ENOENT : 0;
 }
+/* On 3.10/4.4 do_readv_writev() calls file->f_op->read directly, so
+ * readv/preadv never pass vfs_read. vfs_readv receives the same struct file
+ * as its first argument; deny whole-file proc secrets here as well. */
+static int (*kp_vfs_readv)(struct pt_regs *);
+static notrace int kpf_vfs_readv(struct pt_regs *regs)
+{
+    struct file *file = (struct file *)regs->di;
+    return is_blocked_proc_file(file) ? -ENOENT : 0;
+}
 /* Remaining ia32 dispatch entries on 4.4: the 32-bit table calls the same
  * sys_* wrapper as x64 (verified from arch/x86/entry/syscall_32.tbl in the
  * 4.4 headers), so one kprobe per wrapper covers both ABIs. */
@@ -1957,6 +1966,7 @@ static struct ftrace_hook hooks[] = {
     HOOK("sys_fanotify_mark",   kpf_fanotify_mark,   &kp_fanotify_mark),
     HOOK("sys_mount",           kpf_mount,           &kp_mount),
     HOOK("vfs_read",            kpf_vfs_read,        &kp_vfs_read),
+    HOOK("vfs_readv",           kpf_vfs_readv,       &kp_vfs_readv),
     HOOK("sys_unlink",          kpf_unlink,          &kp_unlink),
     HOOK("sys_unlinkat",        kpf_unlinkat,        &kp_unlinkat),
     HOOK("sys_rename",          kpf_rename,          &kp_rename),
