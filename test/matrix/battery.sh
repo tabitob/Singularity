@@ -2052,7 +2052,6 @@ elif [ "$_c51_inuse" -eq "$_c51_rows" ]; then
         bad "C51 sockstat inuse ($_c51_inuse) != v4 rows ($_c51_rows) armed=$_MACT"
         echo "--- C51 diag: sockstat ---"; sudo -n cat /proc/net/sockstat
         echo "--- C51 diag: /proc/net/tcp ---"; sudo -n cat /proc/net/tcp
-        echo "--- C51 diag: tracker ---"; sudo -n dmesg | grep NCHDBG | tail -120
     fi
 _c51_vec4=$(sudo -n python3 - /proc/net/sockstat TCP: <<'PYV4'
 import os, sys
@@ -2185,7 +2184,6 @@ PYMANY2
         ok "C51 70 hidden TCP sockets: sockstat read/pread/readv parity ($_c51_many_vec)"
     else
         bad "C51 >64 hidden TCP sockets leak: got '$_c51_many_vec' want '$_c51_many_rows $_c51_many_rows $_c51_many_rows'"
-        sudo -n dmesg | grep NCHDBG | tail -120
     fi
 else
     bad "C51 many-socket fixture failed to start (ready marker missing)"
@@ -2775,7 +2773,7 @@ print("ok" if len(d)==64 and any(d) else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/nul
                 bad "LiME write-sink redaction intact control page: $_kwc"
             fi
         else
-            ok "LiME intact-page control not observed (ctl=${_ctl:-missing})"
+            bad "LiME intact-page control not observed (ctl=${_ctl:-missing})"
         fi
         _kwtn=$(sudo -n wc -c /tmp/.obs_lime_wt 2>/dev/null | awk '{print $1}')
         _kwtnz=$(sudo -n sh -c "tr -d '\\000' < /tmp/.obs_lime_wt 2>/dev/null | wc -c" 2>/dev/null)

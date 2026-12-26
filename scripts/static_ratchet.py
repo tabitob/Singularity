@@ -195,7 +195,9 @@ def main():
         "test/update_e2e.sh", "test/c2_negative_vm.sh",
         "test/lkrg_bypass_test.sh",
         "test/matrix/6.8/Makefile",
+        "test/matrix/6.8/observer.c",
         "test/regression/f4_mmap_writepipe_bypass_regression.sh",
+        "test/regression/c52_path_variants_regression.sh",
         "test/regression/loop5_f2_statfs_ffree_counter_regression.sh",
         "test/regression/loop9_f2_locks_show_container_regression.sh",
         "scripts/static_ratchet.py", "scripts/syscall_surface.py",
@@ -495,7 +497,8 @@ def main():
         "C14", "C15", "C16", "C17", "C18", "C19", "C22", "C23", "C23-ia32",
         "C24", "C25", "C26", "C27", "C28", "C29", "C30", "C31", "C31b",
         "C32", "C33", "C34", "C35", "C36", "C37", "C38", "C39", "C40",
-        "C41", "C42", "C43", "C44", "C45", "C46", "C48", "C49", "C50", "C51",
+        "C41", "C42", "C43", "C44", "C45", "C46", "C47", "C48", "C49", "C50",
+        "C51",
     }
     found_cases = set(re.findall(r'^\s*echo "=== (C[^":]+):', batt, re.M))
     check(
@@ -599,6 +602,7 @@ def main():
         "mod_tree_hide": ("C22,C39", "observer latch tree"),
         "open": ("C6c,C16,C21,C23", "open family + io_uring + handles"),
         "pid_probes": ("C42", "PID-oracle matrix"),
+        "task": ("C42", "TaskStats ghost-PID denial; taskstats probe is emitted by C42"),
     }
     test_texts = []
     for rel in ("test/matrix/battery.sh", "test/e2e_test.sh", "test/update_e2e.sh",
@@ -611,7 +615,11 @@ def main():
         if d.is_dir():
             for p in sorted(d.glob("*.sh")):
                 test_texts.append((str(p.relative_to(ROOT)), text(str(p.relative_to(ROOT)))))
-    all_test_text = "\n".join(t for _n, t in test_texts)
+    all_test_text = "\n".join(
+        "\n".join(line for line in t.splitlines()
+                  if not line.lstrip().startswith("#"))
+        for _n, t in test_texts
+    )
     unanchored = []
     for p in sorted((ROOT / "modules").glob("*.c")):
         stem = p.stem
