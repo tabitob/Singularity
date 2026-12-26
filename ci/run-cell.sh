@@ -69,7 +69,7 @@ reboot_guest() {
     # trace, 30m boot_id timeout). Sync explicitly, then force the reboot
     # syscall so persistence is tested without the userspace shutdown
     # transaction; fall back to systemctl for images without reboot -f.
-    vmrun 'sudo -n sync; for fz in /usr/sbin/fsfreeze /sbin/fsfreeze /usr/sbin/xfs_freeze /sbin/xfs_freeze; do if [ -x "$fz" ] && sudo -n "$fz" -f / 2>/dev/null; then sudo -n "$fz" -u / 2>/dev/null || true; break; fi; done; sudo -n /sbin/reboot -f || sudo -n /usr/sbin/reboot -f || sudo -n /bin/systemctl reboot --force || sudo -n /usr/bin/systemctl reboot --force' >/dev/null 2>&1 || true
+    vmrun 'sudo -n sync; for fz in /usr/sbin/fsfreeze /sbin/fsfreeze /usr/sbin/xfs_freeze /sbin/xfs_freeze; do if [ -x "$fz" ] && timeout 5 sudo -n "$fz" -f / 2>/dev/null; then timeout 5 sudo -n "$fz" -u / 2>/dev/null || true; break; fi; done; sudo -n /sbin/reboot -f || sudo -n /usr/sbin/reboot -f || sudo -n /bin/systemctl reboot --force || sudo -n /usr/bin/systemctl reboot --force' >/dev/null 2>&1 || true
     sleep 3
     for i in $(seq 1 180); do
         new=$(vmrun 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null | tr -d '\r' || true)

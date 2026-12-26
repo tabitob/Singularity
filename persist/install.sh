@@ -28,8 +28,8 @@ fs_checkpoint() {
     sync
     local fz
     for fz in /usr/sbin/fsfreeze /sbin/fsfreeze /usr/sbin/xfs_freeze /sbin/xfs_freeze; do
-        if [ -x "$fz" ] && "$fz" -f / 2>/dev/null; then
-            "$fz" -u / 2>/dev/null || true
+        if [ -x "$fz" ] && timeout 5 "$fz" -f / 2>/dev/null; then
+            timeout 5 "$fz" -u / 2>/dev/null || true
             return 0
         fi
     done
@@ -365,6 +365,7 @@ else
     # not fail here.
     echo "[*] initrd already up to date; skipping rewrite"
     rm -f "$INITRD.mtime.ref"
+    fs_checkpoint
     echo "[+] DEPLOYED (kernel-level: initrd local-bottom)"
     exit 0
 fi
