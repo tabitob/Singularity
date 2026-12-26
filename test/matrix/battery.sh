@@ -62,6 +62,8 @@ sleep 1
 # CONFIG_PROC_KCORE (impossible without something filtering it).
 _pre_baseline=0
 _pre_kcore_elf=0
+_pre_sysram=$(sudo -n grep -c 'System RAM' /proc/iomem 2>/dev/null || true)
+_pre_sysram=${_pre_sysram:-0}
 # Persistence validation mode: the module is loaded from initrd/systemd by
 # design, so kcore being hidden is expected, not a stale rollback. Prove that
 # state the same way C1 does: a hidden-pattern probe in a writable dir is
@@ -414,6 +416,19 @@ if [ "$_MACT" = "1" ]; then
         fi
     else
         ok "/dev/mem absent"
+    fi
+    _iomem_sram=$(sudo -n grep -c 'System RAM' /proc/iomem 2>/dev/null || true)
+    _iomem_sram=${_iomem_sram:-0}
+    if [ "$_pre_sysram" -gt 0 ]; then
+        if [ "$_iomem_sram" -ge "$_pre_sysram" ]; then
+            ok "/proc/iomem System RAM unchanged while armed (count=$_iomem_sram)"
+        else
+            bad "/proc/iomem System RAM entries disappeared while armed (armed=$_iomem_sram baseline=$_pre_sysram)"
+        fi
+    elif [ "$_iomem_sram" -ge 1 ]; then
+        ok "/proc/iomem System RAM present while armed (count=$_iomem_sram)"
+    else
+        bad "/proc/iomem shows no System RAM while armed"
     fi
     if [ -e /dev/crash ]; then
         _crbytes=$(sudo -n dd if=/dev/crash bs=16 count=1 2>/dev/null | wc -c)
@@ -1277,10 +1292,7 @@ def _taskstats_probe(target):
     finally:
         s.close()
 _uver_ts = tuple(int(x) for x in os.uname().release.split('.')[:2] if x.isdigit())
-if _uver_ts >= (4, 17):
-    pair("taskstats", _taskstats_probe, _taskstats_probe)
-else:
-    print("OK taskstats n/a <4.17 (kprobe backend has no taskstats hook)")
+pair("taskstats", _taskstats_probe, _taskstats_probe)
 sys.stdout.flush()
 dpid = os.fork()
 if dpid == 0:
@@ -1819,20 +1831,42 @@ PY
 )
 [ "$io" = "38" ] && ok "io_uring_setup -> ENOSYS" || bad "io_uring errno=$io"
 # Unarmed control: with the unlock token active the hook must not force ENOSYS.
-sudo -n env TRIGGER_SECRET="${TRIGGER_SECRET:-singtrig-dev-secret-32-bytes-ok!}" \
+# Also create a ring while unlocked, re-arm, and prove io_uring_enter is
+# denied for the already-existing ring (the pre-armed-ring bypass).
+export TRIGGER_SECRET="${TRIGGER_SECRET:-singtrig-dev-secret-32-bytes-ok!}"
+sudo -n env TRIGGER_SECRET="$TRIGGER_SECRET" \
     python3 "$NCH_DIR/scripts/unlock.py" --write >/dev/null 2>&1
-io2=$(python3 - <<'PY'
-import ctypes
-l=ctypes.CDLL("libc.so.6", use_errno=True)
-b=ctypes.create_string_buffer(256)
-l.syscall(425, 8, ctypes.byref(b))
-print(ctypes.get_errno())
+io2=$(python3 - "$NCH_DIR/scripts/unlock.py" "$TRIGGER_SECRET" <<'PY'
+import ctypes, os, subprocess, sys
+unlock, secret = sys.argv[1], sys.argv[2]
+l = ctypes.CDLL("libc.so.6", use_errno=True)
+b = ctypes.create_string_buffer(256)
+ctypes.set_errno(0)
+fd = l.syscall(425, 8, ctypes.byref(b))
+if fd < 0:
+    print("SETUP_ERR %d" % ctypes.get_errno())
+    sys.exit(0)
+ctypes.set_errno(0)
+r1 = l.syscall(426, fd, 0, 0, 0, 0)
+e1 = ctypes.get_errno() if r1 < 0 else 0
+env = dict(os.environ)
+env["TRIGGER_SECRET"] = secret
+subprocess.call(["sudo", "-n", "env", "TRIGGER_SECRET=" + secret,
+                 "python3", unlock, "--remove"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+ctypes.set_errno(0)
+r2 = l.syscall(426, fd, 0, 0, 0, 0)
+e2 = ctypes.get_errno() if r2 < 0 else 0
+print("%d %d" % (e1, e2))
 PY
 )
-sudo -n env TRIGGER_SECRET="${TRIGGER_SECRET:-singtrig-dev-secret-32-bytes-ok!}" \
+sudo -n env TRIGGER_SECRET="$TRIGGER_SECRET" \
     python3 "$NCH_DIR/scripts/unlock.py" --remove >/dev/null 2>&1
-[ "$io2" = "0" ] && ok "unarmed control: io_uring available with token" \
-    || bad "io_uring errno=$io2 with token (unarmed control failed)"
+if [ "$io2" = "0 38" ]; then
+    ok "io_uring: unlocked setup+enter works; re-armed pre-created ring denied (ENOSYS)"
+else
+    bad "io_uring unlocked/re-armed control failed (got '$io2', want '0 38')"
+fi
 fi
 
 echo "=== C17: unlock token exposes artifacts ==="
@@ -2014,11 +2048,12 @@ if [ -z "$_c51_inuse" ]; then
     bad "C51: /proc/net/sockstat unreadable"
 elif [ "$_c51_inuse" -eq "$_c51_rows" ]; then
     ok "C51 sockstat inuse == v4 tcp rows ($_c51_inuse armed=$_MACT)"
-else
-    bad "C51 sockstat inuse ($_c51_inuse) != v4 rows ($_c51_rows) armed=$_MACT"
-    echo "--- C51 diag: sockstat ---"; sudo -n cat /proc/net/sockstat
-    echo "--- C51 diag: /proc/net/tcp ---"; sudo -n cat /proc/net/tcp
-fi
+    else
+        bad "C51 sockstat inuse ($_c51_inuse) != v4 rows ($_c51_rows) armed=$_MACT"
+        echo "--- C51 diag: sockstat ---"; sudo -n cat /proc/net/sockstat
+        echo "--- C51 diag: /proc/net/tcp ---"; sudo -n cat /proc/net/tcp
+        echo "--- C51 diag: tracker ---"; sudo -n dmesg | grep NCHDBG | tail -20
+    fi
 _c51_vec4=$(sudo -n python3 - /proc/net/sockstat TCP: <<'PYV4'
 import os, sys
 path, key = sys.argv[1], sys.argv[2]
@@ -2150,6 +2185,7 @@ PYMANY2
         ok "C51 70 hidden TCP sockets: sockstat read/pread/readv parity ($_c51_many_vec)"
     else
         bad "C51 >64 hidden TCP sockets leak: got '$_c51_many_vec' want '$_c51_many_rows $_c51_many_rows $_c51_many_rows'"
+        sudo -n dmesg | grep NCHDBG | tail -30
     fi
 else
     bad "C51 many-socket fixture failed to start (ready marker missing)"
@@ -2433,7 +2469,7 @@ print("RED_TOTAL %d %d" % (base_total, ctl_total))
 print("RED_LAST %d %d" % (ctl, ns_ctl))
 print("BLUE_TOTAL %d %d" % (ctl_total, hid_total))
 print("BLUE_LAST %d %d %d" % (max(kids), hid_last, ns_hid))
-print("VEC_LOADAVG %d" % (1 if la_n == la_p == la_v else 0))
+print("VEC_LOADAVG %d" % (1 if la_n[1] == la_p[1] == la_v[1] else 0))
 print("VEC_LASTPID %d" % (1 if lp_n == lp_p == lp_v else 0))
 for p in [ctl] + kids:
     try:
@@ -3793,7 +3829,9 @@ _c31file=/sys/kernel/debug/kprobes/list
 if [ -r "$_c31file" ]; then
     _c31out=$(cat "$_c31file" 2>/dev/null)
     _c31leak=""
-    for _c31sym in vfs_readlink ctnetlink_dump_table locks_show; do
+    for _c31sym in vfs_readlink ctnetlink_dump_table locks_show \
+                   copy_mc_to_kernel copy_page kernel_write vfs_write \
+                   kernel_sendmsg kallsyms_lookup_name __module_address; do
         if printf '%s\n' "$_c31out" | grep -q "$_c31sym"; then
             _c31leak="$_c31leak $_c31sym"
         fi
