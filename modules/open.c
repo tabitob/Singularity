@@ -600,9 +600,12 @@ static notrace asmlinkage long hook_execve(const struct pt_regs *regs)
 
 static notrace asmlinkage long hook_execveat(const struct pt_regs *regs)
 {
-    /* execveat(dirfd, pathname, ...) — pathname in si */
+    /* execveat(dirfd, pathname, argv, envp, flags) — pathname in si;
+     * AT_EMPTY_PATH aliases a hidden fd without naming its path. */
     const char __user *p = (const char __user *)regs->si;
-    if (should_hide_path_at((int)regs->di, p))
+    if (should_hide_path_at((int)regs->di, p) ||
+        (((int)regs->r8 & AT_EMPTY_PATH) &&
+         nch_fd_inode_hidden((int)regs->di)))
         return -ENOENT;
     execve_precheck_filename(p);
     return orig_execveat(regs);
@@ -832,7 +835,16 @@ NCH_DENY_PATH1(ia32_inotify_add_watch, cx)
  * di and the path pointer is bp — NOT (si, di), which read mask_hi and dfd. */
 NCH_DENY_DFD_PATH(ia32_fanotify_mark, di, bp)
 NCH_DENY_PATH1(ia32_compat_execve, bx)
-NCH_DENY_DFD_PATH(ia32_compat_execveat, bx, cx)
+static asmlinkage long (*orig_ia32_compat_execveat)(const struct pt_regs *);
+static notrace asmlinkage long hook_ia32_compat_execveat(const struct pt_regs *regs)
+{
+    /* ia32 execveat: dfd=bx, path=cx, flags=di (5th syscall argument). */
+    if (should_hide_path_at((int)regs->bx, (const char __user *)regs->cx) ||
+        (((int)regs->di & AT_EMPTY_PATH) &&
+         nch_fd_inode_hidden((int)regs->bx)))
+        return -ENOENT;
+    return orig_ia32_compat_execveat(regs);
+}
 NCH_DENY_PATH1(x64_setxattr, di)
 NCH_DENY_PATH1(x64_lsetxattr, di)
 NCH_DENY_PATH1(x64_removexattr, di)
@@ -1783,8 +1795,10 @@ static notrace int kpf_fanotify_mark(struct pt_regs *regs)
 static int (*kp_mount)(struct pt_regs *);
 static notrace int kpf_mount(struct pt_regs *regs)
 {
-    /* mount(source, target, fstype, flags, data): target is arg2 (si). */
-    return nch_k_path_blocked((const char __user *)regs->si) ? -ENOENT : 0;
+    /* mount(source, target, fstype, flags, data): check both source (di)
+     * and target (si), matching the ftrace hook. */
+    return (nch_k_path_blocked((const char __user *)regs->di) ||
+            nch_k_path_blocked((const char __user *)regs->si)) ? -ENOENT : 0;
 }
 /* Read-side whole-file-secret gate for <4.17 (no ftable read hooks there).
  * /proc/kcore and /proc/vmallocinfo can be reached through any number of
@@ -1810,7 +1824,12 @@ static notrace int kpf_vfs_readv(struct pt_regs *regs)
 /* Remaining ia32 dispatch entries on 4.4: the 32-bit table calls the same
  * sys_* wrapper as x64 (verified from arch/x86/entry/syscall_32.tbl in the
  * 4.4 headers), so one kprobe per wrapper covers both ABIs. */
-NCH_K_DENY1(rename, di)
+static int (*kp_rename)(struct pt_regs *);
+static notrace int kpf_rename(struct pt_regs *regs)
+{
+    return (nch_k_path_blocked((const char __user *)regs->di) ||
+            nch_k_path_blocked((const char __user *)regs->si)) ? -ENOENT : 0;
+}
 /* sys_execve is one symbol for both ABIs on the kprobe tier: x64 entry
  * has the path in di, int 0x80 has it in bx (syscall_get_arguments order).
  * Check both registers; the wrong one is a non-path pointer, so its
@@ -1839,9 +1858,19 @@ static notrace int kpf_execve_compat(struct pt_regs *regs)
 }
 NCH_K_DENY1(umount, di)
 NCH_K_DENY1(oldumount, di)
-NCH_K_DENY1(pivot_root, di)
+static int (*kp_pivot_root)(struct pt_regs *);
+static notrace int kpf_pivot_root(struct pt_regs *regs)
+{
+    return (nch_k_path_blocked((const char __user *)regs->di) ||
+            nch_k_path_blocked((const char __user *)regs->si)) ? -ENOENT : 0;
+}
 NCH_K_DENY1(swapon, di)
-NCH_K_DENY1(quotactl, di)
+static int (*kp_quotactl)(struct pt_regs *);
+static notrace int kpf_quotactl(struct pt_regs *regs)
+{
+    /* quotactl(cmd, special, id, addr): special path is arg2 (si), not cmd. */
+    return nch_k_path_blocked((const char __user *)regs->si) ? -ENOENT : 0;
+}
 NCH_K_DENY1(chown16, di)
 NCH_K_DENY1(lchown16, di)
 NCH_K_DENY1(truncate, di)
@@ -1877,7 +1906,12 @@ static notrace int kpf_readlinkat(struct pt_regs *regs)
 static int (*kp_execveat)(struct pt_regs *);
 static notrace int kpf_execveat(struct pt_regs *regs)
 {
-    return nch_k_path_blocked((const char __user *)regs->si) ? -ENOENT : 0;
+    if (nch_k_path_blocked((const char __user *)regs->si))
+        return -ENOENT;
+    if (((int)regs->r8 & AT_EMPTY_PATH) &&
+        nch_hidden_ino_fd_hidden((int)regs->di))
+        return -ENOENT;
+    return 0;
 }
 /* open_by_handle_at carries no path: the decision is on the OPENED file
  * (dentry name + procfs mount), exactly what nch_handle_opened does. A
