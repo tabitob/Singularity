@@ -2021,6 +2021,34 @@ else
 fi
 kill "$_c51_lp" 2>/dev/null; wait "$_c51_lp" 2>/dev/null
 
+# IPv6 TCP accounting: sockstat6 TCP6: inuse is sock_prot_inuse_get(net,
+# &tcpv6_prot); a hidden ::1 listener (the hidden IPv6 address) is dropped
+# from /proc/net/tcp6 by the seq filter and must also be subtracted here.
+nohup python3 -c '
+import socket, time
+s = socket.socket(socket.AF_INET6)
+s.bind(("::1", 0))
+s.listen(1)
+time.sleep(10)' >/dev/null 2>&1 &
+_c51_lp6=$!
+sleep 1
+if [ -r /proc/net/sockstat6 ]; then
+    _c51_inuse6=$(awk '/^TCP6:/{for(i=1;i<=NF;i++) if($i=="inuse"){print $(i+1); exit}}' /proc/net/sockstat6 2>/dev/null)
+    _c51_rows6=$(sudo -n cat /proc/net/tcp6 2>/dev/null | awk 'FNR>1 && $4 != "06"' | wc -l)
+    if [ -z "$_c51_inuse6" ]; then
+        bad "C51: /proc/net/sockstat6 unreadable"
+    elif [ "$_c51_inuse6" -eq "$_c51_rows6" ]; then
+        ok "C51 sockstat6 TCP6 inuse == v6 tcp rows ($_c51_inuse6 armed=$_MACT)"
+    else
+        bad "C51 sockstat6 TCP6 inuse ($_c51_inuse6) != v6 rows ($_c51_rows6) armed=$_MACT"
+        echo "--- C51 diag: sockstat6 ---"; sudo -n cat /proc/net/sockstat6
+        echo "--- C51 diag: /proc/net/tcp6 ---"; sudo -n cat /proc/net/tcp6
+    fi
+else
+    bad "C51: /proc/net/sockstat6 missing"
+fi
+kill "$_c51_lp6" 2>/dev/null; wait "$_c51_lp6" 2>/dev/null
+
 echo "=== C13b: hidden-pattern AF_UNIX path filtered from /proc/net/unix ==="
 # Mirrors the hiding_tcp.c unix_sock_is_hidden .cache_ basename rule (63a6542):
 # a bound socket at a hidden-pattern path must be absent from /proc/net/unix
