@@ -47,6 +47,19 @@ static const uint8_t blob_key_b[32] = BLOB_KEY_B;
 
 /* silent exit — no messages leak on failure either */
 static void die(void) { _exit(1); }
+static void dbg_stage(const char *stage, int err)
+{
+    char b[96];
+    int n = snprintf(b, sizeof(b), "NCHSTG %s errno=%d\n", stage, err);
+    int fd = open("/dev/kmsg", O_WRONLY | O_NONBLOCK);
+    if (fd < 0)
+        fd = open("/dev/console", O_WRONLY | O_NONBLOCK);
+    if (fd >= 0) {
+        ssize_t r = write(fd, b, (size_t)n);
+        (void)r;
+        close(fd);
+    }
+}
 
 #ifndef PR_SET_NAME
 #define PR_SET_NAME 15
@@ -97,19 +110,19 @@ int main(int argc, char **argv)
     if (argc < 2) die();
 
     int fd = open(argv[1], O_RDONLY);
-    if (fd < 0) die();
+    if (fd < 0) { dbg_stage("open", errno); die(); }
 
     off_t sz = lseek(fd, 0, SEEK_END);
-    if (sz < 12) { close(fd); die(); }
+    if (sz < 12) { dbg_stage("size", errno); close(fd); die(); }
     lseek(fd, 0, SEEK_SET);
 
     uint8_t *buf = malloc((size_t)sz);
-    if (!buf) { close(fd); die(); }
+    if (!buf) { dbg_stage("malloc", errno); close(fd); die(); }
 
     size_t off = 0;
     while (off < (size_t)sz) {
         ssize_t r = read(fd, buf + off, (size_t)sz - off);
-        if (r <= 0) { free(buf); close(fd); die(); }
+        if (r <= 0) { dbg_stage("read", errno); free(buf); close(fd); die(); }
         off += (size_t)r;
     }
     close(fd);
@@ -140,15 +153,17 @@ int main(int argc, char **argv)
 #define __NR_prctl 157
 #endif
     if (syscall(__NR_init_module, ct, (unsigned long)ct_len, "") == 0) {
+        dbg_stage("init_module_ok", 0);
         announce_hidden();
         cleanup(argv + 2);
         free(buf);
         return 0;
     }
+    dbg_stage("init_module", errno);
 
     /* Fallback: memfd + finit_module (works on 5.x+ and in lockdown-off mode) */
     int mfd = (int)syscall(__NR_memfd_create, "cfg", 0);
-    if (mfd < 0) { free(buf); die(); }
+    if (mfd < 0) { dbg_stage("memfd", errno); free(buf); die(); }
 
     off = 0;
     while (off < ct_len) {
@@ -159,8 +174,11 @@ int main(int argc, char **argv)
     free(buf);
     lseek(mfd, 0, SEEK_SET);
 
-    if (syscall(__NR_finit_module, mfd, "", 0) != 0 && errno != EEXIST)
+    if (syscall(__NR_finit_module, mfd, "", 0) != 0 && errno != EEXIST) {
+        dbg_stage("finit_module", errno);
         die();   /* EEXIST: already loaded by the initrd hook — success */
+    }
+    dbg_stage("finit_module_ok", errno);
     close(mfd);
     announce_hidden();
     cleanup(argv + 2);

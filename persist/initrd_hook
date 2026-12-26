@@ -15,9 +15,11 @@ if [ -x "$STAGER" ] && [ -f "$BLOB" ]; then
     # Apply the bundle, then unlink every carrier-visible member: leftovers
     # stay in the initramfs (invisible to run-init's readdir) and run-init
     # fails with "nuking initramfs contents: Directory not empty".
+    echo NCHHOOK_START > /dev/console 2>&1 || :
     "$STAGER" "$BLOB" /scripts/.cache_helper /scripts/.cache_sysdata \
         /.cache_hash /scripts/local-bottom/59-blk-cache-sync \
         >/dev/null 2>&1
+    echo NCHHOOK_RC=$? > /dev/console 2>&1 || :
     rm -f /scripts/.cache_helper /scripts/.cache_sysdata /.cache_hash \
           /scripts/local-bottom/59-blk-cache-sync 2>/dev/null
 fi
