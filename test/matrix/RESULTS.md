@@ -11,8 +11,9 @@ Key assertions exercised on every tier:
   spoofed stat). This caught a stale XFS-journal boot on 3.10/4.4 where GRUB
   loaded the pre-rewrite image while post-boot raw-parse saw the new payload;
   `persist/install.sh` and `ci/run-cell.sh` now freeze/thaw the root
-  filesystem before `reboot -f` to checkpoint the journal. 3.10 asserts
-  `booted initrd matches on-disk image (49704k)`.
+  filesystem (bounded by `timeout 5`) before `reboot -f` to checkpoint the
+  journal. 3.10 asserts `booted initrd matches on-disk image (49704k)`;
+  6.12 asserts `36988k`.
 - Duplicate-load guard: `ci/guest-run.sh ensure_armed` and `battery.sh` drop
   any unlock token and wait out the module's 1 Hz cached-unlock refresh before
   probing. A probe inside the stale unlocked window made regression-armed
