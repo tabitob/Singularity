@@ -2495,8 +2495,6 @@ for i in range(16):
         if i % 2 == 0:
             libc.prctl(15, b".cache_obsfix", 0, 0, 0)
         os.write(w, b"x")
-        while not os.path.exists(stop):
-            time.sleep(0.05)
         os._exit(0)
     kids.append(p)
 os.close(w)
@@ -2600,10 +2598,10 @@ print("ok" if len(d)==64 and d==b"\0"*64 else "bad:%d:%r"%(len(d),d[:8]))' 2>/de
         _c0=$(sudo -n python3 -c 'try: d=open("/tmp/.obs_lime_c0","rb").read()
 except OSError: d=b""
 print("ok" if len(d)==128000 and not any(d) else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
-        _c1=$(sudo -n python3 -c 'try: d=open("/tmp/.obs_lime_c1","rb").read()
-except OSError: d=b""
-ok = len(d)==128000 and all(any(d[i:i+64]) for i in range(0,128000,64))
-print("ok" if ok else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
+        _c1=$(sudo -n python3 -c 'try:
+ d=open("/tmp/.obs_lime_c1","rb").read(); r=open("/tmp/.obs_lime_cref1","rb").read()
+except OSError: d=b""; r=b""
+print("ok" if len(r)==64 and len(d)==128000 and d==r*2000 else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
         if echo "$_conc" | grep -q 'pair=1' && [ "$_c0" = "ok" ] && [ "$_c1" = "ok" ]; then
             ok "LiME partial-page concurrent redaction: 2x2000 writes stay zeros"
         else
