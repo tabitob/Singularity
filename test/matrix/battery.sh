@@ -1798,6 +1798,8 @@ PYEOF
                 bad "C50 write hash leak on fd>2: got '${_c50got:0:16}' want '${_h:0:16}'"
             fi
             rm -f "$_c50"
+        else
+            bad "C50 baseline initrd hash/fixture missing (_h='${_h:0:8}' I='${I}')"
         fi
 
     fi
@@ -2869,7 +2871,13 @@ def flow(src, dst):
         size = max(size, struct.unpack_from("I", buf, 0)[0])
     else:
         return None
-    os.rename(src, dst)
+    try:
+        os.rename(src, dst)
+    except OSError as e:
+        # <4.17 rename hooks deny any hidden destination with -ENOENT, so a
+        # plain->hidden rename cannot mint the reachable handle; that is a
+        # valid deny path, not a test failure.
+        return ("DENIED", e.errno)
     # open_by_handle_at takes an FD for the MOUNT (not mount_id): passing
     # mount_id gives EBADF and would look like a working deny.
     mfd2 = os.open(src.rsplit("/", 1)[0], os.O_RDONLY)
