@@ -245,7 +245,10 @@ static notrace pid_t extract_pid_from_audit_msg(const char *data, size_t len)
     if (kstrtol(pid_str, 10, &pid) != 0)
         return -1;
     
-    if (pid <= 0 || pid > PID_MAX_DEFAULT)
+    /* pid_max can be raised up to PID_MAX_LIMIT (4194304 on 64-bit);
+     * rejecting above the 32768 default made high-PID hidden tasks
+     * invisible to the audit filter. */
+    if (pid <= 0 || pid > PID_MAX_LIMIT)
         return -1;
     
     return (pid_t)pid;
