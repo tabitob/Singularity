@@ -324,8 +324,14 @@ static void obs_lime_conc_test(void)
     kthread_stop(t1);
     matchA = memcmp(obs_conc_out[0], obs_conc_exp[0], PAGE_SIZE) == 0;
     matchB = memcmp(obs_conc_out[1], obs_conc_exp[1], PAGE_SIZE) == 0;
-    pr_info("OBS: lime_conc pair=1 a=%d b=%d matchA=%d matchB=%d\n",
-            a, b, matchA, matchB);
+    {
+        int sameAB = memcmp(obs_conc_out[0], obs_conc_exp[1], PAGE_SIZE) == 0;
+        int sameBA = memcmp(obs_conc_out[1], obs_conc_exp[0], PAGE_SIZE) == 0;
+        int directA = memcmp(obs_conc_out[0], obs_cands[a].page, PAGE_SIZE) == 0;
+        int directB = memcmp(obs_conc_out[1], obs_cands[b].page, PAGE_SIZE) == 0;
+        pr_info("OBS: lime_conc pair=1 a=%d b=%d matchA=%d matchB=%d sameAB=%d sameBA=%d directA=%d directB=%d\n",
+                a, b, matchA, matchB, sameAB, sameBA, directA, directB);
+    }
 }
 
 /* Mimic LiME's read primitive on every System RAM page: copy the page with
