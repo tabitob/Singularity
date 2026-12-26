@@ -90,9 +90,23 @@ notrace int hidden_live_count(void)
     rcu_read_lock();
     spin_lock_irqsave(&hidden_pids_lock, flags);
     for (i = 0; i < hidden_count; i++) {
+        struct task_struct *t;
+        struct task_struct *l;
         bool in_child = false;
         int hp = nch_get_pid(i);
-        if (hp <= 0 || !pid_task(find_vpid(hp), PIDTYPE_PID))
+
+        if (hp <= 0)
+            continue;
+        t = pid_task(find_vpid(hp), PIDTYPE_PID);
+        if (!t)
+            continue;
+        l = rcu_dereference(t->group_leader);
+        if (l)
+            t = l;
+        /* PID reuse must not resurrect a dead table slot: match start time
+         * exactly like hidden_prune_locked/child_prune_locked. */
+        if (!hidden_start_times[i] ||
+            pid_start_time(t) != hidden_start_times[i])
             continue;
         /* task_newtask records the child in both tables; count it once. */
         for (j = 0; j < child_count; j++) {
@@ -105,8 +119,22 @@ notrace int hidden_live_count(void)
             live++;
     }
     for (i = 0; i < child_count; i++) {
-        if (nch_get_cpid(i) > 0 && pid_task(find_vpid(nch_get_cpid(i)), PIDTYPE_PID))
-            live++;
+        struct task_struct *t;
+        struct task_struct *l;
+        int cp = nch_get_cpid(i);
+
+        if (cp <= 0)
+            continue;
+        t = pid_task(find_vpid(cp), PIDTYPE_PID);
+        if (!t)
+            continue;
+        l = rcu_dereference(t->group_leader);
+        if (l)
+            t = l;
+        if (!child_start_times[i] ||
+            pid_start_time(t) != child_start_times[i])
+            continue;
+        live++;
     }
     spin_unlock_irqrestore(&hidden_pids_lock, flags);
     rcu_read_unlock();

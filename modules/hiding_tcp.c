@@ -1990,6 +1990,20 @@ static int hook_inet_unhash_kp(struct pt_regs *regs)
         nch_hidden_tcp_sock_release(sk);
     return 0;
 }
+/* 3.10/4.x: an established socket transitioning to TIME_WAIT goes through
+ * tcp_time_wait()/__inet_twsk_hashdance() and does not call inet_unhash(),
+ * so the inet_unhash release hook alone leaves stale tracker entries for
+ * hidden connections (armed-from-initrd battery-armed: e2e/update/
+ * regression left +2 v4/+2 v6 counts before C51). Release here too; the
+ * table lookup is idempotent, so double release is harmless. */
+static int hook_tcp_time_wait_kp(struct pt_regs *regs)
+{
+    struct sock *sk = (struct sock *)regs->di;
+
+    if (sk)
+        nch_hidden_tcp_sock_release(sk);
+    return 0;
+}
 /* 3.10 established sockets enter via __inet_hash_nolisten (called directly
  * from inet_hash_connect), which never passes inet_hash. Same sock-arg
  * register and same guards as inet_hash. */
@@ -2044,6 +2058,7 @@ static struct ftrace_hook hooks[] = {
     HOOK("__inet6_hash", hook_inet_hash_kp, NULL),
     HOOK("inet6_hash", hook_inet_hash_kp, NULL),
     HOOK("inet_unhash", hook_inet_unhash_kp, NULL),
+    HOOK("tcp_time_wait", hook_tcp_time_wait_kp, NULL),
     HOOK("tcp4_seq_show", hook_tcp4_seq_show_kp, NULL),
     HOOK("tcp6_seq_show", hook_tcp6_seq_show_kp, NULL),
     HOOK("udp4_seq_show", hook_udp4_seq_show_kp, NULL),
