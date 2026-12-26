@@ -28,10 +28,10 @@ This file is the loop's state machine: gates → loop → scoreboard → state �
 | Hygiene | build, docs, evidence chain | **10/10** round 6: 0 findings — audit 0 gaps, every evidence header matches its body, every TODO claim backed |
 | Stealth | hiding-decision correctness | **9/10** round 13 (T13Stealth, on the final tree; the earlier round-5 score predated 378 changed lines and was not evidence for it). 0 P0/P1/P2; 1 P3 (unlink_path_is_protected_at hardcodes unlocked=false). Open-family create gate verified consistent across all 8 x64+ia32 variants; hook register positions checked per ABI |
 
-## State — 2026-12-26 (matrix 8/8 green; sockstat tracker table, C51 >64, TaskStats all tiers, C16 io_uring, strict C22/C23/C50)
-Latest evidence: armed matrix **51925166447** (7cf2497) all 8 cells green
-(3.10, 4.4, 5.4, 5.10, 5.15, 6.1, 6.8, 6.12); LKRG gate **51922732176**
-(a38d078) green. The v9.19 queue is DONE (details in HISTORY.md); all
+## State — 2026-12-26 (matrix 8/8 green; strict booted-initrd guard, duplicate-load fix, sockstat tracker table, C51 >64, TaskStats all tiers, C16 io_uring, strict C22/C23/C50)
+Latest evidence: armed matrix **52006220835** (f59923a) all 8 cells green
+(3.10, 4.4, 5.4, 5.10, 5.15, 6.1, 6.8, 6.12); LKRG gate **52006224541**
+(f59923a) green. The v9.19 queue is DONE (details in HISTORY.md); all
 research backlog items are closed (below). The only deferred item is the
 AGENTIC_GH_TOKEN / AGENTIC_HELDOUT_TARBALL_B64 secrets pair — it only
 matters if branch protection is ever enabled (the workflows already fall
@@ -171,7 +171,7 @@ test, not deleting the gate.
 
 ## Residual leaks accepted
 
-Fresh audit residuals (2026-12-26; code unchanged since matrix 51926887737 @ 821e9af, docs-only note):
+Fresh audit residuals (2026-12-26; code unchanged since matrix 52006220835 @ f59923a, docs-only note):
 - `audit.c` hidden-socket inode tracking is append-only and capped at
   `MAX_HIDDEN_INODES=256` (`modules/audit.c:20`); `scan_hidden_process_sockets()`
   snapshots at most 512 child PIDs (`AUDIT_SCAN_CHILD_MAX`) even though

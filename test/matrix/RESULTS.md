@@ -1,6 +1,34 @@
 # Singularity LKM Matrix Results
 
-## 2026-12-26 — armed matrix 51925166447 (7cf2497)
+## 2026-12-26 — armed matrix 52006220835 (f59923a)
+
+All 8 cells green: 3.10, 4.4, 5.4, 5.10, 5.15, 6.1, 6.8, 6.12 (battery,
+regression, e2e, C2 negative, update). LKRG gate 52006224541 (f59923a) green.
+Key assertions exercised on every tier:
+
+- E2E strict booted-initrd guard: compares the kernel's `Freeing initrd
+  memory` size against the real on-disk initrd size (open+seek, not the
+  spoofed stat). This caught a stale XFS-journal boot on 3.10/4.4 where GRUB
+  loaded the pre-rewrite image while post-boot raw-parse saw the new payload;
+  `persist/install.sh` and `ci/run-cell.sh` now freeze/thaw the root
+  filesystem before `reboot -f` to checkpoint the journal. 3.10 asserts
+  `booted initrd matches on-disk image (49704k)`.
+- Duplicate-load guard: `ci/guest-run.sh ensure_armed` and `battery.sh` drop
+  any unlock token and wait out the module's 1 Hz cached-unlock refresh before
+  probing. A probe inside the stale unlocked window made regression-armed
+  insmod a second module copy (hide_module removes the first from the module
+  list, so the loader does not return EEXIST); two copies doubled every
+  kretprobe filter, failing C51 sockstat and C49 loadavg on 3.10/4.4.
+- C51 sockstat v4/v6 read/pread/readv parity, plus 70 hidden TCP listeners
+  (>64) — tracker is a 1024-entry pointer table, not sk_mark (accepted-child
+  inheritance drift fixed in a38d078).
+- C42 TaskStats PID oracle (incl. <4.17 kprobe), C49 loadavg/ns_last_pid
+  pread/readv parity, C16 unlocked io_uring setup+enter and re-armed
+  pre-created ring denial, C47 /proc/iomem unchanged while armed.
+- C23 legacy <4.17 rename-to-hidden denial accepted as the valid deny path;
+  C22 missing intact control now fails instead of passing.
+
+## Prior — armed matrix 51925166447 (7cf2497)
 
 All 8 cells green: 3.10, 4.4, 5.4, 5.10, 5.15, 6.1, 6.8, 6.12 (battery,
 regression, e2e, C2 negative). LKRG gate 51922732176 (a38d078) green.

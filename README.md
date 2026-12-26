@@ -36,7 +36,7 @@ Singularity is a sophisticated rootkit that operates at the kernel level, provid
 - **SELinux Evasion**: Automatic SELinux enforcing mode bypass on ICMP trigger
 - **LKRG Bypass**: Evade Linux Kernel Runtime Guard detection mechanisms
 - **eBPF Security Bypass**: Hide processes from eBPF-based runtime security tools (Falco, Tracee)
-- **Cross-Kernel Support**: Runs on kernels 3.10 through 6.12 — CentOS 7, Ubuntu 16.04/20.04/24.04, Debian 12/13; all 8 cells green in armed matrix 51925166447 (`test/matrix/RESULTS.md`, `TODO.md`)
+- **Cross-Kernel Support**: Runs on kernels 3.10 through 6.12 — CentOS 7, Ubuntu 16.04/20.04/24.04, Debian 12/13; all 8 cells green in armed matrix 52006220835 (`test/matrix/RESULTS.md`, `TODO.md`)
 - **Automatic Hook Backend**: ftrace on kernels ≥4.17, kprobe-based fallback on older kernels — no manual selection required
 - **Persistence**: Survives reboots via initrd (Ubuntu/Debian), dracut (CentOS/RHEL), or systemd service (kernel 4.4)
 
@@ -69,7 +69,7 @@ Singularity is a sophisticated rootkit that operates at the kernel level, provid
 - SELinux enforcing mode bypass capability for ICMP-triggered shells
 - LKRG integrity checks bypass for hidden processes
 - Falco event hiding via BPF ringbuffer and perf event interception
-- Cross-kernel compatibility: 3.10 (CentOS 7) through 6.12; all 8 cells green in armed matrix 51925166447 (see `test/matrix/RESULTS.md`, `TODO.md`)
+- Cross-kernel compatibility: 3.10 (CentOS 7) through 6.12; all 8 cells green in armed matrix 52006220835 (see `test/matrix/RESULTS.md`, `TODO.md`)
 - Automatic hook backend selection: ftrace (≥4.17) or kprobe (<4.17) chosen at load time
 - Persistence across reboots: initrd/initramfs-tools (Ubuntu/Debian), dracut (CentOS 7), systemd kmod-net-mgr.service (kernel 4.4)
 - ChaCha20-encrypted ICMP reverse shell payload with stager supporting init_module and finit_module(memfd)
@@ -84,7 +84,7 @@ Singularity is a sophisticated rootkit that operates at the kernel level, provid
 | 5.4 | Ubuntu 20.04 | ftrace | initrd (initramfs-tools) |
 | 6.1 | Debian 12 | ftrace | initrd (initramfs-tools) |
 | 6.8 | Ubuntu 24.04 | ftrace | initrd (initramfs-tools) |
-| 6.12 | Debian 13 (Trixie) | ftrace | initrd (initramfs-tools); validated in 8-cell matrix 51926887737 |
+| 6.12 | Debian 13 (Trixie) | ftrace | initrd (initramfs-tools); validated in 8-cell matrix 52006220835 |
 
 Hook backend is selected automatically at load time by `hook_helper.h` — no manual configuration needed.
 
@@ -92,7 +92,7 @@ Hook backend is selected automatically at load time by `hook_helper.h` — no ma
 
 ### Prerequisites
 
-- Linux kernel 3.10 through 6.12 (all 8 cells 3.10, 4.4, 5.4, 5.10, 5.15, 6.1, 6.8, 6.12 green in matrix 51926887737; see `test/matrix/RESULTS.md`)
+- Linux kernel 3.10 through 6.12 (all 8 cells 3.10, 4.4, 5.4, 5.10, 5.15, 6.1, 6.8, 6.12 green in matrix 52006220835; see `test/matrix/RESULTS.md`)
 - Kernel headers for your running kernel
 - GCC and Make
 - Root access
@@ -495,19 +495,19 @@ Hidden processes and connections generate zero events visible to eBPF security t
 
 | Kernel Version | Distribution | Status | Notes |
 |---------------|--------------|--------|-------|
-| 6.8.0-147-generic | Ubuntu 24.04 | Validated (8-cell matrix 51926887737) | battery/regression/e2e/C2 pass |
+| 6.8.0-147-generic | Ubuntu 24.04 | Validated (8-cell matrix 52006220835) | battery/regression/e2e/C2 pass |
 | 6.12.0-174.el10.x86_64 | CentOS Stream 10 | Not in current 8-cell matrix | RHEL-based kernel |
-| 6.12.48+deb13-amd64 | Debian 13 (Trixie) | Validated (8-cell matrix 51926887737) | battery/regression/e2e/C2 pass |
+| 6.12.48+deb13-amd64 | Debian 13 (Trixie) | Validated (8-cell matrix 52006220835) | battery/regression/e2e/C2 pass |
 | 6.17.8-300.fc43.x86_64 | Fedora 43 | Not in current 8-cell matrix | SELinux enforcing bypass validated (v8) |
 | 6.17.0-8-generic | Ubuntu 25.10 | Not in current 8-cell matrix | Newer generic kernel |
 | 6.14.0-37-generic | Ubuntu 24.04 | Not in current 8-cell matrix | LKRG and Falco bypass validated |
 | 6.12.25-amd64 | Kali Linux | Not in current 8-cell matrix | Kali 6.12.25-1kali1 |
 | 6.19.14+kali-amd64 | Kali Linux | Not in current 8-cell matrix | LiME resistance and AVML block validated |
-| 3.10.0-1160.el7.x86_64 | CentOS 7 | Validated (8-cell matrix 51926887737) | kprobe backend; dracut persistence |
-| 4.4.0-210-generic | Ubuntu 16.04 LTS | Validated (8-cell matrix 51926887737) | kprobe backend; systemd persistence |
-| 5.4.0-204-generic | Ubuntu 20.04 LTS | Validated (8-cell matrix 51926887737) | ftrace backend; initrd persistence |
-| 5.10 / 5.15 | lab images | Validated (8-cell matrix 51926887737) | ftrace backend; matrix cells 4/5 |
-| 6.1.0-37-amd64 | Debian 12 (Bookworm) | Validated (8-cell matrix 51926887737) | ftrace backend; initrd persistence |
+| 3.10.0-1160.el7.x86_64 | CentOS 7 | Validated (8-cell matrix 52006220835) | kprobe backend; dracut persistence |
+| 4.4.0-210-generic | Ubuntu 16.04 LTS | Validated (8-cell matrix 52006220835) | kprobe backend; systemd persistence |
+| 5.4.0-204-generic | Ubuntu 20.04 LTS | Validated (8-cell matrix 52006220835) | ftrace backend; initrd persistence |
+| 5.10 / 5.15 | lab images | Validated (8-cell matrix 52006220835) | ftrace backend; matrix cells 4/5 |
+| 6.1.0-37-amd64 | Debian 12 (Bookworm) | Validated (8-cell matrix 52006220835) | ftrace backend; initrd persistence |
 
 ## The Plot
 

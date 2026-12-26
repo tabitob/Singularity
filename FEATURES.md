@@ -2,7 +2,7 @@
 
 Legenda bukti: **B** = sel battery (`test/matrix/battery.sh`), **P** = `test/matrix/6.8/feature-proofs-*.log`, **C** = `feature-coverage-*.log`, **H** = probe manual (dicatat di `HISTORY.md`).
 
-Run terakhir: 8-cell armed matrix **51925166447** (commit 7cf2497) hijau untuk semua sel 3.10, 4.4, 5.4, 5.10, 5.15, 6.1, 6.8, 6.12; LKRG gate **51922732176** (a38d078) hijau. Rincian di `test/matrix/RESULTS.md` dan `TODO.md`.
+Run terakhir: 8-cell armed matrix **52006220835** (commit f59923a) hijau untuk semua sel 3.10, 4.4, 5.4, 5.10, 5.15, 6.1, 6.8, 6.12; LKRG gate **52006224541** (f59923a) hijau. Rincian di `test/matrix/RESULTS.md` dan `TODO.md`.
 
 ## 1. Proven — fitur bekerja, ada bukti armed-VM
 
@@ -87,4 +87,4 @@ Run terakhir: 8-cell armed matrix **51925166447** (commit 7cf2497) hijau untuk s
 | Teruji tapi terhalang environment lab | 1 |
 | Belum teruji langsung (alasan jelas) | 0 |
 | Sel battery | C1–C52 (multi-assertion per sel) |
-| Run armed | 8-cell matrix 51925166447: semua sel 3.10–6.12 hijau |
+| Run armed | 8-cell matrix 52006220835: semua sel 3.10–6.12 hijau |
