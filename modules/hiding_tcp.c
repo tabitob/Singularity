@@ -936,7 +936,8 @@ static notrace int hooked_ctnetlink_dump_table(struct sk_buff *skb,
  * trace.c ORs its C2 tag instead of overwriting the mark, and per-net
  * counters keep a hidden socket in one netns from skewing another netns's
  * /proc/net/sockstat. */
-#define NCH_SK_TRACKED 0x00010000U
+/* Must not overlap NCH_SK_MARK (0xDEADB00F); bit 29 is free. */
+#define NCH_SK_TRACKED 0x20000000U
 #define NCH_NET_COUNT_MAX 256
 struct nch_net_count {
     struct net *net;
@@ -1000,7 +1001,9 @@ static notrace int nch_net_count_get(struct net *net, bool v6)
 notrace int nch_hidden_tcp_sock_count(void)
 {
     struct net *net = current->nsproxy ? current->nsproxy->net_ns : NULL;
-    return nch_net_count_get(net, false);
+    int val = nch_net_count_get(net, false);
+    pr_info("NCHDBG get net=%px val=%d\n", net, val);
+    return val;
 }
 
 notrace int nch_hidden_tcp6_sock_count(void)
@@ -1019,6 +1022,8 @@ notrace void nch_hidden_tcp_sock_acquire(struct sock *sk)
     while (!(old & NCH_SK_TRACKED)) {
         if (cmpxchg(&sk->sk_mark, old, old | NCH_SK_TRACKED) == old) {
             nch_net_count_add(sock_net(sk), sk->sk_family, 1);
+            pr_info("NCHDBG acq net=%px fam=%d mark=%x\n",
+                    sock_net(sk), sk->sk_family, sk->sk_mark);
             return;
         }
         old = READ_ONCE(sk->sk_mark);
