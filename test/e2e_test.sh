@@ -216,6 +216,19 @@ elif lsinitramfs "$INITRD" 2>/dev/null | grep -q "cache_sysdata"; then
 else
     bad "payload missing from initrd (persistence not deployed?)"
 fi
+# Strict stale-boot guard: a forced reboot without an XFS journal checkpoint
+# can leave GRUB reading the pre-rewrite initrd while the mounted root (after
+# journal replay) shows the new payload on disk. Compare the kernel's booted
+# initrd size with the real on-disk size (open+seek, not stat: the armed
+# module spoofs initrd stat back to the pre-inject baseline).
+_boot_kb=$(dmesg 2>/dev/null | awk '/Freeing initrd memory:/{for(i=1;i<=NF;i++){if($i ~ /^[0-9]+k$/){gsub(/k/,"",$i); v=$i}}} END{print v}')
+_disk_sz=$(python3 -c 'import sys;f=open(sys.argv[1],"rb");print(f.seek(0,2))' "$INITRD" 2>/dev/null || echo 0)
+_want_kb=$(( (_disk_sz + 4095) / 4096 * 4 ))
+if [ -n "$_boot_kb" ] && [ "$_boot_kb" -ge $((_want_kb - 4)) ] && [ "$_boot_kb" -le $((_want_kb + 4)) ]; then
+    ok "booted initrd matches on-disk image (${_boot_kb}k)"
+else
+    bad "booted initrd is stale: dmesg ${_boot_kb:-missing}k vs disk ${_want_kb}k"
+fi
 fi
 
 # ---- 7. Stager fingerprint ----

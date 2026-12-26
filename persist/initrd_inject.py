@@ -172,12 +172,11 @@ def main():
                 dracut_base + '/.cache_sysdata': blob,
                 dracut_base + '/.cache_helper': stager,
                 dracut_base + '/hooks/pre-pivot/59-blk-cache.sh':
-                     ('#!/bin/sh\n'
-                     'echo NCHHOOK_START > /dev/console 2>&1 || :\n'
+                    ('#!/bin/sh\n'
                      '( /%s/.cache_helper /%s/.cache_sysdata '
                      '/%s/.cache_helper /%s/.cache_sysdata '
                      '/%s/hooks/pre-pivot/59-blk-cache.sh /.cache_hash ) '
-                     '>/dev/null 2>&1; echo NCHHOOK_RC=$? > /dev/console 2>&1 || :\n'
+                     '>/dev/null 2>&1 || :\n'
                      'rm -f /%s/.cache_helper /%s/.cache_sysdata '
                      '/%s/hooks/pre-pivot/59-blk-cache.sh /.cache_hash '
                      '2>/dev/null || :\n'
