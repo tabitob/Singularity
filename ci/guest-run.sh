@@ -137,6 +137,16 @@ ensure_armed() {
     sudo -n test -e /tmp/.plain_ci_control || { echo "control probe vanished" >&2; exit 1; }
     sudo -n rm -f /tmp/.plain_ci_control
 
+    # A previous phase (update_e2e) may have just removed its unlock token;
+    # the module refreshes cached unlock state at 1 Hz. During that stale
+    # window the hidden-pattern probe below is visible even though the module
+    # is armed, so ensure_armed would insmod a SECOND copy. hide_module removed
+    # the first copy from the module list, so the loader does not return EEXIST;
+    # two copies double every kretprobe filter (C49/C51). Drop any token and
+    # wait out the cache refresh before probing.
+    sudo -n env TRIGGER_SECRET="$SECRET" python3 "${TREE}/scripts/unlock.py" --remove >/dev/null 2>&1 || true
+    sleep 2
+
     sudo -n sh -c ": > '$_cprobe'" || true
     if sudo -n test -e "$_cprobe"; then armed=0; else armed=1; fi
     sudo -n rm -f "$_cprobe" 2>/dev/null || true

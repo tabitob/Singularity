@@ -50,8 +50,11 @@ if [ -n "$UP" ]; then
 fi
 
 # Try rmmod first so a fresh load works; if already loaded, that's fine too.
+# Sleep 2 after token removal: the module refreshes cached unlock state at
+# 1 Hz, and a probe inside a stale unlocked window would misread an armed
+# module as unarmed and load a duplicate copy.
 sudo -n rmmod net_core_helper 2>/dev/null; true
-sleep 1
+sleep 2
 # Pre-flight: prove the VM is actually unarmed before any cell is scored.
 # `grep -c net_core_helper /proc/modules` returning 0 does NOT prove this:
 # the module hides its own name there, so an armed VM reports 0 too. That
