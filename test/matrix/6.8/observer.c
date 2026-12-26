@@ -364,8 +364,33 @@ static void obs_lime_conc_test(void)
                              &obs_cands[a], &obs_cands[b]);
     matchB = obs_range_equal(obs_conc_out[1], obs_conc_exp[1],
                              &obs_cands[a], &obs_cands[b]);
-    pr_info("OBS: lime_conc pair=1 a=%d b=%d matchA=%d matchB=%d\n",
-            a, b, matchA, matchB);
+    {
+        int sameAB = obs_range_equal(obs_conc_out[0], obs_conc_exp[1],
+                                     &obs_cands[a], &obs_cands[b]);
+        int sameBA = obs_range_equal(obs_conc_out[1], obs_conc_exp[0],
+                                     &obs_cands[a], &obs_cands[b]);
+        int directA = memcmp(obs_conc_out[0], obs_cands[a].page,
+                             PAGE_SIZE) == 0;
+        int directB = memcmp(obs_conc_out[1], obs_cands[b].page,
+                             PAGE_SIZE) == 0;
+        int diffA = -1, diffB = -1;
+        unsigned long k;
+        for (k = 0; k < PAGE_SIZE; k++) {
+            if (obs_conc_out[0][k] != obs_conc_exp[0][k]) {
+                diffA = (int)k;
+                break;
+            }
+        }
+        for (k = 0; k < PAGE_SIZE; k++) {
+            if (obs_conc_out[1][k] != obs_conc_exp[1][k]) {
+                diffB = (int)k;
+                break;
+            }
+        }
+        pr_info("OBS: lime_conc pair=1 a=%d b=%d matchA=%d matchB=%d sameAB=%d sameBA=%d directA=%d directB=%d diffA=%d diffB=%d\n",
+                a, b, matchA, matchB, sameAB, sameBA, directA, directB,
+                diffA, diffB);
+    }
 }
 
 /* Mimic LiME's read primitive on every System RAM page: copy the page with
