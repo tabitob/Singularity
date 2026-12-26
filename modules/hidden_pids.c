@@ -110,7 +110,8 @@ notrace int hidden_live_count(void)
             continue;
         /* task_newtask records the child in both tables; count it once. */
         for (j = 0; j < child_count; j++) {
-            if (nch_get_cpid(j) == hp) {
+            if (nch_get_cpid(j) == hp &&
+                child_start_times[j] == hidden_start_times[i]) {
                 in_child = true;
                 break;
             }
