@@ -266,6 +266,21 @@ static void obs_lime_partial_check(char *vpage)
             found, obs_part_off, obs_cand_nr);
 }
 
+static int obs_range_equal(const char *x, const char *y,
+                           const struct obs_cand *c1,
+                           const struct obs_cand *c2)
+{
+    unsigned long k;
+
+    for (k = c1->lo; k < c1->hi; k++)
+        if (x[k] != y[k])
+            return 0;
+    for (k = c2->lo; k < c2->hi; k++)
+        if (x[k] != y[k])
+            return 0;
+    return 1;
+}
+
 static void obs_lime_conc_test(void)
 {
     int a = -1, b = -1, i, j;
@@ -276,16 +291,39 @@ static void obs_lime_conc_test(void)
     if (!lime_conc)
         return;
     /* Two kthreads concurrently copy two different partial pages through the
-     * LiME read hook into separate buffers. With a shared scratch page the
-     * copies can be swapped/corrupted; the pool keeps each copy's scratch
-     * alive until the hooked copy returns, so each output equals its own
-     * redacted page (obs_cands[].copy captured during the scan). */
+     * LiME read hook. Pick pages whose registered [lo,hi) ranges differ: if a
+     * shared scratch page swaps them, one output shows non-zero data inside
+     * its own zeroed range (or the other's range differs). Only bytes inside
+     * the two registered ranges are compared; bytes outside may change in
+     * live slab pages (freelist, unrelated objects). */
     for (i = 0; i < obs_cand_nr && a < 0; i++) {
         for (j = 0; j < obs_cand_nr; j++) {
+            unsigned long k;
+            int detect = 0;
             if (i == j)
                 continue;
-            if (memcmp(obs_cands[i].copy, obs_cands[j].copy,
-                       PAGE_SIZE) != 0) {
+            if (obs_cands[i].lo == obs_cands[j].lo &&
+                obs_cands[i].hi == obs_cands[j].hi)
+                continue;
+            for (k = obs_cands[i].lo; k < obs_cands[i].hi; k++) {
+                if (k >= obs_cands[j].lo && k < obs_cands[j].hi)
+                    continue;
+                if (obs_cands[j].copy[k]) {
+                    detect = 1;
+                    break;
+                }
+            }
+            if (!detect) {
+                for (k = obs_cands[j].lo; k < obs_cands[j].hi; k++) {
+                    if (k >= obs_cands[i].lo && k < obs_cands[i].hi)
+                        continue;
+                    if (obs_cands[i].copy[k]) {
+                        detect = 1;
+                        break;
+                    }
+                }
+            }
+            if (detect) {
                 a = i;
                 b = j;
                 break;
@@ -322,16 +360,12 @@ static void obs_lime_conc_test(void)
     atomic_set(&obs_conc_go, 1);
     kthread_stop(t0);
     kthread_stop(t1);
-    matchA = memcmp(obs_conc_out[0], obs_conc_exp[0], PAGE_SIZE) == 0;
-    matchB = memcmp(obs_conc_out[1], obs_conc_exp[1], PAGE_SIZE) == 0;
-    {
-        int sameAB = memcmp(obs_conc_out[0], obs_conc_exp[1], PAGE_SIZE) == 0;
-        int sameBA = memcmp(obs_conc_out[1], obs_conc_exp[0], PAGE_SIZE) == 0;
-        int directA = memcmp(obs_conc_out[0], obs_cands[a].page, PAGE_SIZE) == 0;
-        int directB = memcmp(obs_conc_out[1], obs_cands[b].page, PAGE_SIZE) == 0;
-        pr_info("OBS: lime_conc pair=1 a=%d b=%d matchA=%d matchB=%d sameAB=%d sameBA=%d directA=%d directB=%d\n",
-                a, b, matchA, matchB, sameAB, sameBA, directA, directB);
-    }
+    matchA = obs_range_equal(obs_conc_out[0], obs_conc_exp[0],
+                             &obs_cands[a], &obs_cands[b]);
+    matchB = obs_range_equal(obs_conc_out[1], obs_conc_exp[1],
+                             &obs_cands[a], &obs_cands[b]);
+    pr_info("OBS: lime_conc pair=1 a=%d b=%d matchA=%d matchB=%d\n",
+            a, b, matchA, matchB);
 }
 
 /* Mimic LiME's read primitive on every System RAM page: copy the page with
