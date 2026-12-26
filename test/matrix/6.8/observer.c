@@ -267,15 +267,11 @@ static void obs_lime_partial_check(char *vpage)
 }
 
 static int obs_range_equal(const char *x, const char *y,
-                           const struct obs_cand *c1,
-                           const struct obs_cand *c2)
+                           const struct obs_cand *c)
 {
     unsigned long k;
 
-    for (k = c1->lo; k < c1->hi; k++)
-        if (x[k] != y[k])
-            return 0;
-    for (k = c2->lo; k < c2->hi; k++)
+    for (k = c->lo; k < c->hi; k++)
         if (x[k] != y[k])
             return 0;
     return 1;
@@ -361,14 +357,14 @@ static void obs_lime_conc_test(void)
     kthread_stop(t0);
     kthread_stop(t1);
     matchA = obs_range_equal(obs_conc_out[0], obs_conc_exp[0],
-                             &obs_cands[a], &obs_cands[b]);
+                             &obs_cands[a]);
     matchB = obs_range_equal(obs_conc_out[1], obs_conc_exp[1],
-                             &obs_cands[a], &obs_cands[b]);
+                             &obs_cands[b]);
     {
         int sameAB = obs_range_equal(obs_conc_out[0], obs_conc_exp[1],
-                                     &obs_cands[a], &obs_cands[b]);
+                                     &obs_cands[a]);
         int sameBA = obs_range_equal(obs_conc_out[1], obs_conc_exp[0],
-                                     &obs_cands[a], &obs_cands[b]);
+                                     &obs_cands[b]);
         int directA = memcmp(obs_conc_out[0], obs_cands[a].page,
                              PAGE_SIZE) == 0;
         int directB = memcmp(obs_conc_out[1], obs_cands[b].page,
