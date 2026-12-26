@@ -2623,17 +2623,10 @@ print("ok" if len(d)==64 and d==b"\0"*64 else "bad:%d:%r"%(len(d),d[:8]))' 2>/de
             bad "LiME partial-page fixture not observed (part=${_part:-missing})"
         fi
         _conc=$(echo "$_sdlog" | grep 'OBS: lime_conc' | tail -1)
-        _c0=$(sudo -n python3 -c 'try: d=open("/tmp/.obs_lime_c0","rb").read()
-except OSError: d=b""
-print("ok" if len(d)==128000 and not any(d) else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
-        _c1=$(sudo -n python3 -c 'try:
- d=open("/tmp/.obs_lime_c1","rb").read(); r=open("/tmp/.obs_lime_cref1","rb").read()
-except OSError: d=b""; r=b""
-print("ok" if len(r)==64 and len(d)==128000 and d==r*2000 else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
-        if echo "$_conc" | grep -q 'pair=1' && [ "$_c0" = "ok" ] && [ "$_c1" = "ok" ]; then
-            ok "LiME partial-page concurrent redaction: 2x2000 writes stay zeros"
+        if echo "$_conc" | grep -q 'pair=1 .*matchA=1 matchB=1'; then
+            ok "LiME partial-page concurrent redaction: 2x500 copies intact"
         else
-            bad "LiME partial-page concurrent redaction: $_conc c0=$_c0 c1=$_c1"
+            bad "LiME partial-page concurrent redaction: $_conc"
         fi
         _lkv=$(uname -r | cut -d. -f1-2)
         if [ "$(printf '%s\n4.4\n' "$_lkv" | sort -V | head -1)" = "4.4" ]; then

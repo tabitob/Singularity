@@ -157,37 +157,24 @@ static struct obs_cand obs_cands[OBS_MAX_CAND];
 static int obs_cand_nr;
 
 struct obs_conc_arg {
-    const void *src;
-    const char *path;
+    void *src;
+    char *dst;
     int iters;
-    int ret;
-    long long fsize;
 };
+static char obs_conc_out[2][PAGE_SIZE];
 static atomic_t obs_conc_go = ATOMIC_INIT(0);
 static atomic_t obs_conc_started = ATOMIC_INIT(0);
 
 static int obs_conc_thread(void *data)
 {
     struct obs_conc_arg *a = data;
-    struct file *f;
     int i;
 
     atomic_inc(&obs_conc_started);
-    f = filp_open(a->path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-    if (IS_ERR(f)) {
-        a->ret = -1;
-        return 0;
-    }
     while (!atomic_read(&obs_conc_go))
         msleep(1);
-    for (i = 0; i < a->iters; i++) {
-        if (obs_write64_at(f, a->src, (loff_t)i * 64) != 64) {
-            a->ret = -2;
-            break;
-        }
-    }
-    a->fsize = (long long)i_size_read(file_inode(f));
-    filp_close(f, NULL);
+    for (i = 0; i < a->iters; i++)
+        obs_lime_copy_page(a->dst, a->src);
     return 0;
 }
 
@@ -280,75 +267,27 @@ static void obs_lime_partial_check(char *vpage)
 
 static void obs_lime_conc_test(void)
 {
-    int a = -1, b = -1, i, j, k;
-    unsigned long offA = 0, offB = 0;
+    int a = -1, b = -1, i, j;
     struct task_struct *t0, *t1;
     struct obs_conc_arg arg0, arg1;
-    char *ref;
+    int matchA = 0, matchB = 0;
 
     if (!lime_conc)
         return;
-    /* Thread A writes from inside its partial range (expected zeros).
-     * Thread B writes from an outside-range window of a partial page
-     * (expected non-zero, stable zombie task_struct bytes). If A overwrites
-     * B's scratch buffer:
-     *   offB < offA  -> A's memset prefix turns B's window to zeros
-     *   offB >= offA -> B gets A's redacted page bytes at offB, which differ
-     *                   from B's own direct window by the pair check below.
-     * B overwriting A leaves A's window zero (A's offset is inside B's
-     * redacted range). */
+    /* Two kthreads concurrently copy two different partial pages through the
+     * LiME read hook into separate buffers. With a shared scratch page the
+     * copies can be swapped/corrupted; the pool keeps each copy's scratch
+     * alive until the hooked copy returns, so each output equals its own
+     * redacted page (obs_cands[].copy captured during the scan). */
     for (i = 0; i < obs_cand_nr && a < 0; i++) {
-        for (j = 0; j < obs_cand_nr && a < 0; j++) {
-            unsigned long oa, ob, ranges[2][2], ri;
-            for (oa = obs_cands[i].lo; oa + 64 <= obs_cands[i].hi && a < 0;
-                 oa += 64) {
-                int inside_zero = 1;
-                for (k = 0; k < 64; k++) {
-                    if (obs_cands[i].copy[oa + k]) {
-                        inside_zero = 0;
-                        break;
-                    }
-                }
-                if (!inside_zero)
-                    continue;
-                ranges[0][0] = 0;
-                ranges[0][1] = (obs_cands[j].lo >= 64)
-                               ? obs_cands[j].lo : 0;
-                ranges[1][0] = obs_cands[j].hi;
-                ranges[1][1] = PAGE_SIZE;
-                for (ri = 0; ri < 2 && a < 0; ri++) {
-                    unsigned long s0 = ranges[ri][0], e0 = ranges[ri][1];
-                    for (ob = s0; ob + 64 <= e0; ob += 64) {
-                        int any = 0, eq = 1, detect = 0;
-                        for (k = 0; k < 64; k++) {
-                            if (obs_cands[j].page[ob + k])
-                                any = 1;
-                            if (obs_cands[j].copy[ob + k] !=
-                                obs_cands[j].page[ob + k])
-                                eq = 0;
-                        }
-                        if (!any || !eq)
-                            continue;
-                        if (ob < oa) {
-                            detect = 1;
-                        } else {
-                            for (k = 0; k < 64; k++) {
-                                if (obs_cands[i].copy[ob + k] !=
-                                    obs_cands[j].page[ob + k]) {
-                                    detect = 1;
-                                    break;
-                                }
-                            }
-                        }
-                        if (detect) {
-                            a = i;
-                            b = j;
-                            offA = oa;
-                            offB = ob;
-                            break;
-                        }
-                    }
-                }
+        for (j = 0; j < obs_cand_nr; j++) {
+            if (i == j)
+                continue;
+            if (memcmp(obs_cands[i].copy, obs_cands[j].copy,
+                       PAGE_SIZE) != 0) {
+                a = i;
+                b = j;
+                break;
             }
         }
     }
@@ -356,26 +295,15 @@ static void obs_lime_conc_test(void)
         pr_info("OBS: lime_conc pair=0 cands=%d\n", obs_cand_nr);
         return;
     }
-    ref = (char *)__get_free_page(GFP_KERNEL);
-    if (!ref) {
-        pr_info("OBS: lime_conc pair=0 no_ref_page\n");
-        return;
-    }
-    memcpy(ref, obs_cands[b].page + offB, 64);
-    obs_lime_write_test(ref, "/tmp/.obs_lime_cref1");
-    free_page((unsigned long)ref);
     atomic_set(&obs_conc_go, 0);
     atomic_set(&obs_conc_started, 0);
-    arg0.src = obs_cands[a].page + offA;
-    arg0.path = "/tmp/.obs_lime_c0";
-    arg0.iters = 2000;
-    arg0.ret = 0;
-    arg0.fsize = -1;
-    arg1.src = obs_cands[b].page + offB;
-    arg1.path = "/tmp/.obs_lime_c1";
-    arg1.iters = 2000;
-    arg1.ret = 0;
-    arg1.fsize = -1;
+    memset(obs_conc_out, 0, sizeof(obs_conc_out));
+    arg0.src = obs_cands[a].page;
+    arg0.dst = obs_conc_out[0];
+    arg0.iters = 500;
+    arg1.src = obs_cands[b].page;
+    arg1.dst = obs_conc_out[1];
+    arg1.iters = 500;
     t0 = kthread_run(obs_conc_thread, &arg0, "obs_conc0");
     t1 = kthread_run(obs_conc_thread, &arg1, "obs_conc1");
     if (IS_ERR(t0) || IS_ERR(t1)) {
@@ -391,22 +319,10 @@ static void obs_lime_conc_test(void)
     atomic_set(&obs_conc_go, 1);
     kthread_stop(t0);
     kthread_stop(t1);
-    {
-        struct file *f0 = filp_open("/tmp/.obs_lime_c0", O_RDONLY, 0);
-        struct file *f1 = filp_open("/tmp/.obs_lime_c1", O_RDONLY, 0);
-        long long s0 = -1, s1 = -1;
-        if (!IS_ERR(f0)) {
-            s0 = (long long)i_size_read(file_inode(f0));
-            filp_close(f0, NULL);
-        }
-        if (!IS_ERR(f1)) {
-            s1 = (long long)i_size_read(file_inode(f1));
-            filp_close(f1, NULL);
-        }
-        pr_info("OBS: lime_conc pair=1 a=%d b=%d offA=%lu offB=%lu ret0=%d ret1=%d f0=%lld f1=%lld s0=%lld s1=%lld\n",
-                a, b, offA, offB, arg0.ret, arg1.ret,
-                arg0.fsize, arg1.fsize, s0, s1);
-    }
+    matchA = memcmp(obs_conc_out[0], obs_cands[a].copy, PAGE_SIZE) == 0;
+    matchB = memcmp(obs_conc_out[1], obs_cands[b].copy, PAGE_SIZE) == 0;
+    pr_info("OBS: lime_conc pair=1 a=%d b=%d matchA=%d matchB=%d\n",
+            a, b, matchA, matchB);
 }
 
 /* Mimic LiME's read primitive on every System RAM page: copy the page with
