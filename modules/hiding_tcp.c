@@ -2000,6 +2000,11 @@ static struct ftrace_hook hooks[] = {
      * supported kernel and takes the sock as its first argument. */
     HOOK("inet_hash", hook_inet_hash_kp, NULL),
     HOOK("__inet_hash_nolisten", hook_inet_hash_nolisten_kp, NULL),
+    /* 3.10/4.x IPv6 TCP hashes through __inet6_hash (net/ipv6/
+     * inet6_hashtables.c), not inet_hash; hook both spellings when
+     * present so AF_INET6 hidden sockets reach the v6 counter. */
+    HOOK("__inet6_hash", hook_inet_hash_kp, NULL),
+    HOOK("inet6_hash", hook_inet_hash_kp, NULL),
     HOOK("inet_unhash", hook_inet_unhash_kp, NULL),
     HOOK("tcp4_seq_show", hook_tcp4_seq_show_kp, NULL),
     HOOK("tcp6_seq_show", hook_tcp6_seq_show_kp, NULL),
