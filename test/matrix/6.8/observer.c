@@ -162,6 +162,7 @@ struct obs_conc_arg {
     int iters;
 };
 static char obs_conc_out[2][PAGE_SIZE];
+static char obs_conc_exp[2][PAGE_SIZE];
 static atomic_t obs_conc_go = ATOMIC_INIT(0);
 static atomic_t obs_conc_started = ATOMIC_INIT(0);
 
@@ -298,6 +299,8 @@ static void obs_lime_conc_test(void)
     atomic_set(&obs_conc_go, 0);
     atomic_set(&obs_conc_started, 0);
     memset(obs_conc_out, 0, sizeof(obs_conc_out));
+    obs_lime_copy_page(obs_conc_exp[0], obs_cands[a].page);
+    obs_lime_copy_page(obs_conc_exp[1], obs_cands[b].page);
     arg0.src = obs_cands[a].page;
     arg0.dst = obs_conc_out[0];
     arg0.iters = 500;
@@ -319,8 +322,8 @@ static void obs_lime_conc_test(void)
     atomic_set(&obs_conc_go, 1);
     kthread_stop(t0);
     kthread_stop(t1);
-    matchA = memcmp(obs_conc_out[0], obs_cands[a].copy, PAGE_SIZE) == 0;
-    matchB = memcmp(obs_conc_out[1], obs_cands[b].copy, PAGE_SIZE) == 0;
+    matchA = memcmp(obs_conc_out[0], obs_conc_exp[0], PAGE_SIZE) == 0;
+    matchB = memcmp(obs_conc_out[1], obs_conc_exp[1], PAGE_SIZE) == 0;
     pr_info("OBS: lime_conc pair=1 a=%d b=%d matchA=%d matchB=%d\n",
             a, b, matchA, matchB);
 }
