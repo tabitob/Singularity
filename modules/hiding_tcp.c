@@ -961,6 +961,9 @@ static notrace void nch_net_count_add(struct net *net, int family, int delta)
                 atomic_add(delta, &nch_net_counts[i].v4);
             else if (family == AF_INET6)
                 atomic_add(delta, &nch_net_counts[i].v6);
+            pr_info("NCHDBG add-hit net=%px fam=%d delta=%d slot=%d v4=%d\n",
+                    net, family, delta, i,
+                    atomic_read(&nch_net_counts[i].v4));
             spin_unlock_irqrestore(&nch_net_count_lock, flags);
             return;
         }
@@ -976,6 +979,9 @@ static notrace void nch_net_count_add(struct net *net, int family, int delta)
         else if (family == AF_INET6)
             atomic_set(&nch_net_counts[free_slot].v6, delta);
     }
+    pr_info("NCHDBG add-new net=%px fam=%d delta=%d slot=%d v4=%d\n",
+            net, family, delta, free_slot,
+            free_slot >= 0 ? atomic_read(&nch_net_counts[free_slot].v4) : -999);
     spin_unlock_irqrestore(&nch_net_count_lock, flags);
 }
 
@@ -1040,6 +1046,8 @@ notrace void nch_hidden_tcp_sock_release(struct sock *sk)
     while (old & NCH_SK_TRACKED) {
         if (cmpxchg(&sk->sk_mark, old, old & ~NCH_SK_TRACKED) == old) {
             nch_net_count_add(sock_net(sk), sk->sk_family, -1);
+            pr_info("NCHDBG rel net=%px fam=%d mark=%x\n",
+                    sock_net(sk), sk->sk_family, sk->sk_mark);
             return;
         }
         old = READ_ONCE(sk->sk_mark);
