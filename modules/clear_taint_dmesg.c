@@ -2138,6 +2138,18 @@ static notrace bool nch_read_needs_filter(struct file *file,
     return hidden_count > 0 && file && is_procfs_file(file);
 }
 
+notrace bool nch_proc_read_filtered(struct file *file)
+{
+    const char *filename;
+
+    if (!file)
+        return false;
+    if (is_blocked_proc_file(file))
+        return true;
+    filename = file->f_path.dentry ? file->f_path.dentry->d_name.name : NULL;
+    return nch_read_needs_filter(file, filename);
+}
+
 static notrace ssize_t filter_special_kbuf(struct file *file, char *buf,
                                            ssize_t bytes_read,
                                            char *tmp, size_t tmpsz)

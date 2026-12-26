@@ -11,6 +11,11 @@ void clear_taint_dmesg_exit(void);
  * read syscall. */
 struct file;
 bool is_blocked_proc_file(struct file *file);
+/* True when the file is any read-filtered source (whole-file secret or a
+ * procfs/cgroup/sockstat file whose read output is rewritten). Used by
+ * zero-copy paths (sendfile/splice/copy_file_range) so they cannot bypass
+ * the read-side filters. */
+bool nch_proc_read_filtered(struct file *file);
 
 /* Zero a heap buffer before freeing it: the write hooks hold full copies of
  * journalctl/dmesg/sha256sum output that a dump should not recover. The
