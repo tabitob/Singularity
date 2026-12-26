@@ -9,6 +9,7 @@ notrace int nch_filter_diag_skb(struct sk_buff *skb);
 /* Live count of hidden TCP sockets, maintained per socket lifecycle (no
  * hashinfo walk from a read path): sockstat subtracts it. */
 notrace int nch_hidden_tcp_sock_count(void);
+notrace int nch_hidden_tcp6_sock_count(void);
 notrace void nch_hidden_tcp_sock_acquire(struct sock *sk);
 notrace void nch_hidden_tcp_sock_release(struct sock *sk);
 

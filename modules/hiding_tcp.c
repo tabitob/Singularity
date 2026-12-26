@@ -934,46 +934,83 @@ static notrace int hooked_ctnetlink_dump_table(struct sk_buff *skb,
  * __inet_hash() is where a TCP sock enters tcp_hashinfo, inet_unhash() where
  * it leaves; a sock is released only if this table holds it. */
 #define NCH_SK_TRACK_MAX 64
-static struct {
+struct nch_sk_track {
     spinlock_t lock;
     int n;
     struct sock *sk[NCH_SK_TRACK_MAX];
-} nch_sk_track = { .lock = __SPIN_LOCK_UNLOCKED(nch_sk_track.lock) };
+};
+static struct nch_sk_track nch_sk_track4 = {
+    .lock = __SPIN_LOCK_UNLOCKED(nch_sk_track4.lock)
+};
+static struct nch_sk_track nch_sk_track6 = {
+    .lock = __SPIN_LOCK_UNLOCKED(nch_sk_track6.lock)
+};
 static atomic_t nch_hidden_tcp_socks = ATOMIC_INIT(0);
+static atomic_t nch_hidden_tcp6_socks = ATOMIC_INIT(0);
+
 notrace int nch_hidden_tcp_sock_count(void)
 {
     return atomic_read(&nch_hidden_tcp_socks);
 }
-notrace void nch_hidden_tcp_sock_acquire(struct sock *sk)
+
+notrace int nch_hidden_tcp6_sock_count(void)
+{
+    return atomic_read(&nch_hidden_tcp6_socks);
+}
+
+static notrace void nch_sk_track_acquire(struct nch_sk_track *t,
+                                         atomic_t *cnt, struct sock *sk)
 {
     unsigned long flags;
     int i;
-    spin_lock_irqsave(&nch_sk_track.lock, flags);
-    for (i = 0; i < nch_sk_track.n; i++) {
-        if (nch_sk_track.sk[i] == sk) {
-            spin_unlock_irqrestore(&nch_sk_track.lock, flags);
+
+    spin_lock_irqsave(&t->lock, flags);
+    for (i = 0; i < t->n; i++) {
+        if (t->sk[i] == sk) {
+            spin_unlock_irqrestore(&t->lock, flags);
             return;
         }
     }
-    if (nch_sk_track.n < NCH_SK_TRACK_MAX) {
-        nch_sk_track.sk[nch_sk_track.n++] = sk;
-        atomic_inc(&nch_hidden_tcp_socks);
+    if (t->n < NCH_SK_TRACK_MAX) {
+        t->sk[t->n++] = sk;
+        atomic_inc(cnt);
     }
-    spin_unlock_irqrestore(&nch_sk_track.lock, flags);
+    spin_unlock_irqrestore(&t->lock, flags);
 }
-notrace void nch_hidden_tcp_sock_release(struct sock *sk)
+
+static notrace void nch_sk_track_release(struct nch_sk_track *t,
+                                         atomic_t *cnt, struct sock *sk)
 {
     unsigned long flags;
     int i;
-    spin_lock_irqsave(&nch_sk_track.lock, flags);
-    for (i = 0; i < nch_sk_track.n; i++) {
-        if (nch_sk_track.sk[i] == sk) {
-            nch_sk_track.sk[i] = nch_sk_track.sk[--nch_sk_track.n];
-            atomic_dec(&nch_hidden_tcp_socks);
+
+    spin_lock_irqsave(&t->lock, flags);
+    for (i = 0; i < t->n; i++) {
+        if (t->sk[i] == sk) {
+            t->sk[i] = t->sk[--t->n];
+            atomic_dec(cnt);
             break;
         }
     }
-    spin_unlock_irqrestore(&nch_sk_track.lock, flags);
+    spin_unlock_irqrestore(&t->lock, flags);
+}
+
+notrace void nch_hidden_tcp_sock_acquire(struct sock *sk)
+{
+    if (!sk)
+        return;
+    if (sk->sk_family == AF_INET)
+        nch_sk_track_acquire(&nch_sk_track4, &nch_hidden_tcp_socks, sk);
+    else if (sk->sk_family == AF_INET6)
+        nch_sk_track_acquire(&nch_sk_track6, &nch_hidden_tcp6_socks, sk);
+}
+
+notrace void nch_hidden_tcp_sock_release(struct sock *sk)
+{
+    if (!sk)
+        return;
+    nch_sk_track_release(&nch_sk_track4, &nch_hidden_tcp_socks, sk);
+    nch_sk_track_release(&nch_sk_track6, &nch_hidden_tcp6_socks, sk);
 }
 /* ftrace-tier hooks receive the traced function's own calling convention
  * (the thunk redirects IP at function entry), NOT a pt_regs pointer:
@@ -989,14 +1026,12 @@ static notrace int hooked_inet_open_sock(struct sock *sk, struct sock *osk)
     int ret = orig_inet_open_sock(sk, osk);
     if (ret != 0 || !sk)
         return ret;
-    /* Only live IPv4 TCP sockets count: sockstat's "TCP: inuse" is
-     * sock_prot_inuse_get(net, &tcp_prot) (net/ipv4/proc.c), and IPv6 TCP
-     * sockets live on tcpv6_prot (reported in sockstat6, not here). Counting
-     * an AF_INET6 hidden socket would over-subtract from the v4 inuse.
-     * A SYN-recv request socket and a TIME_WAIT sock also pass through
-     * __inet_hash, but their fields do not match struct sock's inet layout,
-     * so should_hide_sock would misread them. */
-    if (sk->sk_family != AF_INET)
+    /* Track IPv4 and IPv6 hidden TCP sockets separately: sockstat TCP inuse
+     * is tcp_prot and sockstat6 TCP6 inuse is tcpv6_prot. A SYN-recv request
+     * socket and a TIME_WAIT sock also pass through __inet_hash, but their
+     * fields do not match struct sock's inet layout, so should_hide_sock
+     * would misread them. */
+    if (sk->sk_family != AF_INET && sk->sk_family != AF_INET6)
         return ret;
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4,4,0)
     if (sk->sk_state == TCP_NEW_SYN_RECV)
@@ -1897,7 +1932,7 @@ static int hook_inet_hash_kp(struct pt_regs *regs)
 
     if (!sk)
         return 0;
-    if (sk->sk_family != AF_INET)   /* sockstat TCP inuse is v4-only */
+    if (sk->sk_family != AF_INET && sk->sk_family != AF_INET6)
         return 0;
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4,4,0)
     if (sk->sk_state == TCP_NEW_SYN_RECV)
@@ -1950,7 +1985,7 @@ static notrace void nch_seed_hidden_listeners(void)
         struct sock *sk;
         struct hlist_nulls_node *node;
         sk_nulls_for_each_rcu(sk, node, &h->listening_hash[i].head) {
-            if (sk->sk_family == AF_INET &&
+            if ((sk->sk_family == AF_INET || sk->sk_family == AF_INET6) &&
                 sk->sk_state == TCP_LISTEN && should_hide_sock(sk))
                 nch_hidden_tcp_sock_acquire(sk);
         }
