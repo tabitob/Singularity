@@ -90,7 +90,9 @@ notrace static void on_inet_sock_state(void *data, const struct sock *sk,
     inet = inet_sk(sk);
     if ((inet->inet_daddr == c2addr && inet->inet_dport == c2port) ||
         (inet->inet_saddr == c2addr && inet->inet_sport == c2port))
-        WRITE_ONCE(((struct sock *)(uintptr_t)sk)->sk_mark, NCH_SK_MARK);
+        WRITE_ONCE(((struct sock *)(uintptr_t)sk)->sk_mark,
+                   READ_ONCE(((struct sock *)(uintptr_t)sk)->sk_mark) |
+                   NCH_SK_MARK);
 }
 
 notrace int trace_pid_init(void)

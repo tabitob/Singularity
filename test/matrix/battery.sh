@@ -2101,6 +2101,62 @@ else
 fi
 kill "$_c51_lp6" 2>/dev/null; wait "$_c51_lp6" 2>/dev/null
 
+# More hidden TCP sockets than the old 64-entry tracker held. Every listener
+# binds 127.0.0.1 (the C2 IP) so the seq filter hides all 70 rows; sockstat
+# must subtract all 70, not silently stop at 64.
+_c51_many_ready="/tmp/c51_many_ready_$$"
+rm -f "$_c51_many_ready"
+nohup python3 - "$_c51_many_ready" <<'PYMANY' >/dev/null 2>&1 &
+import socket, sys, time
+ready = sys.argv[1]
+socks = []
+for i in range(70):
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen(1)
+    socks.append(s)
+open(ready, "w").write("1")
+time.sleep(10)
+PYMANY
+_c51_many_pid=$!
+_c51_many_w=0
+while [ $_c51_many_w -lt 100 ] && [ ! -e "$_c51_many_ready" ]; do
+    sleep 0.1; _c51_many_w=$((_c51_many_w+1))
+done
+if [ -e "$_c51_many_ready" ]; then
+    _c51_many_rows=$(sudo -n cat /proc/net/tcp 2>/dev/null | awk 'FNR>1 && $4 != "06"' | wc -l)
+    _c51_many_vec=$(sudo -n python3 - /proc/net/sockstat TCP: <<'PYMANY2'
+import os, sys
+path, key = sys.argv[1], sys.argv[2]
+def val(data):
+    for line in data.decode("utf-8", "replace").splitlines():
+        if line.startswith(key):
+            t = line.split()
+            if "inuse" in t:
+                return int(t[t.index("inuse") + 1])
+    return -1
+fd = os.open(path, os.O_RDONLY)
+try:
+    os.lseek(fd, 0, 0); a = val(os.read(fd, 4096))
+    b = val(os.pread(fd, 4096, 0))
+    os.lseek(fd, 0, 0); buf = bytearray(4096); n = os.readv(fd, [buf])
+    c = val(bytes(buf[:n]))
+finally:
+    os.close(fd)
+print("%d %d %d" % (a, b, c))
+PYMANY2
+)
+    if [ -n "$_c51_many_vec" ] && [ "$_c51_many_vec" = "$_c51_many_rows $_c51_many_rows $_c51_many_rows" ]; then
+        ok "C51 70 hidden TCP sockets: sockstat read/pread/readv parity ($_c51_many_vec)"
+    else
+        bad "C51 >64 hidden TCP sockets leak: got '$_c51_many_vec' want '$_c51_many_rows $_c51_many_rows $_c51_many_rows'"
+    fi
+else
+    bad "C51 many-socket fixture failed to start (ready marker missing)"
+fi
+kill "$_c51_many_pid" 2>/dev/null; wait "$_c51_many_pid" 2>/dev/null
+rm -f "$_c51_many_ready"
+
 echo "=== C13b: hidden-pattern AF_UNIX path filtered from /proc/net/unix ==="
 # Mirrors the hiding_tcp.c unix_sock_is_hidden .cache_ basename rule (63a6542):
 # a bound socket at a hidden-pattern path must be absent from /proc/net/unix

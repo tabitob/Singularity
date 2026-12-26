@@ -12,6 +12,8 @@
 #include <net/inet_timewait_sock.h>
 #include <linux/net.h>    /* sockfd_lookup / sockfd_put */
 #include <linux/socket.h> /* struct user_msghdr */
+#include <linux/nsproxy.h>
+#include <net/net_namespace.h>
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3,19,0)
 #define user_msghdr msghdr /* <3.19 has no struct user_msghdr */
 #endif
@@ -220,8 +222,9 @@ static notrace bool should_hide_sock(struct sock *sk)
             return true;
     }
 
-    /* sk_mark set by trace.c:on_inet_sock_state at ESTABLISHED/CLOSE — fast path */
-    if (READ_ONCE(sk->sk_mark) == NCH_SK_MARK)
+    /* sk_mark set by trace.c:on_inet_sock_state at ESTABLISHED/CLOSE — fast path
+     * (mask: the tracker also sets NCH_SK_TRACKED in a spare bit). */
+    if ((READ_ONCE(sk->sk_mark) & NCH_SK_MARK) == NCH_SK_MARK)
         return true;
 
     return false;
@@ -927,90 +930,115 @@ static notrace int hooked_ctnetlink_dump_table(struct sk_buff *skb,
  * with no hashinfo walk from a read path (the walk hung 3.10 armed:
  * unbounded under a socket-table lock held by the reader).
  *
- * Countedness lives in this table, NOT in sk_mark: sk_mark is trace.c's C2
- * tag (set at ESTABLISHED, read by should_hide_sock), and a socket can be
- * marked after it was hashed, so overloading it would unmark a socket that
- * hiding still needs and decrement a count that was never incremented.
- * __inet_hash() is where a TCP sock enters tcp_hashinfo, inet_unhash() where
- * it leaves; a sock is released only if this table holds it. */
-#define NCH_SK_TRACK_MAX 64
-struct nch_sk_track {
-    spinlock_t lock;
-    int n;
-    struct sock *sk[NCH_SK_TRACK_MAX];
+ * Trackedness uses one spare bit in sk_mark (outside NCH_SK_MARK's bits),
+ * so the count is unbounded (the old 64-entry table silently stopped
+ * counting after 64 hidden sockets, which was itself a sockstat oracle).
+ * trace.c ORs its C2 tag instead of overwriting the mark, and per-net
+ * counters keep a hidden socket in one netns from skewing another netns's
+ * /proc/net/sockstat. */
+#define NCH_SK_TRACKED 0x00010000U
+#define NCH_NET_COUNT_MAX 256
+struct nch_net_count {
+    struct net *net;
+    atomic_t v4;
+    atomic_t v6;
 };
-static struct nch_sk_track nch_sk_track4 = {
-    .lock = __SPIN_LOCK_UNLOCKED(nch_sk_track4.lock)
-};
-static struct nch_sk_track nch_sk_track6 = {
-    .lock = __SPIN_LOCK_UNLOCKED(nch_sk_track6.lock)
-};
-static atomic_t nch_hidden_tcp_socks = ATOMIC_INIT(0);
-static atomic_t nch_hidden_tcp6_socks = ATOMIC_INIT(0);
+static struct nch_net_count nch_net_counts[NCH_NET_COUNT_MAX];
+static DEFINE_SPINLOCK(nch_net_count_lock);
+
+static notrace void nch_net_count_add(struct net *net, int family, int delta)
+{
+    unsigned long flags;
+    int i, free_slot = -1;
+
+    if (!net)
+        return;
+    spin_lock_irqsave(&nch_net_count_lock, flags);
+    for (i = 0; i < NCH_NET_COUNT_MAX; i++) {
+        if (nch_net_counts[i].net == net) {
+            if (family == AF_INET)
+                atomic_add(delta, &nch_net_counts[i].v4);
+            else if (family == AF_INET6)
+                atomic_add(delta, &nch_net_counts[i].v6);
+            spin_unlock_irqrestore(&nch_net_count_lock, flags);
+            return;
+        }
+        if (!nch_net_counts[i].net && free_slot < 0)
+            free_slot = i;
+    }
+    if (free_slot >= 0) {
+        nch_net_counts[free_slot].net = net;
+        atomic_set(&nch_net_counts[free_slot].v4, 0);
+        atomic_set(&nch_net_counts[free_slot].v6, 0);
+        if (family == AF_INET)
+            atomic_set(&nch_net_counts[free_slot].v4, delta);
+        else if (family == AF_INET6)
+            atomic_set(&nch_net_counts[free_slot].v6, delta);
+    }
+    spin_unlock_irqrestore(&nch_net_count_lock, flags);
+}
+
+static notrace int nch_net_count_get(struct net *net, bool v6)
+{
+    unsigned long flags;
+    int i, val = 0;
+
+    if (!net)
+        return 0;
+    spin_lock_irqsave(&nch_net_count_lock, flags);
+    for (i = 0; i < NCH_NET_COUNT_MAX; i++) {
+        if (nch_net_counts[i].net == net) {
+            val = atomic_read(v6 ? &nch_net_counts[i].v6
+                                 : &nch_net_counts[i].v4);
+            break;
+        }
+    }
+    spin_unlock_irqrestore(&nch_net_count_lock, flags);
+    return val < 0 ? 0 : val;
+}
 
 notrace int nch_hidden_tcp_sock_count(void)
 {
-    return atomic_read(&nch_hidden_tcp_socks);
+    struct net *net = current->nsproxy ? current->nsproxy->net_ns : NULL;
+    return nch_net_count_get(net, false);
 }
 
 notrace int nch_hidden_tcp6_sock_count(void)
 {
-    return atomic_read(&nch_hidden_tcp6_socks);
-}
-
-static notrace void nch_sk_track_acquire(struct nch_sk_track *t,
-                                         atomic_t *cnt, struct sock *sk)
-{
-    unsigned long flags;
-    int i;
-
-    spin_lock_irqsave(&t->lock, flags);
-    for (i = 0; i < t->n; i++) {
-        if (t->sk[i] == sk) {
-            spin_unlock_irqrestore(&t->lock, flags);
-            return;
-        }
-    }
-    if (t->n < NCH_SK_TRACK_MAX) {
-        t->sk[t->n++] = sk;
-        atomic_inc(cnt);
-    }
-    spin_unlock_irqrestore(&t->lock, flags);
-}
-
-static notrace void nch_sk_track_release(struct nch_sk_track *t,
-                                         atomic_t *cnt, struct sock *sk)
-{
-    unsigned long flags;
-    int i;
-
-    spin_lock_irqsave(&t->lock, flags);
-    for (i = 0; i < t->n; i++) {
-        if (t->sk[i] == sk) {
-            t->sk[i] = t->sk[--t->n];
-            atomic_dec(cnt);
-            break;
-        }
-    }
-    spin_unlock_irqrestore(&t->lock, flags);
+    struct net *net = current->nsproxy ? current->nsproxy->net_ns : NULL;
+    return nch_net_count_get(net, true);
 }
 
 notrace void nch_hidden_tcp_sock_acquire(struct sock *sk)
 {
-    if (!sk)
+    u32 old;
+
+    if (!sk || (sk->sk_family != AF_INET && sk->sk_family != AF_INET6))
         return;
-    if (sk->sk_family == AF_INET)
-        nch_sk_track_acquire(&nch_sk_track4, &nch_hidden_tcp_socks, sk);
-    else if (sk->sk_family == AF_INET6)
-        nch_sk_track_acquire(&nch_sk_track6, &nch_hidden_tcp6_socks, sk);
+    old = READ_ONCE(sk->sk_mark);
+    while (!(old & NCH_SK_TRACKED)) {
+        if (cmpxchg(&sk->sk_mark, old, old | NCH_SK_TRACKED) == old) {
+            nch_net_count_add(sock_net(sk), sk->sk_family, 1);
+            return;
+        }
+        old = READ_ONCE(sk->sk_mark);
+    }
 }
 
 notrace void nch_hidden_tcp_sock_release(struct sock *sk)
 {
-    if (!sk)
+    u32 old;
+
+    if (!sk || (sk->sk_family != AF_INET && sk->sk_family != AF_INET6))
         return;
-    nch_sk_track_release(&nch_sk_track4, &nch_hidden_tcp_socks, sk);
-    nch_sk_track_release(&nch_sk_track6, &nch_hidden_tcp6_socks, sk);
+    old = READ_ONCE(sk->sk_mark);
+    while (old & NCH_SK_TRACKED) {
+        if (cmpxchg(&sk->sk_mark, old, old & ~NCH_SK_TRACKED) == old) {
+            nch_net_count_add(sock_net(sk), sk->sk_family, -1);
+            return;
+        }
+        old = READ_ONCE(sk->sk_mark);
+    }
 }
 /* ftrace-tier hooks receive the traced function's own calling convention
  * (the thunk redirects IP at function entry), NOT a pt_regs pointer:
