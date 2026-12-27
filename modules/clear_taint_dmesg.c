@@ -2044,8 +2044,17 @@ notrace static ssize_t filter_buffer_content_gfp(char __user *user_buf,
         return bytes_read;
     if (bytes_read > MAX_CAP)
         bytes_read = MAX_CAP;
+    /* Kretprobe context has preemption disabled. kvmalloc_node() on older
+     * kernels (3.10) warns for atomic callers even with GFP_ATOMIC, so use
+     * plain kmalloc/kzalloc there and fall back to unfiltered on a huge
+     * chunk rather than risking a sleep. */
+    if (gfp == GFP_ATOMIC && bytes_read > 32768)
+        return bytes_read;
 
-    kernel_buf = kvmalloc(bytes_read + 1, gfp);
+    if (gfp == GFP_ATOMIC)
+        kernel_buf = kmalloc(bytes_read + 1, GFP_ATOMIC);
+    else
+        kernel_buf = kvmalloc(bytes_read + 1, gfp);
     if (!kernel_buf)
         return -ENOMEM;
     if (copy_from_user(kernel_buf, user_buf, bytes_read)) {
@@ -2055,7 +2064,10 @@ notrace static ssize_t filter_buffer_content_gfp(char __user *user_buf,
     kernel_buf[bytes_read] = '\0';
 
     total_len = bytes_read;
-    total_buf = kvmalloc(total_len + 1, gfp);
+    if (gfp == GFP_ATOMIC)
+        total_buf = kmalloc(total_len + 1, GFP_ATOMIC);
+    else
+        total_buf = kvmalloc(total_len + 1, gfp);
     if (!total_buf) {
         kvfree(kernel_buf);
         return -ENOMEM;
@@ -2063,7 +2075,10 @@ notrace static ssize_t filter_buffer_content_gfp(char __user *user_buf,
     memcpy(total_buf, kernel_buf, bytes_read);
     total_buf[total_len] = '\0';
 
-    filtered_buf = kvzalloc(total_len + 1, gfp);
+    if (gfp == GFP_ATOMIC)
+        filtered_buf = kzalloc(total_len + 1, GFP_ATOMIC);
+    else
+        filtered_buf = kvzalloc(total_len + 1, gfp);
     if (!filtered_buf) {
         kvfree(kernel_buf);
         kvfree(total_buf);
