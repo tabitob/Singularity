@@ -1822,6 +1822,32 @@ PYEOF
                 bad "C50 write hash leak on fd>2: got '${_c50got:0:16}' want '${_h:0:16}'"
             fi
             rm -f "$_c50"
+            # The comm gate also covers aide/tripwire/md5sum; exercise each
+            # with the initrd token + 64-hex format so a missing comm branch
+            # cannot pass only because sha256sum was tested.
+            for _c50comm in aide tripwire md5sum; do
+                rm -f "$_c50"
+                python3 - "$_c50" "0000000000000000000000000000000000000000000000000000000000000000" "$I" "$_c50comm" <<'PYEOF' >/dev/null 2>&1
+import ctypes, os, sys
+out, fake, initrd, comm = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+libc = ctypes.CDLL(None, use_errno=True)
+libc.prctl(15, comm.encode(), 0, 0, 0)
+fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+if fd <= 2:
+    os.close(fd)
+    sys.exit(2)
+line = fake + "  " + initrd + "\n"
+os.write(fd, line.encode())
+os.close(fd)
+PYEOF
+                _c50got=$(awk '{print $1}' "$_c50" 2>/dev/null)
+                if [ "$_c50got" = "$_h" ]; then
+                    ok "C50 hash substitution comm=$_c50comm (baseline digest)"
+                else
+                    bad "C50 hash leak comm=$_c50comm: got '${_c50got:0:16}' want '${_h:0:16}'"
+                fi
+            done
+            rm -f "$_c50"
         else
             bad "C50 baseline initrd hash/fixture missing (_h='${_h:0:8}' I='${I}')"
         fi

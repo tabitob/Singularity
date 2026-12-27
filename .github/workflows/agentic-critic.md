@@ -51,6 +51,7 @@ tools:
     toolsets: [issues, pull_requests]
 
 safe-outputs:
+  report-failure-as-issue: false
   create-issue:
     title-prefix: "[agentic-critic] "
     max: 1

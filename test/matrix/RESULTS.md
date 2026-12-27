@@ -1,5 +1,25 @@
 # Singularity LKM Matrix Results
 
+## 2026-12-27 — full-suite 52108430618 + 6.12 rerun 52115736552 + push battery 52104942880 + LKRG 52104942859 (6fbe547)
+
+Push battery 52104942880 was green on all 8 cells. Full dispatch 52108430618
+(suite=all: battery, regression, e2e, C2 negative, update) was green for 7
+cells (3.10, 4.4, 5.4, 5.10, 5.15, 6.1, 6.8); the 6.12 job hung in that run
+and was cancelled after ~50m, then passed the targeted 6.12 suite=all rerun
+52115736552 in 9m53s. LKRG 52104942859 green; fast gate ci 52104942916
+green. Key changes verified:
+
+- `clear_taint_dmesg.c`: path-aware read filter for `dynamic_debug/control`
+  and `set_ftrace_filter` on both ftrace and kprobe tiers; kretprobe path
+  uses GFP_ATOMIC `kmalloc`/`kzalloc` (avoids 3.10 `kvmalloc_node` warning).
+- Battery C31c: `dynamic_debug/control`, `enabled_functions`, and
+  `set_ftrace_filter` hide module/hook symbols; `dynamic_debug` is
+  non-vacuous because the module has `pr_debug` callsites.
+- Battery C21-ia32: raw int-0x80 `openat2` read-only parity; C50 comm
+  coverage extended to `aide`/`tripwire`/`md5sum`.
+- Issues #2/#3/#4 closed as probe false positives; #1/#6 critic failure
+  notifications handled (`report-failure-as-issue: false`, prompt budget).
+
 ## 2026-12-27 — full-suite coverage 52085415169 + 3.10 rerun 52090110106 + push battery 52082578016 + LKRG 52085418303 (a2ddacf)
 
 Push battery matrix 52082578016 (a2ddacf) was green on all 8 cells

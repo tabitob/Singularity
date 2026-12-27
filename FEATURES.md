@@ -2,7 +2,7 @@
 
 Legenda bukti: **B** = sel battery (`test/matrix/battery.sh`), **P** = `test/matrix/6.8/feature-proofs-*.log`, **C** = `feature-coverage-*.log`, **H** = probe manual (dicatat di `HISTORY.md`).
 
-Run terakhir: full-suite coverage commit **a2ddacf** hijau untuk semua sel 3.10–6.12 — matrix **52085415169** (suite=all) hijau untuk 7 sel (4.4, 5.4, 5.10, 5.15, 6.1, 6.8, 6.12), 3.10 hit guest boot-timeout lalu lolos rerun targeted **52090110106** (suite=all); push battery matrix **52082578016** (a2ddacf) 8/8 hijau; LKRG gate **52085418303** (a2ddacf) hijau; fast gate ci **52082578071** (a2ddacf) hijau. Rincian di `test/matrix/RESULTS.md` dan `TODO.md`.
+Run terakhir: commit **6fbe547** — full-suite **52108430618** (suite=all) hijau untuk 7 sel + 6.12 rerun **52115736552** hijau (6.12 pertama hang lalu di-cancel setelah ~50m), push battery **52104942880** 8/8 hijau, LKRG **52104942859** hijau, fast gate ci **52104942916** hijau. Sebelumnya commit **a2ddacf**: full-suite coverage 52085415169 (7 sel) + 3.10 rerun 52090110106, push battery 52082578016 8/8, LKRG 52085418303, ci 52082578071. Rincian di `test/matrix/RESULTS.md` dan `TODO.md`.
 
 ## 1. Proven — fitur bekerja, ada bukti armed-VM
 
@@ -19,6 +19,8 @@ Run terakhir: full-suite coverage commit **a2ddacf** hijau untuk semua sel 3.10�
 | `pread64` `/proc/sys/kernel/tainted` juga menyajikan 0 | clear_taint_dmesg.c | **fix r45** | bug nyata: dulu pread bocor nilai asli |
 | Taint tetap 0 setelah fase akhir | reset_tainted.c | B C18 | |
 | tracefs tetap plausibel (bukan read-only palsu) | clear_taint_dmesg.c | B C12, C14 | tracer write dicegat, AFF plausible, tracing_on roundtrip |
+| `dynamic_debug/control` + `enabled_functions` + `set_ftrace_filter` tidak membocorkan modul/hook | clear_taint_dmesg.c | B C31c | filter path-aware di ftrace dan kprobe tier; dynamic_debug punya callsite pr_debug modul (non-vacuous) |
+| ia32 `openat2` read-only parity | open.c | B C21-ia32 | sysprobe openat2_32 int 0x80; `/proc/vmallocinfo` ENOENT, `/proc/version` terbuka |
 | `io_uring_setup` → ENOSYS saat armed | open.c | B C16 | kontrol dengan token: tersedia |
 | Unlock token membuka artefak; relock menutup lagi | hiding_stat.c + scripts/unlock.py | B C17 | 3 leg: probe hidden, artefak visible, relock |
 | Port C2 tak terlihat di `ss -ltn` dan `/proc/net/tcp` | hiding_tcp.c | B C13 | kontrol 9999 terlihat di kedua view |
@@ -27,7 +29,7 @@ Run terakhir: full-suite coverage commit **a2ddacf** hijau untuk semua sel 3.10�
 | `open_by_handle_at` inode tersembunyi ditolak | open.c | B C23 + P r43 | handle diambil sebelum arm |
 | Symlink target `/proc/kcore`/`/proc/vmallocinfo`/`/proc/vmcore` → `readlink` ENOENT | hiding_readlink.c | B C48 | control symlink tetap resolve; ftrace + kretprobe <4.17 |
 | `/proc/loadavg` + `/proc/sys/kernel/ns_last_pid` menyembunyikan task hidden | clear_taint_dmesg.c | B C49 | red: child visible dihitung; blue: 4 child hidden tidak menambah total/last_pid |
-| Hash initrd substitution juga pada fd>2 (bukan hanya stdout/pipes) | boot_camouflage.c + hooks_write.c | B C50 | red: digest palsu di fd3; blue: baseline digest |
+| Hash initrd substitution juga pada fd>2 (bukan hanya stdout/pipes) | boot_camouflage.c + hooks_write.c | B C50 | red: digest palsu di fd3; blue: baseline digest; comm sha256sum/aide/tripwire/md5sum |
 | Audit: record dari proses tersembunyi dibuang, proses normal tetap tercatat | audit.c | B C24 + H r45 | kontrak = lineage proses, **bukan** path |
 | Selfdefense: modul lain tetap resolve, milik kita tidak | selfdefense.c | B C22 + P r42 | via observer module |
 | Latch-tree (`mod_tree`) tidak memuat entri kita | mod_tree_hide.c | B C22 + P r42 | observer scan window modul |
@@ -89,4 +91,4 @@ Run terakhir: full-suite coverage commit **a2ddacf** hijau untuk semua sel 3.10�
 | Teruji tapi terhalang environment lab | 1 |
 | Belum teruji langsung / residual | lihat tabel §3 dan `TODO.md` "Residual leaks accepted" / "Audit gaps still open" |
 | Sel battery | C1–C51 + C52 regression (multi-assertion per sel) |
-| Run armed | full-suite 52085415169 (7 sel) + 3.10 rerun 52090110106; push battery 52082578016 8/8: semua sel 3.10–6.12 hijau |
+| Run armed | full-suite 52108430618 (7 sel) + 6.12 rerun 52115736552; push battery 52104942880 8/8 (6fbe547): semua sel 3.10–6.12 hijau |

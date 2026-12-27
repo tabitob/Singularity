@@ -28,20 +28,25 @@ This file is the loop's state machine: gates → loop → scoreboard → state �
 | Hygiene | build, docs, evidence chain | **10/10** round 6: 0 findings — audit 0 gaps, every evidence header matches its body, every TODO claim backed |
 | Stealth | hiding-decision correctness | **9/10** round 13 (T13Stealth, on the final tree; the earlier round-5 score predated 378 changed lines and was not evidence for it). 0 P0/P1/P2; 1 P3 (unlink_path_is_protected_at hardcodes unlocked=false). Open-family create gate verified consistent across all 8 x64+ia32 variants; hook register positions checked per ABI |
 
-## State — 2026-12-27 (HEAD a2ddacf; CI fixes: ratchet dedup, uninstall unlock verify retry, deterministic LiME concurrent test)
-Latest evidence: full-suite coverage at **a2ddacf** is green across all 8
-cells: matrix **52085415169** (suite=all) green for 7 cells
-(4.4, 5.4, 5.10, 5.15, 6.1, 6.8, 6.12); 3.10 hit a guest boot-timeout in
-that run (no panic; historical CentOS 7 3.10 contention class) and passed
-the targeted suite=all rerun **52090110106**. Push battery matrix
-**52082578016** (a2ddacf) 8/8 green; LKRG gate **52085418303** (a2ddacf)
-green; fast gate ci **52082578071** (a2ddacf) green. Prior full matrix
-**52006220835** (f59923a) and LKRG **52006224541** (f59923a) green.
+## State — 2026-12-27 (HEAD 6fbe547; dynamic_debug tracefs leak fixed; C31c/C21-ia32/C50 coverage; issues audited)
+Latest evidence: full-suite dispatch **52108430618** (6fbe547, suite=all)
+green for 7 cells (3.10, 4.4, 5.4, 5.10, 5.15, 6.1, 6.8); the 6.12 job hung
+in that run and was cancelled after ~50m, then passed targeted suite=all
+rerun **52115736552** in 9m53s. Push battery **52104942880** (6fbe547) 8/8
+green; LKRG gate **52104942859** (6fbe547) green; fast gate ci
+**52104942916** (6fbe547) green. Prior full-suite coverage at **a2ddacf**:
+matrix **52085415169** green for 7 cells (3.10 hit a guest boot-timeout
+flake) + 3.10 rerun **52090110106**; push battery **52082578016**; LKRG
+**52085418303**. Prior full matrix **52006220835** (f59923a) and LKRG
+**52006224541** (f59923a) green.
 The v9.19 queue is DONE (details in HISTORY.md); open audit gaps are listed
-under "Residual leaks accepted" below. The only deferred secrets item is the
-AGENTIC_GH_TOKEN / AGENTIC_HELDOUT_TARBALL_B64 pair — it only matters if
-branch protection is ever enabled (the workflows already fall back to
-GITHUB_TOKEN), so it stays out of the loop until then.
+under "Residual leaks accepted" below. Open issues: #2/#3/#4 closed as
+probe false positives; #1/#6 critic failure notifications handled;
+#5 is the auto-managed gh-aw Detection Runs tracker (do not close manually).
+The only deferred secrets item is the AGENTIC_GH_TOKEN /
+AGENTIC_HELDOUT_TARBALL_B64 pair — it only matters if branch protection is
+ever enabled (the workflows already fall back to GITHUB_TOKEN), so it stays
+out of the loop until then.
 
 ## Research backlog — closed (evidence in HISTORY.md)
 - [x] PTY revshell command history (C40): loader env verified
@@ -177,7 +182,7 @@ test, not deleting the gate.
 
 ## Residual leaks accepted
 
-Fresh audit residuals (2026-12-27; production kernel code unchanged since matrix 52006220835 @ f59923a; post-f59923a changes are test/ratchet/uninstall fixes verified by push battery 52082578016 and full-suite coverage 52085415169 + 3.10 rerun 52090110106 @ a2ddacf):
+Fresh audit residuals (2026-12-27; post-f59923a kernel changes are the clear_taint_dmesg tracefs read-filter fix, verified by push battery 52104942880, full-suite 52108430618 (7 cells) + 6.12 rerun 52115736552, and LKRG 52104942859 @ 6fbe547; earlier test/ratchet/uninstall fixes verified by 52082578016 and 52085415169 + 52090110106 @ a2ddacf):
 - `audit.c` hidden-socket inode tracking is append-only and capped at
   `MAX_HIDDEN_INODES=256` (`modules/audit.c:20`); `scan_hidden_process_sockets()`
   snapshots at most 512 child PIDs (`AUDIT_SCAN_CHILD_MAX`) even though
@@ -278,24 +283,23 @@ exec/unlink existence oracle; fd/handle aliases; SELinux fake-enforce breadth (c
 
 - Timing/side-channel surface: no executable red-vs-blue anchor; backlog
   only (`research/attack_surface.md`).
-- Tracefs/BPF visibility: no battery/catalog anchor for
-  `dynamic_debug/control`, `enabled_functions`, `set_ftrace_filter`
-  (`kprobe_events`/AFF are covered by C31/C31b/C14; the proposed agentic
-  probe covers only a subset and is not a fast CI gate).
 - Raw NETLINK_AUDIT suppression: CI guests install/start auditd and C24/e2e
   cover auditd records, but there is no raw netlink helper/probe.
-- Compat/ia32: raw int-0x80 sysprobe covers stat64/lstat64/fstat64/fstatat64/
-  fanotify/fsconfig/move_mount/write/n2h/obh/ioprio_set, but there is no
-  behavioral ia32 `openat2` probe.
 - Accepted-residual fixtures still missing: SELinux fake-enforce breadth (no
   SELinux CI cell), BLS/systemd-boot persist CI cell, >256 hidden socket
-  inodes / >512 children, `/proc/vmcore` kdump cell, and AIDE/tripwire/md5sum
-  comm-specific hash-substitution cases.
+  inodes / >512 children, and `/proc/vmcore` kdump cell.
 - Procedure enforcement: ENHANCEMENT_PROCEDURE §1.6 all-surface mapping and
   §1.3 red-vs-blue pairs are not statically enforced; push matrix defaults to
   `suite=battery` (e2e/update/c2 require `suite=all` dispatch or PR label
   `ci/armed-hosted`); LKRG is path-filtered with no PR trigger; the six-axis
   ship gate is advisory, not a CI blocker.
+- Closed since 2026-12-27: tracefs `dynamic_debug/control`,
+  `enabled_functions`, and `set_ftrace_filter` now have battery C31c anchors
+  and read filtering on both ftrace and kprobe tiers; ia32 `openat2` parity
+  is covered by C21-ia32; C50 covers sha256sum/aide/tripwire/md5sum comms;
+  issues #2/#3/#4 were probe false positives (closed with evidence);
+  #1/#6 were gh-aw critic failure notifications (failure-issue reporting
+  disabled, critic prompt budget tightened); #5 is auto-managed.
 - Historical notes in `test/matrix/RESULTS.md` (v8.5 open vectors / v8.6
   limitations) and repeated research notes in `research/attack_surface.md`
   are superseded by this list and the reconciliation note there.

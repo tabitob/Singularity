@@ -228,15 +228,17 @@ Claims become findings only after deterministic Oracle verification on clean vs 
 - **Compat/ia32:** raw int-0x80 sysprobe covers stat64/lstat64/fstat64/
   fstatat64/fanotify_mark/fsconfig/move_mount/write/name_to_handle_at/
   open_by_handle_at/ioprio_set via battery C6b/C6c-ia32/C15/C20-ia32/
-  C23-ia32/C42. The earlier "no 32-bit libc/busybox" notes apply only to
-  libc-based probes; behavioral ia32 `openat2` parity remains an open gap.
+  C23-ia32/C42; ia32 `openat2` read-only parity is now covered by C21-ia32
+  (`sysprobe openat2_32`). The earlier "no 32-bit libc/busybox" notes apply
+  only to libc-based probes.
 - **Audit:** CI guests install/start auditd (`ci/guest-run.sh`); C24 and
   e2e kmod_load assert auditd records. Raw NETLINK_AUDIT suppression still
   has no helper/probe (open gap).
 - **Tracing/BPF:** `kprobe_events`/AFF are covered by C31/C31b/C14;
   `dynamic_debug/control`, `enabled_functions`, and `set_ftrace_filter`
-  have no battery/catalog anchor (open gap; the proposed agentic probe
-  covers only a subset and is not a fast CI gate).
+  are covered by C31c and read-filtered on both ftrace and kprobe tiers
+  (6fbe547). Proposed tracing/BTF probes now build markers without
+  command-substitution pipes and check the runtime module name.
 - **Timing/side-channels:** backlog only; no executable anchor (open gap).
 - **LKRG:** separate 6.1 gate (`test/lkrg_bypass_test.sh` +
   `.github/workflows/lkrg-hosted.yml`), not a matrix cell.
