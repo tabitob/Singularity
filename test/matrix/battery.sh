@@ -3990,15 +3990,15 @@ _c31c_dbg=$(printf '%s\n' "$_c31c_out" | awk '$1=="dynamic_debug"{print $2" "$3}
 _c31c_ef=$(printf '%s\n' "$_c31c_out" | awk '$1=="enabled_functions"{print $2" "$3}')
 _c31c_sf=$(printf '%s\n' "$_c31c_out" | awk '$1=="set_ftrace_filter"{print $2" "$3}')
 case "$_c31c_dbg" in
-    *hits=0*) ok "dynamic_debug/control: no module/hook symbols ($_c31c_dbg)" ;;
-    *hits=*) bad "dynamic_debug/control: module/hook symbols LEAK ($_c31c_dbg)" ;;
-    *) bad "dynamic_debug/control: unreadable ($_c31c_dbg)" ;;
+    *lines=[1-9]*hits=0*) ok "dynamic_debug/control: no module/hook symbols ($_c31c_dbg)" ;;
+    *lines=[1-9]*hits=*) bad "dynamic_debug/control: module/hook symbols LEAK ($_c31c_dbg)" ;;
+    *) bad "dynamic_debug/control: unreadable/empty ($_c31c_dbg)" ;;
 esac
 _c31c_maj=$(uname -r | cut -d. -f1); _c31c_min=$(uname -r | cut -d. -f2 | cut -d- -f1)
 case "$_c31c_ef" in
     *hits=0*) ok "enabled_functions: no module/hook symbols ($_c31c_ef)" ;;
     *hits=*) bad "enabled_functions: module/hook symbols LEAK ($_c31c_ef)" ;;
-    missing)
+    missing*)
         if [ "$_c31c_maj" -lt 4 ] || { [ "$_c31c_maj" -eq 4 ] && [ "$_c31c_min" -lt 16 ]; }; then
             ok "enabled_functions absent on kernel <4.16 by design"
         else
@@ -4007,8 +4007,8 @@ case "$_c31c_ef" in
     *) bad "enabled_functions: unreadable ($_c31c_ef)" ;;
 esac
 case "$_c31c_sf" in
-    *hits=0*lines=[1-9]*) ok "set_ftrace_filter: no module/hook symbols ($_c31c_sf)" ;;
-    *hits=*) bad "set_ftrace_filter: module/hook symbols LEAK ($_c31c_sf)" ;;
+    *lines=[1-9]*hits=0*) ok "set_ftrace_filter: no module/hook symbols ($_c31c_sf)" ;;
+    *lines=[1-9]*hits=*) bad "set_ftrace_filter: module/hook symbols LEAK ($_c31c_sf)" ;;
     *) bad "set_ftrace_filter: missing/empty/unreadable ($_c31c_sf)" ;;
 esac
 

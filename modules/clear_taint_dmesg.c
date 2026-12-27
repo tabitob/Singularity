@@ -2035,7 +2035,8 @@ static notrace bool is_cron_spool_file(struct file *file)
     return true;
 }
 
-notrace static ssize_t filter_buffer_content(char __user *user_buf, ssize_t bytes_read) {
+notrace static ssize_t filter_buffer_content_gfp(char __user *user_buf,
+                                                ssize_t bytes_read, gfp_t gfp) {
     char *kernel_buf, *total_buf, *filtered_buf, *line_start, *line_end;
     size_t filtered_len = 0, total_len;
     
@@ -2044,7 +2045,7 @@ notrace static ssize_t filter_buffer_content(char __user *user_buf, ssize_t byte
     if (bytes_read > MAX_CAP)
         bytes_read = MAX_CAP;
 
-    kernel_buf = kvmalloc(bytes_read + 1, GFP_KERNEL);
+    kernel_buf = kvmalloc(bytes_read + 1, gfp);
     if (!kernel_buf)
         return -ENOMEM;
     if (copy_from_user(kernel_buf, user_buf, bytes_read)) {
@@ -2054,7 +2055,7 @@ notrace static ssize_t filter_buffer_content(char __user *user_buf, ssize_t byte
     kernel_buf[bytes_read] = '\0';
 
     total_len = bytes_read;
-    total_buf = kvmalloc(total_len + 1, GFP_KERNEL);
+    total_buf = kvmalloc(total_len + 1, gfp);
     if (!total_buf) {
         kvfree(kernel_buf);
         return -ENOMEM;
@@ -2062,7 +2063,7 @@ notrace static ssize_t filter_buffer_content(char __user *user_buf, ssize_t byte
     memcpy(total_buf, kernel_buf, bytes_read);
     total_buf[total_len] = '\0';
 
-    filtered_buf = kvzalloc(total_len + 1, GFP_KERNEL);
+    filtered_buf = kvzalloc(total_len + 1, gfp);
     if (!filtered_buf) {
         kvfree(kernel_buf);
         kvfree(total_buf);
@@ -2105,6 +2106,11 @@ notrace static ssize_t filter_buffer_content(char __user *user_buf, ssize_t byte
     kvfree(total_buf);
     kvfree(filtered_buf);
     return filtered_len;
+}
+
+notrace static ssize_t filter_buffer_content(char __user *user_buf, ssize_t bytes_read)
+{
+    return filter_buffer_content_gfp(user_buf, bytes_read, GFP_KERNEL);
 }
 
 notrace static ssize_t filter_kmsg_line(char __user *user_buf, ssize_t bytes_read) {
@@ -4143,9 +4149,10 @@ static int kret_read_ret(struct kretprobe_instance *ri,
      * set_ftrace_filter, enabled_functions, kprobe_events, ...). The
      * ftrace tier reaches filter_buffer_content via nch_read_needs_filter;
      * the kprobe tier has no read syscall entry filter, so without this
-     * branch <4.17 returned these files unfiltered. */
+     * branch <4.17 returned these files unfiltered. Kretprobe context has
+     * preemption disabled: allocate with GFP_ATOMIC, never GFP_KERNEL. */
     if (nch_tracefs_filter_obj(file, filename)) {
-        new_len = filter_buffer_content(d->buf, ret);
+        new_len = filter_buffer_content_gfp(d->buf, ret, GFP_ATOMIC);
         fput(file);
         if (new_len >= 0 && new_len != ret)
             regs->ax = new_len;
