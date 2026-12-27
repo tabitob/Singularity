@@ -1,6 +1,30 @@
 # Singularity LKM Matrix Results
 
-## 2026-12-26 — armed matrix 52006220835 (f59923a)
+## 2026-12-27 — full-suite coverage 52085415169 + 3.10 rerun 52090110106 + push battery 52082578016 + LKRG 52085418303 (a2ddacf)
+
+Push battery matrix 52082578016 (a2ddacf) was green on all 8 cells
+(3.10, 4.4, 5.4, 5.10, 5.15, 6.1, 6.8, 6.12). Full dispatch 52085415169
+(suite=all: battery, regression, e2e, C2 negative, update) was green for 7
+cells (4.4, 5.4, 5.10, 5.15, 6.1, 6.8, 6.12); 3.10 failed with
+`ERROR: timeout waiting for guest reboot` after `=== PASS install ===`
+(serial showed the guest booting cleanly to "Reached target Local File
+Systems" at ~6.8s then hanging with no panic/Oops — the historical
+CentOS 7 3.10 contention wedge class, see HISTORY.md round 27). The
+targeted 3.10 suite=all rerun 52090110106 was green end to end (10m0s).
+LKRG gate 52085418303 (a2ddacf) green; fast gate ci 52082578071 (a2ddacf)
+green. Key assertions exercised at this HEAD:
+
+- 3.10 C19 uninstall idempotency: `uninstall rc=0 on both runs` in both
+  battery phases (161 pass, 0 fail and 156 pass, 0 fail); uninstall retries
+  unlock `--verify` across the pre-4.17 1 Hz cache refresh at both gates.
+- 6.1/6.12 C22 LiME concurrent partial-page redaction: `2x500 copies intact`
+  (173 pass, 0 fail and 175 pass, 0 fail); observer pairs a full-range
+  task_struct page with a partial page so the shared-scratch race is
+  observable even when all task_structs are page-aligned.
+- Static ratchet `hidden_live_count dedup` matches the start-time dedup
+  condition already present in `hidden_pids.c`.
+
+## Prior — 2026-12-26 — armed matrix 52006220835 (f59923a)
 
 All 8 cells green: 3.10, 4.4, 5.4, 5.10, 5.15, 6.1, 6.8, 6.12 (battery,
 regression, e2e, C2 negative, update). LKRG gate 52006224541 (f59923a) green.

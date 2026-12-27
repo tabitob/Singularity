@@ -2,7 +2,7 @@
 
 Legenda bukti: **B** = sel battery (`test/matrix/battery.sh`), **P** = `test/matrix/6.8/feature-proofs-*.log`, **C** = `feature-coverage-*.log`, **H** = probe manual (dicatat di `HISTORY.md`).
 
-Run terakhir: 8-cell armed matrix **52006220835** (commit f59923a) hijau untuk semua sel 3.10, 4.4, 5.4, 5.10, 5.15, 6.1, 6.8, 6.12; LKRG gate **52006224541** (f59923a) hijau. Rincian di `test/matrix/RESULTS.md` dan `TODO.md`.
+Run terakhir: full-suite coverage commit **a2ddacf** hijau untuk semua sel 3.10–6.12 — matrix **52085415169** (suite=all) hijau untuk 7 sel (4.4, 5.4, 5.10, 5.15, 6.1, 6.8, 6.12), 3.10 hit guest boot-timeout lalu lolos rerun targeted **52090110106** (suite=all); push battery matrix **52082578016** (a2ddacf) 8/8 hijau; LKRG gate **52085418303** (a2ddacf) hijau; fast gate ci **52082578071** (a2ddacf) hijau. Rincian di `test/matrix/RESULTS.md` dan `TODO.md`.
 
 ## 1. Proven — fitur bekerja, ada bukti armed-VM
 
@@ -11,10 +11,10 @@ Run terakhir: 8-cell armed matrix **52006220835** (commit f59923a) hijau untuk s
 | Modul tidak muncul di `/proc/modules` / `lsmod` | hide_module.c | B C3 | digerbang kontrol probe-hidden + control-visible |
 | Modul tidak muncul di `/sys/module` | hide_module.c | B C4 | |
 | Simbol modul tidak ada di `/proc/kallsyms` (read **dan** pread) | clear_taint_dmesg.c | B C5 | dua jalur baca diuji terpisah |
-| Banner/nama modul tidak ada di dmesg | clear_taint_dmesg.c | B `no module banners in dmesg` | sel C5b (kcore/vmallocinfo) skip: image tanpa CONFIG_PROC_KCORE |
+| Banner/nama modul tidak ada di dmesg | clear_taint_dmesg.c | B `no module banners in dmesg` | sel C5b mengassert shape kernel (`no /proc/kcore`) saat CONFIG_PROC_KCORE=n, bukan skip |
 | File/dir berpola tersembunyi dari readdir & getdents(78) | hiding_directory.c | B C6, C6b | kontrol plain tetap terlihat |
 | Path tersembunyi → ENOENT di `stat` | hiding_stat.c | B C7 | kontrol tetap OK |
-| 21 syscall path-oracle ditolak (`link/statfs/chmod/xattr/rmdir/chroot/inotify_add_watch/fanotify_mark/symlink/mount/open_tree/move_mount/name_to_handle_at/...`) | open.c + hiding_stat.c | B C6c | errno persis; probe ia32 ikut |
+| 26 syscall path-oracle ditolak (`link/statfs/chmod/xattr/rmdir/chroot/inotify_add_watch/fanotify_mark/symlink/mount/open_tree/move_mount/name_to_handle_at/...`) | open.c + hiding_stat.c | B C6c | errno persis; probe ia32 ikut |
 | Taint dikembalikan 12288 → 0 setelah insmod | reset_tainted.c | P r40 + B C11 | diukur pada boot yang sama |
 | `pread64` `/proc/sys/kernel/tainted` juga menyajikan 0 | clear_taint_dmesg.c | **fix r45** | bug nyata: dulu pread bocor nilai asli |
 | Taint tetap 0 setelah fase akhir | reset_tainted.c | B C18 | |
@@ -57,7 +57,7 @@ Run terakhir: 8-cell armed matrix **52006220835** (commit f59923a) hijau untuk s
 | Tracepoint `sched_fork` → `is_child_pid()` | trace.c | **P r46** | A/B: anak parent normal tercatat audit (+1), anak parent hidden tidak (+0) |
 | `fanotify_mark` pada path tersembunyi | open.c | **P r46** | `rc=-1 errno=2` (ENOENT), fd dari `fanotify_init` valid |
 | Loader portability (r52 fix) | Makefile (`_LOADER_STATIC`) | **P r52** | Loader (embedded, exec'd from memfd on trigger) was dynamic unless the BUILD host kernel <6; building on glibc 2.36 for a glibc 2.31 target -> GLIBC_2.34 miss -> C8 shell dead. Loader is now ALWAYS `-static`. Full battery: 6.8 41/0, 6.12 39/0, 5.4 38/0, C8 green on all three |
-| Multi-kernel armed (r51 fix) | ftrace_helper.c, clear_taint_dmesg.c | **P r51** | 5.4 + 6.12 + 6.8 fully armed (kcore ENOENT, modules 0, sysfs absent, taint 0, inode delta 0, 0 oops). 5.4 fixed by three real bugs: strict->optional install, ia32 name alias rewrite (__ia32_sys_ia32_X -> __ia32_sys_X), and a per-address duplicate-site registry (128->1024). 4.4 build ok but not armed: <4.17 kprobe backend incomplete (P6), left open |
+| Multi-kernel armed (r51 fix) | ftrace_helper.c, clear_taint_dmesg.c | **B 8-cell + P r51** | 8 sel 3.10–6.12 fully armed (kcore ENOENT, modules 0, sysfs absent, taint 0, inode delta 0, 0 oops); 3.10/4.4 memakai kprobe backend. 5.4 fixed by strict->optional install, ia32 name alias rewrite, per-address duplicate-site registry (128->1024); r51 text retained for history |
 | Inode accounting vs `df -i` / `statvfs` (r48 fix) | modules/hidden_inodes.c, open.c | **P r48** | Counter hidden inode per-superblock (xarray key `s_dev`, `xa_mk_value`); `user_statfs`/`fd_statfs` hook menaikkan `f_ffree` setara jumlah hidden inode di sb itu. Tanpa modul: create 6 nama hidden pada ext4 `/root` → delta `f_files-f_ffree` +6. Armed: create 6 → delta **0**, unlink 6 → delta **0**, `f_files` tak berubah. `/proc` dan tmpfs (sb lain) tak tersentuh; `/dev/shm` create tetap delta 0. xarray awal sempat `WARN xarray.c:1543` (integer mentah dianggap internal entry) — diperbaiki dengan `xa_mk_value` |
 | Tracepoint `inet_sock_set_state` → `sk_mark` (r47 fix) | modules/trace.c | **P r47** | Signature di 6.8 `TP_PROTO(const struct sock *sk, oldstate, newstate)` hanya 3 argumen; handler lama 10-arg membuat `family` terbaca dari register sampah → handler selalu bail. Setelah fix (baca `inet_daddr`/`inet_dport` langsung dari `struct sock`): SO_MARK = `0xDEADB00F` pada socket terhubung, `ss -ltn` menyembunyikan port 8443 |
 | `unix_diag` / `/proc/net/unix` (r47 fix) | hiding_tcp.c | **P r47** | `unix_seq_show` memang ftrace-able (di-block karena modul sendiri filternya di `available_filter_functions`) dan `/proc/net/unix` menyembunyikan socket pattern-name. `ss -x` dulu gagal karena slot inode kosong; ditambah `unix_diag_name_hidden()` yang cocokkan attr `UNIX_DIAG_NAME` di jalur `filter_sock_diag_messages` dan `nch_filter_diag_skb`: 3 listener (kontrol + 2 pola) → control terlihat, 2 pattern-hidden; `ss -xl` dan `ss -xal` sama |
@@ -74,17 +74,19 @@ Run terakhir: 8-cell armed matrix **52006220835** (commit f59923a) hijau untuk s
 |---|---|---|---|
 | SysRq-M / SysRq-W per-task section | sysrq_hook.c | tidak berlaku | kernel ini tak punya section per-task di M/W; hanya SysRq-T punya, dan itu terbukti |
 
-## 3. Belum teruji langsung — alasan konkret, bukan klaim
+## 3. Belum teruji langsung / residual — alasan konkret, bukan klaim
 
 | Fitur | Modul | Kenapa belum |
 |---|---|---|
+| Timing/side-channel; tracefs `dynamic_debug/control`, `enabled_functions`, `set_ftrace_filter`; raw NETLINK_AUDIT; ia32 `openat2` behavioral parity | lihat `TODO.md` "Audit gaps still open" | Belum ada anchor eksekusi red-vs-blue; sebagian backlog di `research/attack_surface.md` |
+| Accepted residuals: inode/child caps, UDP/RAW sockstat counters, SELinux/BLS cells, `/proc/vmcore` kdump, read initrd langsung, raw physical RAM, unzeroed unload, offline forensics, dll. | lihat `TODO.md` "Residual leaks accepted" | Accepted residual/structural limit — bukan klaim closure |
 
 ## Ringkasan angka
 
 | Kategori | Jumlah |
 |---|---|
-| Fitur proven dengan bukti armed-VM | 50 |
+| Fitur proven dengan bukti armed-VM | tabel §1 (multi-assertion per fitur) |
 | Teruji tapi terhalang environment lab | 1 |
-| Belum teruji langsung (alasan jelas) | 0 |
-| Sel battery | C1–C52 (multi-assertion per sel) |
-| Run armed | 8-cell matrix 52006220835: semua sel 3.10–6.12 hijau |
+| Belum teruji langsung / residual | lihat tabel §3 dan `TODO.md` "Residual leaks accepted" / "Audit gaps still open" |
+| Sel battery | C1–C51 + C52 regression (multi-assertion per sel) |
+| Run armed | full-suite 52085415169 (7 sel) + 3.10 rerun 52090110106; push battery 52082578016 8/8: semua sel 3.10–6.12 hijau |
