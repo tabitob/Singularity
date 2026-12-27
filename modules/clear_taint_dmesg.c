@@ -4139,6 +4139,18 @@ static int kret_read_ret(struct kretprobe_instance *ri,
         }
         return 0;
     }
+    /* Generic tracefs/debugfs line filter (dynamic_debug/control,
+     * set_ftrace_filter, enabled_functions, kprobe_events, ...). The
+     * ftrace tier reaches filter_buffer_content via nch_read_needs_filter;
+     * the kprobe tier has no read syscall entry filter, so without this
+     * branch <4.17 returned these files unfiltered. */
+    if (nch_tracefs_filter_obj(file, filename)) {
+        new_len = filter_buffer_content(d->buf, ret);
+        fput(file);
+        if (new_len >= 0 && new_len != ret)
+            regs->ax = new_len;
+        return 0;
+    }
     fput(file);
     return 0;
 }
