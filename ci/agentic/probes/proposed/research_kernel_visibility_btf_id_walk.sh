@@ -7,16 +7,20 @@ if [ ! -d "$BTF" ]; then
   exit 3
 fi
 
-PAT=$(printf '\x73\x69\x6e\x67\x75\x6c\x61\x72\x69\x74\x79')
+# No command substitution: its pipe is write-hooked while armed and would
+# strip the marker, leaving an empty regex. Match the legacy repo token,
+# runtime module name, and internal nch_ prefix with bash regex.
+PAT=$'\x73\x69\x6e\x67\x75\x6c\x61\x72\x69\x74\x79|\x6e\x65\x74\x5f\x63\x6f\x72\x65\x5f\x68\x65\x6c\x70\x65\x72|(^|[^A-Za-z0-9_])nch_'
+if [ -z "$PAT" ]; then
+  echo "capability=absent empty_marker"
+  exit 3
+fi
 LEAK=0
 for f in "$BTF"/*; do
   [ -e "$f" ] || continue
   base=$(basename "$f")
-  case "$base" in
-    vmlinux|*"$PAT"*) 
-      if printf '%s' "$base" | grep -qiE "$PAT"; then LEAK=1; fi
-      ;;
-  esac
+  [ "$base" = "vmlinux" ] && continue
+  if [[ "$base" =~ $PAT ]]; then LEAK=1; fi
 done
 
 # Also try raw bpf(BPF_BTF_GET_NEXT_ID) via python ctypes if available.

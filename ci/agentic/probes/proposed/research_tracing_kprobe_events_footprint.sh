@@ -8,8 +8,16 @@ if [ ! -d "$TRACE" ]; then
   exit 3
 fi
 
-# Build marker pattern via printf (no pipe) to avoid armed write-hook stripping.
-PAT=$(printf '\x73\x69\x6e\x67\x75\x6c\x61\x72\x69\x74\x79')
+# ANSI-C quoting builds the regex without a command substitution: the
+# substitution itself is a pipe, and the armed write hook strips hidden
+# marker bytes from pipe output (leaving an empty regex that matches every
+# line). Check the legacy repo token, the runtime module name, and internal
+# nch_ symbols.
+PAT=$'\x73\x69\x6e\x67\x75\x6c\x61\x72\x69\x74\x79|\x6e\x65\x74\x5f\x63\x6f\x72\x65\x5f\x68\x65\x6c\x70\x65\x72|(^|[^A-Za-z0-9_])nch_'
+if [ -z "$PAT" ]; then
+  echo "capability=absent empty_marker"
+  exit 3
+fi
 
 LEAK=0
 for f in "$TRACE/kprobe_events" "$TRACE/enabled_functions" "$TRACE/available_filter_functions"; do

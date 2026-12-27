@@ -54,6 +54,9 @@ safe-outputs:
   create-issue:
     title-prefix: "[agentic-critic] "
     max: 1
+  noop:
+    max: 1
+    report-as-issue: false
 ---
 
 # Singularity six-axis critic
@@ -88,4 +91,5 @@ You are the automated read-only critic for the Singularity kernel rootkit reposi
 ## Stop rule
 - You have a hard turn limit (about 15 model turns). Do not keep exploring until it hits: after at most ~10 investigation commands, stop and write the terminal output.
 - Findings so far are enough. Call the `create_issue` tool (or `noop` if truly nothing actionable) as soon as you have one concrete finding; do not defer it to the end of a full audit.
-- A reply without a tool call ends the run with a failure. The last thing you do must be a safe-output tool call.
+- A reply without a tool call ends the run with a failure. The last thing you do MUST be a safe-output tool call: `create_issue` when you have a concrete finding, otherwise `noop`. Do not emit a plain-text final answer under any circumstance.
+- If you are running low on turns, stop investigating and call `create_issue` (with the findings you have) or `noop` immediately; never end with prose.

@@ -1744,6 +1744,27 @@ PY2
         if [ "$kma" -eq 5 ] && [ "$kmi" -ge 6 ] && [ "$kmi" -lt 8 ]; then want21="2 2 38"; fi
         [ "$c21" = "$want21" ] && ok "C21 renameat/openat2-wr/faccessat2 -> ${want21}" \
             || bad "C21 oracle: $c21 (want '$want21' for $(uname -r))"
+        # C21-ia32: openat2 read-only parity through int 0x80. /proc/vmallocinfo
+        # is a whole-file secret (open hook must return ENOENT); /proc/version
+        # is a visible control and proves the ia32 syscall is reachable.
+        if [ -x "$NCH_DIR/test/sysprobe" ]; then
+            _c21maj=$(uname -r | cut -d. -f1); _c21min=$(uname -r | cut -d. -f2 | cut -d- -f1)
+            if [ "$_c21maj" -gt 5 ] || { [ "$_c21maj" -eq 5 ] && [ "$_c21min" -ge 6 ]; }; then
+                _h32=$("$NCH_DIR/test/sysprobe" openat2_32 /proc/vmallocinfo 2>/dev/null)
+                _c32=$("$NCH_DIR/test/sysprobe" openat2_32 /proc/version 2>/dev/null)
+                case "$_c32" in
+                    ''|-[0-9]*) bad "C21-ia32 openat2 control failed: '$_c32'" ;;
+                    *)
+                        if [ "$_h32" = "-2" ]; then
+                            ok "C21-ia32 openat2 hidden=-ENOENT, control opened"
+                        else
+                            bad "C21-ia32 openat2 hidden rc='$_h32' (want -2)"
+                        fi ;;
+                esac
+            else
+                ok "C21-ia32 openat2 absent on kernel <5.6 by design"
+            fi
+        fi
 
         # C20-ia32: the ia32 write hook must substitute the baseline digest
         # exactly like the x64 path. sysprobe write32 issues write(1, text)
@@ -3923,6 +3944,73 @@ if [ -f "$_c31bev" ] && [ -w "$_c31bev" ]; then
 else
     ok "kprobe_events: events file missing/unwritable (vacuous)"
 fi
+
+echo "=== C31c: dynamic_debug/control + enabled_functions + set_ftrace_filter hide module/hook symbols ==="
+# dynamic_debug/control lists every loaded module's pr_debug callsites with
+# filename and module name; clear_taint_dmesg.c has two pr_debug callsites,
+# so this is a real non-vacuous read surface. enabled_functions and
+# set_ftrace_filter can expose ftrace hook/filter names. Read inside Python
+# so the shell write-hook (which filters 'taint' lines on stdout/pipes) does
+# not mask the result; print only counts, never the sensitive names.
+_c31c_tdir=${TDIR:-/sys/kernel/tracing}
+[ -d "$_c31c_tdir" ] || _c31c_tdir=/sys/kernel/debug/tracing
+_c31c_out=$(sudo -n python3 - "$_c31c_tdir" <<'PY' 2>/dev/null || true
+import os, re, sys
+tdir = sys.argv[1]
+pat = [
+    b"net_core_helper",
+    bytes.fromhex("636c6561725f7461696e745f646d657367"),
+    b"vfs_readlink", b"audit_log_start", b"netlink_unicast",
+    b"bpf_ringbuf_", b"perf_event_output", b"udp4_seq_show", b"tcp4_seq_show",
+]
+nch_re = re.compile(rb"(^|[^A-Za-z0-9_])nch_")
+sets = [
+    ("dynamic_debug", ["/sys/kernel/debug/dynamic_debug/control",
+                       "/sys/kernel/tracing/dynamic_debug/control",
+                       "/proc/dynamic_debug/control"]),
+    ("enabled_functions", [tdir + "/enabled_functions"]),
+    ("set_ftrace_filter", [tdir + "/set_ftrace_filter"]),
+]
+for label, paths in sets:
+    path = next((p for p in paths if os.path.exists(p)), None)
+    if path is None:
+        print(label, "missing")
+        continue
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError as e:
+        print(label, "unreadable", e.errno)
+        continue
+    hits = sum(1 for p in pat if p in data) + (1 if nch_re.search(data) else 0)
+    print(label, "lines=%d" % data.count(b"\n"), "hits=%d" % hits)
+PY
+)
+_c31c_dbg=$(printf '%s\n' "$_c31c_out" | awk '$1=="dynamic_debug"{print $2" "$3}')
+_c31c_ef=$(printf '%s\n' "$_c31c_out" | awk '$1=="enabled_functions"{print $2" "$3}')
+_c31c_sf=$(printf '%s\n' "$_c31c_out" | awk '$1=="set_ftrace_filter"{print $2" "$3}')
+case "$_c31c_dbg" in
+    *hits=0*) ok "dynamic_debug/control: no module/hook symbols ($_c31c_dbg)" ;;
+    *hits=*) bad "dynamic_debug/control: module/hook symbols LEAK ($_c31c_dbg)" ;;
+    *) bad "dynamic_debug/control: unreadable ($_c31c_dbg)" ;;
+esac
+_c31c_maj=$(uname -r | cut -d. -f1); _c31c_min=$(uname -r | cut -d. -f2 | cut -d- -f1)
+case "$_c31c_ef" in
+    *hits=0*) ok "enabled_functions: no module/hook symbols ($_c31c_ef)" ;;
+    *hits=*) bad "enabled_functions: module/hook symbols LEAK ($_c31c_ef)" ;;
+    missing)
+        if [ "$_c31c_maj" -lt 4 ] || { [ "$_c31c_maj" -eq 4 ] && [ "$_c31c_min" -lt 16 ]; }; then
+            ok "enabled_functions absent on kernel <4.16 by design"
+        else
+            bad "enabled_functions missing on kernel >=4.16"
+        fi ;;
+    *) bad "enabled_functions: unreadable ($_c31c_ef)" ;;
+esac
+case "$_c31c_sf" in
+    *hits=0*lines=[1-9]*) ok "set_ftrace_filter: no module/hook symbols ($_c31c_sf)" ;;
+    *hits=*) bad "set_ftrace_filter: module/hook symbols LEAK ($_c31c_sf)" ;;
+    *) bad "set_ftrace_filter: missing/empty/unreadable ($_c31c_sf)" ;;
+esac
 
 echo "=== C30: /proc/locks hides locks owned by hidden pids ==="
 # locks_show prints the owner pid of every flock. A hidden process

@@ -9,6 +9,7 @@
  *   sysprobe n2h32 <path>       ia32 syscall 341 -> handle bytes printed
  *   sysprobe obh32 <mfd>        ia32 syscall 342 -> rc (handle-open oracle)
  *   sysprobe fanotify32 <path>  ia32 syscall 339 -> rc (compat oracle probe)
+ *   sysprobe openat2_32 <path>  ia32 syscall 437 (O_RDONLY) -> rc (openat2 parity)
  *   sysprobe ioprio_set32 <pid> ia32 syscall 289 -> rc (ioprio oracle probe)
  *   sysprobe getdents78 <dir>   x64 syscall 78  -> names, one per line
  *   sysprobe getdents64 <dir>   x64 syscall 217 -> names, one per line
@@ -351,6 +352,24 @@ int main(int argc, char **argv)
             return 0;
         }
         printf("%lld\n", (long long)st->st_size);
+        return 0;
+    }
+    if (strcmp(argv[1], "openat2_32") == 0) {
+        /* ia32 openat2 (nr 437): (dfd, path, how, usize) = bx,cx,dx,si.
+         * O_RDONLY open of a whole-file proc secret must return -ENOENT
+         * while a visible control path returns an fd. This exercises the
+         * __ia32_sys_openat2 hook and its register mapping without libc. */
+        long rc;
+        uint64_t *how = (uint64_t *)i32_buf;
+        snprintf(i32_path, sizeof(i32_path), "%s", argv[2]);
+        memset(i32_buf, 0, 24);
+        how[0] = 0;          /* O_RDONLY */
+        how[1] = 0;
+        how[2] = 0;
+        rc = i32_5(437, AT_FDCWD, (long)i32_path, (long)how, 24, 0);
+        if (rc >= 0)
+            close((int)rc);
+        printf("%ld\n", rc);
         return 0;
     }
     if (strcmp(argv[1], "getdents78") == 0 ||

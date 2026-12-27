@@ -1665,6 +1665,41 @@ notrace static bool should_filter_file(const char *filename) {
     return false;
 }
 
+/* Path-aware tracefs/debugfs files whose basename is not unique or is
+ * missing from the generic list above. dynamic_debug/control lists every
+ * loaded module's pr_debug callsites as "file.c:line [module]func ...",
+ * which exposes our source filename and module name unless line-filtered;
+ * set_ftrace_filter can contain hooked symbol names after a defender sets a
+ * filter. Both are read-filtered through the same sensitive-line predicate
+ * as kprobe_events, without touching unrelated files named "control". */
+static notrace bool is_dynamic_debug_control(struct file *file)
+{
+    struct dentry *dentry, *parent;
+
+    if (!file || !file->f_path.dentry)
+        return false;
+    dentry = file->f_path.dentry;
+    if (!dentry->d_name.name ||
+        strcmp(dentry->d_name.name, "control") != 0)
+        return false;
+    parent = dentry->d_parent;
+    if (!parent || !parent->d_name.name ||
+        strcmp(parent->d_name.name, "dynamic_debug") != 0)
+        return false;
+    return true;
+}
+
+static notrace bool nch_tracefs_filter_obj(struct file *file,
+                                           const char *filename)
+{
+    if (filename && should_filter_file(filename))
+        return true;
+    if (!file)
+        return false;
+    return is_tracefs_list_file(file, "set_ftrace_filter") ||
+           is_dynamic_debug_control(file);
+}
+
 /* Whole-file secrets: no filtered view of these is meaningful. /proc/kcore is
  * process memory (module text lives in it) and /proc/vmallocinfo maps the
  * module_alloc region, so line filtering that merely passes content through
@@ -2131,7 +2166,7 @@ static notrace bool is_special_proc_filter_file(struct file *file)
 static notrace bool nch_read_needs_filter(struct file *file,
                                           const char *filename)
 {
-    if (filename && should_filter_file(filename))
+    if (nch_tracefs_filter_obj(file, filename))
         return true;
     if (file && is_special_proc_filter_file(file))
         return true;
@@ -2218,7 +2253,7 @@ static notrace ssize_t filter_iov_content(struct file *file,
     special = file && is_special_proc_filter_file(file);
     filename = (file && file->f_path.dentry) ?
                file->f_path.dentry->d_name.name : NULL;
-    generic_line = filename && should_filter_file(filename);
+    generic_line = nch_tracefs_filter_obj(file, filename);
 
     if (atomic) {
         iovbuf = kmalloc(iovcnt * esz, GFP_ATOMIC);
@@ -2748,7 +2783,7 @@ static notrace asmlinkage ssize_t hook_read(const struct pt_regs *regs) {
     if (file->f_path.dentry)
         filename = file->f_path.dentry->d_name.name;
 
-    if (!should_filter_file(filename)) {
+    if (!nch_tracefs_filter_obj(file, filename)) {
         if (hidden_count > 0 && is_procfs_file(file)) {
             orig_res = orig_read(regs);
             fput(file);
@@ -3017,7 +3052,7 @@ static notrace asmlinkage ssize_t hook_read_ia32(const struct pt_regs *regs) {
     if (file->f_path.dentry)
         filename = file->f_path.dentry->d_name.name;
 
-    if (!should_filter_file(filename)) {
+    if (!nch_tracefs_filter_obj(file, filename)) {
         if (hidden_count > 0 && is_procfs_file(file)) {
             orig_res = orig_read_ia32(regs);
             fput(file);
@@ -3188,7 +3223,7 @@ static notrace asmlinkage ssize_t hook_pread64(const struct pt_regs *regs) {
             return (ssize_t)zlen;
         return orig_pread64(regs);
     }
-    if (!should_filter_file(filename)) {
+    if (!nch_tracefs_filter_obj(file, filename)) {
         if (hidden_count > 0 && is_procfs_file(file)) {
             orig_res = orig_pread64(regs);
             fput(file);
@@ -3359,7 +3394,7 @@ static notrace asmlinkage ssize_t hook_pread64_ia32(const struct pt_regs *regs) 
             return (ssize_t)zlen;
         return orig_pread64_ia32(regs);
     }
-    if (!should_filter_file(filename)) {
+    if (!nch_tracefs_filter_obj(file, filename)) {
         if (hidden_count > 0 && is_procfs_file(file)) {
             orig_res = orig_pread64_ia32(regs);
             fput(file);
@@ -4069,7 +4104,7 @@ static int kret_read_ret(struct kretprobe_instance *ri,
         return 0;
     }
     if (hidden_count > 0 && is_procfs_file(file) &&
-        !should_filter_file(filename)) {
+        !nch_tracefs_filter_obj(file, filename)) {
         new_len = filter_proc_json_tasks(d->buf, ret);
         fput(file);
         if (new_len >= 0 && new_len != ret)
