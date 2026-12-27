@@ -36,8 +36,23 @@ if [ -z "${TRIGGER_SECRET:-}" ]; then
     done
     export TRIGGER_SECRET
 fi
-if [ -f "$UNP" ] && python3 "$UNP" --write >/dev/null 2>&1 && \
-   python3 "$UNP" --verify >/dev/null 2>&1; then
+# Kernels <4.17 read the unlock state from a 1 Hz cached refresh in the
+# filldir/stat kprobe path. A token written while that cache still says
+# locked is itself hidden from stat/open, so an immediate --verify can fail
+# on a second consecutive run even though the token is valid. Retry past
+# one refresh tick; the probe acceptance loop remains the fail-closed gate.
+_unlock_write_verify() {
+    [ -f "$UNP" ] || return 1
+    python3 "$UNP" --write >/dev/null 2>&1 || return 1
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        python3 "$UNP" --verify >/dev/null 2>&1 && return 0
+        sleep 0.5
+    done
+    return 1
+}
+_unlock_ready=0
+_unlock_write_verify && _unlock_ready=1
+if [ "$_unlock_ready" = "1" ]; then
     echo "[*] unlock token written"
     # Never leave a time-valid token behind on any abort path.
     trap 'python3 "$UNP" --remove >/dev/null 2>&1 || true' EXIT INT TERM
@@ -199,8 +214,7 @@ PY
 # are meaningless (they would read ENOENT for hidden-but-present paths), so
 # the run must not report success.
 scan_blind=1
-if [ -f "$UNP" ] && python3 "$UNP" --write >/dev/null 2>&1 && \
-   python3 "$UNP" --verify >/dev/null 2>&1; then
+if _unlock_write_verify; then
     rm -f /tmp/.cache_uninstall_probe 2>/dev/null || true
     # Same <4.17 1 Hz cache lag as the acceptance probe above: retry for
     # one refresh tick + margin before declaring the scan blind.

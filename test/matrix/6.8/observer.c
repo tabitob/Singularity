@@ -145,7 +145,7 @@ static void obs_lime_copy_page(char *dst, void *src)
 #endif
 }
 
-#define OBS_MAX_CAND 8
+#define OBS_MAX_CAND 16
 struct obs_cand {
     unsigned char *page;
     unsigned long off;
@@ -155,6 +155,7 @@ struct obs_cand {
 };
 static struct obs_cand obs_cands[OBS_MAX_CAND];
 static int obs_cand_nr;
+static unsigned char *obs_full_page;
 
 struct obs_conc_arg {
     void *src;
@@ -194,6 +195,7 @@ static void obs_lime_partial_check(char *vpage)
     int found = 0;
 
     obs_cand_nr = 0;
+    obs_full_page = NULL;
     rcu_read_lock();
     for_each_process(p) {
         if (strncmp(p->comm, ".cache_obsfix", 13) != 0)
@@ -231,8 +233,16 @@ static void obs_lime_partial_check(char *vpage)
                     break;
                 }
             }
-            if (!partial_nonzero)
+            if (!partial_nonzero) {
+                /* A task_struct page registered as a full range [0,PAGE_SIZE)
+                 * is redacted to all zeros. Keep one as a concurrency
+                 * partner: pairing it with a partial page makes a shared
+                 * scratch-page race observable even when every task_struct
+                 * is page-aligned (only the last page is partial). */
+                if (lo == 0 && hi == PAGE_SIZE && !obs_full_page)
+                    obs_full_page = direct;
                 continue;
+            }
             for (i = lo; i + 64 <= hi; i++) {
                 bool any = false, allz = true;
                 for (j = 0; j < 64; j++) {
@@ -261,6 +271,16 @@ static void obs_lime_partial_check(char *vpage)
             }
         }
         put_task_struct(t);
+    }
+    if (obs_full_page && obs_cand_nr < OBS_MAX_CAND) {
+        struct obs_cand *c = &obs_cands[obs_cand_nr];
+
+        c->page = obs_full_page;
+        c->off = 0;
+        c->lo = 0;
+        c->hi = PAGE_SIZE;
+        memset(c->copy, 0, PAGE_SIZE);
+        obs_cand_nr++;
     }
     pr_info("OBS: lime_partial found=%d off=%lu cands=%d\n",
             found, obs_part_off, obs_cand_nr);

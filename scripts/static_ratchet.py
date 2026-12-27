@@ -391,7 +391,8 @@ def main():
     check(
         "hidden_live_count dedup",
         "bool in_child = false;" in hp
-        and "if (nch_get_cpid(j) == hp)" in hp
+        and "if (nch_get_cpid(j) == hp &&" in hp
+        and "child_start_times[j] == hidden_start_times[i]" in hp
         and "int hp = nch_get_pid(i);" in hp
         and "if (!in_child)" in hp,
     )
