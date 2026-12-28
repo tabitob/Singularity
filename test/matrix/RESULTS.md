@@ -1,5 +1,39 @@
 # Singularity LKM Matrix Results
 
+## 2026-12-28 — Proxmox 6.12/4.4 test VM battery verification (working tree)
+
+Local QEMU is prohibited on the workstation; verification was run only on the
+Proxmox host against the existing test VMs. Logs:
+`test/matrix/logs/battery-6.12-proxmox-20261228.log` and
+`test/matrix/logs/battery-4.4-proxmox-20261228.log`.
+
+- **6.12 test VM (6.12.121+deb13-amd64, ftrace tier): 179 pass, 0 fail.** Command:
+  `cd /home/lab/tknew && sudo -n env TRIGGER_SECRET=<32-byte> NCH_DIR=/home/lab/tknew C2_PORT=8443 CANARY_PORT=19999 PROBE_MODE=clean bash test/matrix/battery.sh`.
+  C8/C24/C26/C36/C40/C41 all pass. `auditd` was absent from the base image;
+  installing auditd 4.0.2 (host-matching Debian 13 libs) let C24 exercise the
+  audit suppression contract and produce the green run.
+- **4.4 test VM (4.4.0-210-generic, kprobe tier): 167 pass, 1 fail.** The only
+  failure is `auditctl/python3 unavailable — audit suppression not exercised`
+  (C24 auditd not installed on the EOL Ubuntu image); C24's raw netlink leg
+  passed with suppression disabled by design for 4.1-4.16. C26 (loader
+  `[kworker/0:1]` row absent), C36 (UDP sock_diag view), C8/C40/C41 (trigger
+  retry + sudo liveness guard) all pass.
+- **Fixes verified by these runs:** loader self-hide at
+  `PR_SET_NAME "[kworker/0:1]"` (kprobe tier fallback, C26), battery trigger
+  retries across the 5 s `nch_last_trigger` cooldown, and `sudo -n kill -0`
+  listener liveness guards in C40/C41. The kprobe write-filter pipe copy-back
+  fix (`orig_count`) is included in the verified builds; no battery cell
+  directly asserts that path.
+- Battery provenance: final `test/matrix/battery.sh` sha256
+  `371721f7a5c98da4a2448cf2878de12c09510225e298866ca5d2b497b868a95e`
+  matched the copies on the 6.12 and 4.4 test VMs for the saved runs; logs contain no
+  `TRIGGER_SECRET` value.
+- **Not re-run on Proxmox:** 3.10 and 6.1 cells have no Proxmox VM/image (the
+  old 3.10 VM is gone; local QEMU is forbidden). Their final local runs before
+  these harness fixes were 3.10 battery-before 165 pass / 2 fail (C26, C36) and
+  6.1 armed 182 pass / 1 fail (C41); the fixes were verified on the shared
+  kprobe tier (4.4) and ftrace tier (6.12) above.
+
 ## 2026-12-27 — full-suite 52108430618 + 6.12 rerun 52115736552 + push battery 52104942880 + LKRG 52104942859 (6fbe547)
 
 Push battery 52104942880 was green on all 8 cells. Full dispatch 52108430618

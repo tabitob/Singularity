@@ -1641,6 +1641,7 @@ static notrace int nch_write_kp(struct pt_regs *regs)
     int fd = (int)regs->di;
     char __user *user_buf = (char __user *)regs->si;
     size_t count = (size_t)regs->dx;
+    size_t orig_count = count;
     struct file *file;
     bool is_pipe;
     bool is_fs_tool = false;
@@ -1759,7 +1760,7 @@ static notrace int nch_write_kp(struct pt_regs *regs)
                 filtered_len = count;
             }
 
-            if (filtered_len != (size_t)count ||
+            if (filtered_len != orig_count ||
                 (needs_marker && is_fs_tool && !is_pipe)) {
                 /* copy_to_user in INT3: pagefault_disable, fail-open */
                 long put;

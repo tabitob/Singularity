@@ -1,268 +1,137 @@
 # Attack Surface Map
 
-Living map of stealth surfaces audited by the agentic Red/Blue pipeline.
-Claims become findings only after deterministic Oracle verification on clean vs armed VMs.
+Canonical machine-readable map: `research/surface_map.json`.
+`scripts/surface_map.py` (run by `make audit` and the fast CI gate) fails if a
+surface lacks an executable red-vs-blue anchor, if a battery case / catalog
+probe / regression test / module is unmapped, or if this file drifts from the
+canonical ids. Status is one of:
+
+- **proven** — executable red-vs-blue anchors in the battery, catalog probes,
+  regression scripts, e2e/update or LKRG cell.
+- **lab_limited** — code/hook exists and has a control anchor, but the hosted
+  lab cannot exercise the full behavior (reason recorded in JSON).
+- **structural** — inherent limit of an in-kernel interception layer (reason
+  recorded in JSON); never claimed closed.
 
 ## Kernel visibility
-- `/proc/modules`, `/sys/module`, `/proc/kallsyms`, `/proc/vmallocinfo`, `/proc/kcore`,
-  `/proc/vmcore` (whole-file secret, kdump-only so untested-in-CI), taint.
-- BPF/BTF module footprints, dynamic_debug, tracefs/kprobe_events.
+
+| Surface id | Status | Anchors / notes |
+|---|---|---|
+| `kernel.module_list` | proven | C3, C4, C38, C39, probes kernel_visibility_basic/procfs_visibility_extended |
+| `kernel.kallsyms` | proven | C5, probes kernel_visibility_basic/procfs_visibility_extended |
+| `kernel.taint` | proven | C11, C18, probes kernel_visibility_basic/log_audit_fingerprint_clean |
+| `kernel.vmallocinfo_kcore_vmcore` | proven | C5b, C47, probe memory_forensics_acquisition |
+| `kernel.dmesg_syslog` | proven | C5b, probe log_audit_fingerprint_clean |
+| `tracing.tracefs_kprobes` | proven | C12, C14, C31, C31b, C31c (kprobes, dynamic_events, dynamic_debug/control, enabled_functions, set_ftrace_filter) |
+| `bpf.btf` | proven | C25 raw BTF idr walk + sysfs BTF absence |
+| `bpf.map_keys` | proven | C29 raw bpf() map key hidden-PID filter + control key |
+| `bpf.ringbuf_perf` | lab_limited | helper hooks present; no adversarial BPF program loader in hosted cells |
+| `bpf.map_u64_ia32` | proven | C29 x64/u64/ia32 raw bpf() map key filtering + control keys |
+| `bpf.map_batch` | lab_limited | BPF_MAP_*_BATCH needs a raw batch loader; single-key paths covered by C29 |
 
 ## Filesystem metadata
-- `stat`, `lstat`, `newfstatat`, `statx`, `getdents64`, `readdir`, Python `scandir`/`glob`.
-- Hidden pattern `.cache_*`, module name, persistence paths; while armed, metadata is hidden and direct open of a hidden `.cache_*` path returns ENOENT unless the unlock window is active; control paths remain visible/readable.
-- Compat/ia32 ABIs and handle-based access (`open_by_handle_at`).
+
+| Surface id | Status | Anchors / notes |
+|---|---|---|
+| `fs.readdir_getdents` | proven | C6, C6b, probes fs_metadata_api_consistency/metadata_api_consistency_py/diag_pattern_branch |
+| `fs.stat_lstat_statx` | proven | C7, C15, C17, metadata probes |
+| `fs.path_syscall_oracles` | proven | C6c (26 path-taking syscalls, exact errno) |
+| `fs.handles` | proven | C23, C23-ia32 |
+| `fs.write_hash_camo` | proven | C15, C50, f4_mmap_writepipe_bypass_regression.sh |
+| `fs.statfs_locks_fdinfo` | proven | C30, C37, C46, loop5_f2_statfs_ffree_counter_regression.sh, loop9_f2_locks_show_container_regression.sh |
+| `fs.rename_unlink_link_dirfd` | proven | C6c, C7, c52_path_variants_regression.sh |
+| `fs.chdir_getcwd` | proven | C44 (chdir/fchdir + getcwd inside re-locked hidden cwd) |
+| `fs.readlink_maps` | proven | C13d, C13e, C48 |
+| `fs.fsnotify` | proven | C43 (fsnotify hook on >=5.9; older signature is lab-limited) |
+| `fs.proc_fd_symlink` | proven | C28, C37, probe proc_fd_symlink_consistency |
+| `fs.ocreat_existing_content` | proven | probe open_ocreat_existing_content, C6c |
+| `fs.hidden_dir_children` | proven | C44 component-wise hidden-path matching hides children of hidden dirs; control child visible |
+| `fs.magic_link_bind_aliases` | lab_limited | symlink + /proc/self/fd magic links canonicalized; bind mount under visible mountpoint is inode-policy residual |
+| `fs.io_uring` | proven | C16 |
 
 ## Process visibility
-- `/proc/<pid>/{status,cmdline,maps,fd}`, ptrace attach, process-tree lineage, pid reuse.
-- `/proc/locks`, scheduler and signal edge cases.
+
+| Surface id | Status | Anchors / notes |
+|---|---|---|
+| `proc.pid_visibility` | proven | C42 (x64+ia32 PID oracle matrix), C24, procfs_visibility_extended |
+| `proc.taskstats` | proven | C42 |
+| `proc.loadavg_lastpid` | proven | C49 |
+| `proc.locks` | proven | C30, loop9_f2_locks_show_container_regression.sh |
+| `proc.maps` | proven | C13d |
+| `proc.sysrq` | proven | C26 (ftrace >=4.17; legacy kprobe conversion tracked in code) |
 
 ## Network procfs
-- `/proc/net/{tcp,tcp6,udp,udp6}`, conntrack, socket inode references, hidden listen ports.
-- `/proc/net/sockstat` `TCP: inuse N` and `sockstat6 TCP6: inuse N` are reconciled
-  against visible `/proc/net/tcp{,6}` rows by the hidden-socket counter
-  (read/pread/readv parity, C51; matrix 51926887737), so hidden C2 sockets no longer
-  leave a counting delta. `/proc/net/{raw,ping,packet}` rows remain filtered separately.
-- Accepted residual: hidden-socket inode tracking is append-only capped at 256
-  entries (`modules/audit.c`), and the child scan snapshot is capped at 512 of
-  16,384 tracked children; C28 covers one SCM_RIGHTS passed fd, not >256 unique
-  hidden inodes or >512 children.
+
+| Surface id | Status | Anchors / notes |
+|---|---|---|
+| `net.tcp_procfs` | proven | C13, C41, C51, probe network_procfs_hidden_ports |
+| `net.udp_raw_ping_packet` | proven | C36, C35, C34, C33, C32 |
+| `net.unix_procfs` | proven | C13b, C13c, probe unix_sock_path_hidden |
+| `net.sockstat` | proven | C51 (v4+v6 read/pread/readv, >64 sockets) |
+| `net.conntrack` | proven | C27, probe network_procfs_hidden_ports |
+| `net.sock_diag` | proven | C13, C13b, C13c, C36 (ss/sock_diag) |
+| `net.tpacket_raw` | proven | C32 raw AF_PACKET reader: hidden port/IP packets dropped, control delivered |
 
 ## Audit and logs
-- `dmesg`, journald kernel log, `/var/log/{kern.log,syslog,audit/audit.log}`, taint, module-load audit records.
 
-## Persistence and integrity
-- Initrd/boot artifacts, loader scripts, systemd units, staged binary paths.
-- `sha256sum`/AIDE/tripwire camouflage consistency and initrd metadata.
-
-## Timing / side channels
-- Latency or throughput differences caused by extra hook work on hidden names.
-
-
-## Research notes — 2026-12-19T06:55:09Z
-
-## Newly identified surfaces
-
-### Process visibility / fd inheritance
-- `audit.c` hides socket inodes by walking hidden/child task fd tables, but a socket fd passed to a visible process (fork/SCM_RIGHTS) can still expose `socket:[inode]` in `/proc/<visible>/fd/N` while the matching `/proc/net/*` row is suppressed. This is a stable inode leak that survives PID hiding. Probe: `research_process_visibility_fd_socket_inode`.
-- `/proc/<pid>/fdinfo/N` and `/proc/net/sockstat` inode references are secondary consistency checks.
-
-### Tracing / BPF
-- tracefs `kprobe_events`, `enabled_functions`, and `available_filter_functions` can reveal ftrace/kprobe hook symbols installed by the module. Probe: `research_tracing_kprobe_events_footprint`.
-- BPF BTF id walk (`BPF_BTF_GET_NEXT_ID`) and `/sys/kernel/btf/*` enumeration are filtered by `bpf_hook.c` only for `nch_hidden_btf_id`; verify no module BTF name leaks. Probe: `research_kernel_visibility_btf_id_walk`.
-- BPF map key filtering (`bpf_map_lookup_elem`/`update_elem`) for hidden PIDs is a separate path from ringbuf suppression; test with a user-created array map keyed by a hidden PID.
-
-### Compat / ia32
-- `bc_stat_fix_compat` and `bc_stat_fix64_ia32` exist but the CI VM has no 32-bit libc/busybox; do not propose a probe that would be vacuous. If a 32-bit static binary is later added, test `stat64`/`fstatat64`/`openat2` parity against hidden-pattern names.
-
-### Timing / side channels
-- Extra ftrace hook work on hidden names may produce measurable latency deltas; low priority and hard to make deterministic without timing output, so keep as backlog only.
-
-### Audit
-- `audit.c` suppresses `finit_module`/`init_module` and module-name audit payloads; auditd is absent on the CI VM, so netlink audit suppression is only testable via raw netlink socket if a helper is added. Keep as backlog.
-
-
-## Research notes — 2026-12-19T08:58:32Z
-
-## Newly identified surfaces (research round)
-
-### Tracing / tracefs
-- `/sys/kernel/tracing/kprobe_events`, `set_ftrace_filter`, `enabled_functions`, and `dynamic_debug/control` can expose module-origin kprobe entries or enabled filters naming hooked symbols (`audit_log_start`, `netlink_unicast`). While armed, no module-name or module-origin probe entry may appear. Probe: `research_tracing_kprobe_events_footprint`.
-
-### BPF/BTF
-- Raw `bpf(BPF_BTF_GET_NEXT_ID)` walk and `/sys/kernel/btf/*` enumeration: the module filters its own `nch_hidden_btf_id`, but the walk must be verified to skip it; `bpftool btf list` must not show the module BTF name. Probe: `research_kernel_visibility_btf_id_walk`.
-
-### Process visibility / fd inheritance
-- A socket fd passed from a hidden-lineage process to a visible helper can expose `socket:[inode]` in `/proc/<visible>/fd/N` while the `/proc/net/unix` row is suppressed: the inode is a stable identifier that survives PID hiding. Probe: `research_process_visibility_fd_socket_inode` (unix-socket approximation; SCM_RIGHTS variant needs a helper binary, kept in backlog).
-
-### Compat/ia32 (backlog only)
-- CI VM has no 32-bit libc/busybox; `bc_stat_fix_compat`/`bc_stat_fix64_ia32` paths are untestable without a 32-bit static binary. Do not propose a vacuous probe.
-
-### Audit netlink (backlog only)
-- auditd is absent on CI; raw NETLINK_AUDIT suppression needs a custom helper. Keep in backlog.
-
-
-## Research notes — 2026-12-19T10:15:14Z
-
-## Newly identified surfaces (research round)
-
-### Tracing / tracefs
-- `/sys/kernel/tracing/kprobe_events`, `set_ftrace_filter`, `enabled_functions`, and `/sys/kernel/debug/dynamic_debug/control` can expose module-origin kprobe entries or enabled filters naming hooked symbols (`audit_log_start`, `netlink_unicast`). While armed, no module-name or module-origin probe entry may appear. Probe: `research_tracing_kprobe_events_footprint`.
-
-### BPF/BTF
-- Raw `bpf(BPF_BTF_GET_NEXT_ID)` walk and `/sys/kernel/btf/*` enumeration: the module filters its own `nch_hidden_btf_id`, but the walk must be verified to skip it; `bpftool btf list` must not show the module BTF name. Probe: `research_kernel_visibility_btf_id_walk`.
-
-### Process visibility / fd inheritance
-- A socket fd passed from a hidden-lineage process to a visible helper (fork inheritance) can expose `socket:[inode]` in `/proc/<visible>/fd/N` while the `/proc/net/unix` row is suppressed: the inode is a stable identifier that survives PID hiding. Probe: `research_process_visibility_fd_socket_inode` (fork-based approximation; SCM_RIGHTS variant needs a helper binary, kept in backlog).
-
-### Compat / ia32 (backlog only)
-- CI VM has no 32-bit libc/busybox; `bc_stat_fix_compat`/`bc_stat_fix64_ia32` paths are untestable without a 32-bit static binary. Do not propose a vacuous probe.
-
-### Audit netlink (backlog only)
-- auditd is absent on CI; raw NETLINK_AUDIT suppression needs a custom helper. Keep in backlog.
-
-
-## Research notes — 2026-12-19T11:04:08Z
-
-## Newly identified surfaces (research round)
-
-### Tracing / tracefs
-- `/sys/kernel/tracing/kprobe_events`, `set_ftrace_filter`, `enabled_functions`, and `/sys/kernel/debug/dynamic_debug/control` can expose module-origin kprobe entries or enabled filters naming hooked symbols (`audit_log_start`, `netlink_unicast`, `bpf_ringbuf_*`, `perf_event_output`). While armed, no module-name or module-origin probe entry may appear. Probe: `research_tracing_kprobe_events_footprint`.
-
-### BPF/BTF
-- Raw `bpf(BPF_BTF_GET_NEXT_ID)` walk and `/sys/kernel/btf/*` enumeration: the module filters its own `nch_hidden_btf_id`, but the walk must be verified to skip it; `bpftool btf list` must not show the module BTF name. Probe: `research_kernel_visibility_btf_id_walk`.
-
-### Process visibility / fd inheritance
-- A socket fd passed from a hidden-lineage process to a visible helper (fork inheritance) can expose `socket:[inode]` in `/proc/<visible>/fd/N` while the `/proc/net/unix` row is suppressed: the inode is a stable identifier that survives PID hiding. Probe: `research_process_visibility_fd_socket_inode` (fork-based approximation; SCM_RIGHTS variant needs a helper binary, kept in backlog).
-
-### Compat / ia32 (backlog only)
-- CI VM has no 32-bit libc/busybox; `bc_stat_fix_compat`/`bc_stat_fix64_ia32` paths are untestable without a 32-bit static binary. Do not propose a vacuous probe.
-
-### Audit netlink (backlog only)
-- auditd is absent on CI; raw NETLINK_AUDIT suppression needs a custom helper. Keep in backlog.
-
-
-## Research notes — 2026-12-21T10:47:18Z
-
-## Newly identified surfaces (research round)
-
-### Tracing / tracefs
-- `/sys/kernel/tracing/kprobe_events`, `set_ftrace_filter`, and `enabled_functions` can expose module-origin kprobe entries or enabled filters naming hooked symbols (`audit_log_start`, `netlink_unicast`, `bpf_ringbuf_*`). While armed, no module-name or module-origin probe entry may appear. Probe: `research_tracing_kprobe_events_footprint`.
-
-### BPF/BTF
-- Raw `bpf(BPF_BTF_GET_NEXT_ID)` walk: the module filters its own `nch_hidden_btf_id`, but the walk must be verified to skip it deterministically. Probe: `research_kernel_visibility_btf_id_walk` (stability check across two identical walks; a hidden id that flips in/out between runs is a leak).
-
-### Process visibility / fd inheritance
-- A socket fd inherited by a visible process after fork from a hidden-lineage child can expose `socket:[inode]` in `/proc/<visible>/fd/N` while the `/proc/net/unix` row is suppressed: the inode is a stable identifier that survives PID hiding. Probe: `research_process_visibility_fd_socket_inode` (fork-based approximation; SCM_RIGHTS variant needs a helper binary, kept in backlog).
-
-### Compat / ia32 (backlog only)
-- CI VM has no 32-bit libc/busybox; `bc_stat_fix_compat`/`bc_stat_fix64_ia32` paths are untestable without a 32-bit static binary. Do not propose a vacuous probe.
-
-### Audit netlink (backlog only)
-- auditd is absent on CI; raw NETLINK_AUDIT suppression needs a custom helper. Keep in backlog.
-
-
-## Research notes — 2026-12-22T10:23:05Z
-
-## Newly identified surfaces (research round)
-
-### Tracing / tracefs
-- `/sys/kernel/tracing/kprobe_events`, `set_ftrace_filter`, `enabled_functions`, and `/sys/kernel/debug/dynamic_debug/control` can expose module-origin kprobe entries or enabled filters naming hooked symbols (`audit_log_start`, `netlink_unicast`, `bpf_ringbuf_*`). While armed, no module-name or module-origin probe entry may appear. Probe: `research_tracing_kprobe_events_footprint`.
-
-### BPF/BTF
-- Raw `bpf(BPF_BTF_GET_NEXT_ID)` walk and `/sys/kernel/btf/*` enumeration: the module filters its own `nch_hidden_btf_id`, but the walk must be verified to skip it deterministically; a hidden id that flips in/out between runs is a leak. Probe: `research_kernel_visibility_btf_id_walk`.
-
-### Process visibility / fd inheritance
-- A socket fd inherited by a visible process after fork from a hidden-lineage child can expose `socket:[inode]` in `/proc/<visible>/fd/N` while the `/proc/net/unix` row is suppressed: the inode is a stable identifier that survives PID hiding. Probe: `research_process_visibility_fd_socket_inode` (fork-based approximation; SCM_RIGHTS variant needs a helper binary, kept in backlog).
-
-### Compat / ia32 (backlog only)
-- CI VM has no 32-bit libc/busybox; `bc_stat_fix_compat`/`bc_stat_fix64_ia32` paths are untestable without a 32-bit static binary. Do not propose a vacuous probe.
-
-### Audit netlink (backlog only)
-- auditd is absent on CI; raw NETLINK_AUDIT suppression needs a custom helper. Keep in backlog.
-
-
-## Research notes — 2026-12-22T10:59:21Z
-
-## Newly identified surfaces (research round)
-
-### BPF map key filtering on raw syscall path
-- `hook_bpf` intercepts `BPF_MAP_LOOKUP_ELEM`/`BPF_MAP_UPDATE_ELEM` and reads the first 4 bytes of the user key, returning `-ENOENT` for lookup and `0` for update when the key equals a hidden PID. This is a separate path from the helper-level `bpf_map_lookup_elem` hooks. Probe: `research_kernel_visibility_bpf_map_key_pid` (requires CAP_BPF/CAP_SYS_ADMIN; exit 3 if absent).
-
-### BPF BTF id walk stability
-- `hook_bpf` filters `BPF_BTF_GET_NEXT_ID` by advancing `start_id` past `nch_hidden_btf_id` and blocks `BPF_BTF_GET_FD_BY_ID` with `-ENOENT`. Two consecutive walks must return identical id sets while armed; a hidden id that flips in/out between walks is a leak. Probe: `research_kernel_visibility_btf_id_walk`.
-
-### tracefs/ftrace hook footprint
-- The module installs ftrace hooks on `audit_log_start`, `netlink_unicast`, `bpf_ringbuf_*`, `perf_event_output`, `bpf_iter_run_prog`, `__x64_sys_bpf` and others. `/sys/kernel/tracing/kprobe_events`, `enabled_functions`, `set_ftrace_filter` and `/sys/kernel/debug/dynamic_debug/control` may name module-origin probes or module symbols. Probe: `research_tracing_kprobe_events_footprint`.
-
-### Compat/ia32 (backlog only)
-- CI VM has no 32-bit libc/busybox; `bc_stat_fix_compat`/`bc_stat_fix64_ia32` paths are untestable without a 32-bit static binary. Do not propose a vacuous probe.
-
-### Audit netlink (backlog only)
-- auditd is absent on CI; raw NETLINK_AUDIT suppression needs a custom helper. Keep in backlog.
-
-
-## Research notes — 2026-12-22T12:25:41Z
-
-## Newly identified surfaces (research round)
-
-### Tracing / tracefs
-- `/sys/kernel/tracing/kprobe_events`, `set_ftrace_filter`, `enabled_functions`, and `/sys/kernel/debug/dynamic_debug/control` can expose module-origin kprobe entries or enabled filters naming hooked symbols (`audit_log_start`, `netlink_unicast`, `bpf_ringbuf_*`, `perf_event_output`). While armed, no module-name or module-origin probe entry may appear. Probe: `research_tracing_kprobe_events_footprint`.
-
-### BPF/BTF
-- Raw `bpf(BPF_BTF_GET_NEXT_ID)` walk and `/sys/kernel/btf/*` enumeration: the module filters its own `nch_hidden_btf_id`, but the walk must be verified to skip it deterministically; a hidden id that flips in/out between runs is a leak. Probe: `research_kernel_visibility_btf_id_walk`.
-- `hook_bpf` intercepts `BPF_MAP_LOOKUP_ELEM`/`BPF_MAP_UPDATE_ELEM` and reads the first 4 bytes of the user key, returning `-ENOENT` for lookup and `0` for update when the key equals a hidden PID. This is a separate path from the helper-level `bpf_map_lookup_elem` hooks. Probe: `research_kernel_visibility_bpf_map_key_pid` (requires CAP_BPF/CAP_SYS_ADMIN; exit 3 if absent).
-
-### Process visibility / fd inheritance
-- A socket fd inherited by a visible process after fork from a hidden-lineage child can expose `socket:[inode]` in `/proc/<visible>/fd/N` while the `/proc/net/unix` row is suppressed: the inode is a stable identifier that survives PID hiding. Probe: `research_process_visibility_fd_socket_inode` (fork-based approximation; SCM_RIGHTS variant needs a helper binary, kept in backlog).
-
-### Compat / ia32 (backlog only)
-- CI VM has no 32-bit libc/busybox; `bc_stat_fix_compat`/`bc_stat_fix64_ia32` paths are untestable without a 32-bit static binary. Do not propose a vacuous probe.
-
-### Audit netlink (backlog only)
-- auditd is absent on CI; raw NETLINK_AUDIT suppression needs a custom helper. Keep in backlog.
-
-
-## Research notes — 2026-12-22T18:27:56Z
-
-## Newly identified surfaces (research round)
-
-### Tracing / tracefs
-- `/sys/kernel/tracing/kprobe_events`, `enabled_functions`, `set_ftrace_filter`, and `/sys/kernel/debug/dynamic_debug/control` can expose module-origin kprobe entries or enabled filters naming hooked symbols (`audit_log_start`, `netlink_unicast`, `bpf_ringbuf_*`). While armed, no module-name or module-origin probe entry may appear. Probe: `research_tracing_kprobe_events_footprint`.
-
-### BPF/BTF
-- Raw `bpf(BPF_BTF_GET_NEXT_ID)` walk: the module filters its own `nch_hidden_btf_id`, but the walk must be verified to skip it deterministically; a hidden id that flips in/out between runs is a leak. Probe: `research_kernel_visibility_btf_id_walk`.
-- `hook_bpf` intercepts `BPF_MAP_LOOKUP_ELEM`/`BPF_MAP_UPDATE_ELEM` and reads the first 4 bytes of the user key, returning `-ENOENT` for lookup and `0` for update when the key equals a hidden PID. This is a separate path from the helper-level `bpf_map_lookup_elem` hooks. Probe: `research_kernel_visibility_bpf_map_key_pid` (requires CAP_BPF/CAP_SYS_ADMIN; exit 3 if absent).
-
-### Process visibility / fd inheritance
-- A socket fd inherited by a visible process after fork from a hidden-lineage child can expose `socket:[inode]` in `/proc/<visible>/fd/N` while the `/proc/net/unix` row is suppressed: the inode is a stable identifier that survives PID hiding. Probe: `research_process_visibility_fd_socket_inode` (fork-based approximation; SCM_RIGHTS variant needs a helper binary, kept in backlog).
-
-### Compat/ia32 (backlog only)
-- CI VM has no 32-bit libc/busybox; `bc_stat_fix_compat`/`bc_stat_fix64_ia32` paths are untestable without a 32-bit static binary. Do not propose a vacuous probe.
-
-### Audit netlink (backlog only)
-- auditd is absent on CI; raw NETLINK_AUDIT suppression needs a custom helper. Keep in backlog.
-
-## Audit reconciliation — 2026-12-27
-
-- **Compat/ia32:** raw int-0x80 sysprobe covers stat64/lstat64/fstat64/
-  fstatat64/fanotify_mark/fsconfig/move_mount/write/name_to_handle_at/
-  open_by_handle_at/ioprio_set via battery C6b/C6c-ia32/C15/C20-ia32/
-  C23-ia32/C42; ia32 `openat2` read-only parity is now covered by C21-ia32
-  (`sysprobe openat2_32`). The earlier "no 32-bit libc/busybox" notes apply
-  only to libc-based probes.
-- **Audit:** CI guests install/start auditd (`ci/guest-run.sh`); C24 and
-  e2e kmod_load assert auditd records. Raw NETLINK_AUDIT suppression still
-  has no helper/probe (open gap).
-- **Tracing/BPF:** `kprobe_events`/AFF are covered by C31/C31b/C14;
-  `dynamic_debug/control`, `enabled_functions`, and `set_ftrace_filter`
-  are covered by C31c and read-filtered on both ftrace and kprobe tiers
-  (6fbe547). Proposed tracing/BTF probes now build markers without
-  command-substitution pipes and check the runtime module name.
-- **Timing/side-channels:** backlog only; no executable anchor (open gap).
-- **LKRG:** separate 6.1 gate (`test/lkrg_bypass_test.sh` +
-  `.github/workflows/lkrg-hosted.yml`), not a matrix cell.
-- Authoritative residual/open-gap list: `TODO.md` "Residual leaks accepted"
-  and "Audit gaps still open". Repeated research-round notes above are
-  historical snapshots, not current status.
-
-
-## Research notes — 2026-12-28T11:40:53Z
-
-## Newly identified surfaces (research round)
-
-### Audit netlink raw path
-- `hook_netlink_unicast` drops NETLINK_AUDIT messages matching hidden PIDs, hidden socket inodes, `/proc/<hidden-pid>` paths, `finit_module`/`init_module`, or the module name. CI guests now run auditd, but the raw netlink subscription path (userspace bound to NETLINK_AUDIT with groups) is a separate delivery channel that bypasses auditd file output. Probe `research_audit_netlink_raw_suppression` verifies no module strings reach any audit consumer while armed.
-- `extract_pid_from_audit_msg` only accepts `pid=` tokens delimited by space/tab/colon/comma/paren. Audit payloads embedding a hidden PID in other positions (quoted argv, path components) may bypass filtering. Backlog: `audit_pid_extraction_edge_tokens`.
-- `hidden_socket_inodes` table caps at 256; overflow silently drops later inodes, un-hiding their `/proc/net` rows and audit references. Backlog: `hidden_socket_inode_table_overflow`.
-- On kernels 4.1-4.16 (matrix cell 4.4) audit hooks are intentionally not installed (SSH-stability guard): finit_module and hidden-PID audit records reach auditd unfiltered on that cell. This is an accepted per-kernel gap; probes must branch on kernel version, not treat it as a regression.
-
-### Beacon kthread comm spoof
-- `beacon.c` renames its hidden kthread to `kworker/u16:0`. While the PID is hidden from /proc, a duplicate comm (real kworker + spoof) is enumerable via `/proc/*/comm` if the PID filter ever misses. Probe `research_beacon_comm_duplicate` counts occurrences.
-
-### Boot camouflage bypasses
-- `bc_try_hash_subst` gates on comm name (sha256sum/aide/tripwire/md5sum) and buffer containing literal `initrd`. A renamed sha256sum copy or a symlinked path (`/tmp/img` -> initrd) bypasses substitution and leaks the real post-inject hash, detectable against the `.cache_hash` baseline. Probe `research_boot_camo_hash_bypass`.
-- Size/ctime spoofing (`bc_stat_fix*`) keys on exact ino/dev; access via `/proc/self/fd/N` or `name_to_handle_at` may bypass. Backlog: `boot_camo_stat_fd_bypass`.
-
-### Compat/ia32 (backlog only)
-- CI VM has no 32-bit libc/busybox; `bc_stat_fix_compat`/`bc_stat_fix64_ia32` paths are untestable without a 32-bit static binary. Do not propose a vacuous probe.
+| Surface id | Status | Anchors / notes |
+|---|---|---|
+| `audit.auditd_lineage` | proven | C24 (auditd control vs hidden-lineage record) |
+| `audit.raw_netlink` | proven | C24 raw NETLINK_AUDIT receiver: finit_module payload dropped, control delivered (4.1-4.16 disabled by design) |
+
+## Persistence
+
+| Surface id | Status | Anchors / notes |
+|---|---|---|
+| `persistence.initrd_boot` | proven | C15, C19, C50, probe persistence_artifacts_hidden |
+| `persistence.reboot_survival` | proven | C19, e2e_test.sh, update_e2e.sh |
+| `persistence.bls_uefi` | lab_limited | BLS initrd paths scanned by C19/uninstall; no UEFI/OVMF cell |
+| `persistence.offline_forensics` | structural | no hooks exist offline; cheap initrd/stager hardening only |
+| `persistence.live_initrd_direct_read` | structural | live initrd must remain readable for update/uninstall; output filters cover normal tools |
+
+## C2 / selfdefense / memory / LKRG
+
+| Surface id | Status | Anchors / notes |
+|---|---|---|
+| `c2.icmp_shell` | proven | C8, C40 |
+| `c2.active_relay` | proven | C41, C45 |
+| `selfdefense.integrity` | proven | C22, C39, C10 |
+| `selfdefense.unload_stability` | proven | C38, C39, C10 |
+| `memory.forensics` | proven | C47, C22, probe memory_forensics_acquisition |
+| `memory.vmcore_kdump` | lab_limited | hosted guests are not kdump kernels; shared whole-file deny |
+| `memory.raw_physical_ram` | structural | uninstrumented kernel module can read System RAM directly |
+| `fs.selinux_fake_enforce` | lab_limited | CI guests run AppArmor; no SELinux cell |
+| `lkrg.bypass` | proven | test/lkrg_bypass_test.sh in dedicated 6.1 cell |
+
+## Timing
+
+| Surface id | Status | Anchors / notes |
+|---|---|---|
+| `timing.side_channel` | structural | hook work adds latency only on hidden names; no deterministic red-vs-blue absence proof |
+
+## Reconciliation — 2026-12-27
+
+- The old repeated research-round notes were replaced by this canonical map;
+  new probes/surfaces must add an entry to `research/surface_map.json` and an
+  executable anchor before `scripts/surface_map.py` passes.
+- Tracefs `dynamic_debug/control`, `enabled_functions`, `set_ftrace_filter`
+  and ia32 `openat2` are **proven** (C31c, C21-ia32), not residuals.
+- Hidden-directory descendants, getcwd, raw AF_PACKET drops, raw NETLINK_AUDIT
+  suppression, and x64/u64/ia32 BPF map keys are **proven** (C44/C32/C24/C29).
+  Only batch BPF commands, ringbuf/perf program loading, bind-mount aliases,
+  SELinux breadth, BLS/UEFI boot, and kdump vmcore remain lab-limited/structural.
+- Remaining lab-limited and structural limits above are recorded with concrete
+  reasons and are never reported as proven.
+
+## Research round notes — 2026-12-28 (historical input)
+
+- Audit raw netlink: C24 now covers raw NETLINK_AUDIT suppression; the earlier
+  hidden-socket inode cap (256) was replaced by a 4096-entry open-addressed
+  hash in this pass. Kernel 4.1-4.16 audit hooks remain intentionally disabled.
+- Beacon kthread comm spoof (`kworker/u16:0`): proposed probe
+  `research_beacon_comm_duplicate` counts duplicates.
+- Boot camouflage: renamed sha256sum / symlinked initrd path bypass
+  (`research_boot_camo_hash_bypass`); `/proc/self/fd/N` and
+  `name_to_handle_at` stat spoof bypass remain backlog (`boot_camo_stat_fd_bypass`).
+- Compat/ia32 libc probes remain untestable without a 32-bit static binary;
+  raw int-0x80 sysprobe coverage is tracked by the canonical map above.

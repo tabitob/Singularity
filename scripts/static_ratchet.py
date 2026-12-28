@@ -62,6 +62,10 @@ REQUIRED_CHECKS = (
     "obfuscator rewrites MODULE_NAME",
     "module test anchor coverage",
     "lkrg CI suite wired",
+    "surface map coverage",
+    "ship gate enforced",
+    "lkrg PR trigger",
+    "FEATURES residual consistency",
 )
 
 
@@ -201,6 +205,9 @@ def main():
         "test/regression/loop5_f2_statfs_ffree_counter_regression.sh",
         "test/regression/loop9_f2_locks_show_container_regression.sh",
         "scripts/static_ratchet.py", "scripts/syscall_surface.py",
+        "scripts/surface_map.py", "scripts/ship_gate.py",
+        "research/surface_map.json", "research/attack_surface.md",
+        "docs/SHIP_GATE.json",
         "scripts/unlock.py", "scripts/trigger.py",
         "obfuscator/name_randomizer.py", "obfuscator/ko_fragmenter.py",
         "persist/install.sh", "persist/uninstall.sh", "persist/strip_initrd.sh",
@@ -431,6 +438,8 @@ def main():
             "'test/**'", "'scripts/**'", "'obfuscator/**'",
         ))
         and "INPUT_SUITE: ${{ github.event.inputs.suite || '' }}" in wf
+        and 'suite="${INPUT_SUITE:-all}"' in wf
+        and "suite=battery" not in wf
         and "types: [labeled, synchronize, opened]" in wf
         and "bash ci/run-hosted-cell.sh" in wf
         and "continue-on-error" not in wf,
@@ -666,6 +675,8 @@ def main():
     check(
         "lkrg CI suite wired",
         "ci/run-hosted-cell.sh 1 lkrg 6.1" in lkrg_wf
+        and "pull_request:" in lkrg_wf
+        and "test/lkrg_bypass_test.sh" in lkrg_wf
         and "continue-on-error" not in lkrg_wf
         and "phase lkrg lkrg" in text("ci/run-cell.sh")
         and 'run_test lkrg-red test/lkrg_bypass_test.sh red' in gr
@@ -685,6 +696,49 @@ def main():
         and "lkrg_sysctl_fake_read" in text("modules/clear_taint_dmesg.c")
         and "lkrg_sysctl_fake_iov" in text("modules/clear_taint_dmesg.c")
         and "lkrg_pos64(regs->si, regs->di)" in text("modules/clear_taint_dmesg.c"),
+    )
+
+    sm = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/surface_map.py")],
+        capture_output=True, text=True,
+    )
+    check(
+        "surface map coverage",
+        sm.returncode == 0,
+        (sm.stdout + sm.stderr).strip().splitlines()[-1] if (sm.stdout + sm.stderr).strip() else "",
+    )
+
+    sg = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/ship_gate.py")],
+        capture_output=True, text=True,
+    )
+    check(
+        "ship gate enforced",
+        sg.returncode == 0
+        and "scripts/surface_map.py" in makefile
+        and "scripts/ship_gate.py" in makefile
+        and "make audit" in hb,
+        (sg.stdout + sg.stderr).strip().splitlines()[-1] if (sg.stdout + sg.stderr).strip() else "",
+    )
+
+    lkrg_wf_text = text(".github/workflows/lkrg-hosted.yml")
+    check(
+        "lkrg PR trigger",
+        "pull_request:" in lkrg_wf_text
+        and "types: [opened, synchronize, reopened, labeled]" in lkrg_wf_text
+        and "modules/**" in lkrg_wf_text,
+    )
+
+    feats = text("FEATURES.md")
+    residual = feats.split("## 3.", 1)[1] if "## 3." in feats else ""
+    check(
+        "FEATURES residual consistency",
+        bool(residual)
+        and "dynamic_debug/control" not in residual
+        and "enabled_functions" not in residual
+        and "set_ftrace_filter" not in residual
+        and "ia32 `openat2`" not in residual
+        and "Timing/side-channel" in residual,
     )
 
     check(

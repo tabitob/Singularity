@@ -22,6 +22,7 @@ notrace int child_pid_count(void);
 notrace int hidden_live_count(void);
 notrace int hidden_pids_snapshot(int *dst, int max_entries);
 notrace int child_pids_snapshot(int *dst, int max_entries);
+notrace int child_pids_snapshot_range(int start, int *dst, int max_entries);
 notrace void add_child_pid(int pid);
 notrace int is_child_pid(int pid);
 notrace void add_hidden_pid(int pid);

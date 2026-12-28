@@ -12,5 +12,9 @@ notrace int hidden_socket_inode_count(void);
  * auto-hide) so packet/raw/icmp/netlink/SCM_RIGHTS filters see the new
  * process's sockets immediately, not only on the next audit message. */
 notrace void nch_scan_hidden_process_sockets(void);
+notrace void nch_scan_hidden_process_sockets_force(void);
+/* Called when hidden/child PID tables gain an entry so the next read-path
+ * scan bypasses the throttle and picks up the new task's sockets. */
+notrace void nch_bump_socket_scan_gen(void);
 
 #endif

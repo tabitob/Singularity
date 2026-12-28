@@ -86,11 +86,9 @@ jobs:
           if [ -z "$cells" ]; then
             cells=$(grep -vE '^[[:space:]]*(#|$)' ci/cells-hosted.txt | tr '\n' ' ')
           fi
-          # Push-triggered runs default to the fast battery suite; dispatch/PR keep their explicit choice.
-          suite="$INPUT_SUITE"
-          if [ -z "$suite" ]; then
-            if [ "${{ github.event_name }}" = "push" ]; then suite=battery; else suite=all; fi
-          fi
+          # Every trigger defaults to the full suite (battery, regression, e2e,
+          # C2 negative, update). A manual dispatch may still narrow it.
+          suite="${INPUT_SUITE:-all}"
           export CELLS_SPEC="$cells" SUITE="$suite"
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os

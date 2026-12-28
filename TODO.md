@@ -28,7 +28,21 @@ This file is the loop's state machine: gates → loop → scoreboard → state �
 | Hygiene | build, docs, evidence chain | **10/10** round 6: 0 findings — audit 0 gaps, every evidence header matches its body, every TODO claim backed |
 | Stealth | hiding-decision correctness | **9/10** round 13 (T13Stealth, on the final tree; the earlier round-5 score predated 378 changed lines and was not evidence for it). 0 P0/P1/P2; 1 P3 (unlink_path_is_protected_at hardcodes unlocked=false). Open-family create gate verified consistent across all 8 x64+ia32 variants; hook register positions checked per ABI |
 
-## State — 2026-12-27 (HEAD 6fbe547; dynamic_debug tracefs leak fixed; C31c/C21-ia32/C50 coverage; issues audited)
+## State — 2026-12-28 (working tree; Proxmox 6.12/4.4 test VMs battery verification green/1 env-only; local QEMU forbidden)
+Proxmox verification (2026-12-28, no local QEMU): 6.12 test VM (6.12.121,
+ftrace tier) battery 179 pass / 0 fail; 4.4 test VM (4.4.0-210, kprobe tier)
+battery 167 pass / 1 fail (C24 only: auditd/auditctl not installed on the
+EOL Ubuntu image; raw NETLINK_AUDIT leg passed). Logs:
+`test/matrix/logs/battery-6.12-proxmox-20261228.log` and
+`test/matrix/logs/battery-4.4-proxmox-20261228.log`. Verified fixes:
+loader PR_SET_NAME `[kworker/0:1]` self-hide fallback (kprobe tier), kprobe
+write-filter pipe copy-back fix (included in verified builds), trigger retries across the 5 s
+`nch_last_trigger` cooldown, and `sudo -n kill -0` listener liveness guards
+in C40/C41. 3.10/6.1 have no Proxmox VM/image and were not re-run after
+these fixes (local QEMU prohibited); prior local runs exposed C26/C36/C41,
+which now pass on the shared 4.4/6.12 tiers.
+
+## Prior state — 2026-12-27 (HEAD 6fbe547; dynamic_debug tracefs leak fixed; C31c/C21-ia32/C50 coverage; issues audited)
 Latest evidence: full-suite dispatch **52108430618** (6fbe547, suite=all)
 green for 7 cells (3.10, 4.4, 5.4, 5.10, 5.15, 6.1, 6.8); the 6.12 job hung
 in that run and was cancelled after ~50m, then passed targeted suite=all
@@ -183,20 +197,28 @@ test, not deleting the gate.
 ## Residual leaks accepted
 
 Fresh audit residuals (2026-12-27; post-f59923a kernel changes are the clear_taint_dmesg tracefs read-filter fix, verified by push battery 52104942880, full-suite 52108430618 (7 cells) + 6.12 rerun 52115736552, and LKRG 52104942859 @ 6fbe547; earlier test/ratchet/uninstall fixes verified by 52082578016 and 52085415169 + 52090110106 @ a2ddacf):
-- `audit.c` hidden-socket inode tracking is append-only and capped at
-  `MAX_HIDDEN_INODES=256` (`modules/audit.c:20`); `scan_hidden_process_sockets()`
-  snapshots at most 512 child PIDs (`AUDIT_SCAN_CHILD_MAX`) even though
-  `MAX_CHILD_PIDS=16384`. C28 proves one passed SCM_RIGHTS fd and C51 proves
-  70 hidden TCP sockets, but a hidden daemon with >256 unique socket inodes or
-  >512 children remains an accepted residual until the table/scan is pruned or
-  enlarged with a >256-inode red-vs-blue fixture.
-- Other accepted residuals from the fresh sweep: BPF ia32/map batch/u64 keys
-  and ringbuf ext; short-read per-chunk filter bypass; legacy SysRq/statfs/
-  perf 4.17-5.15/wait4/negative-kill/audit args; proc magic-link/bind aliases,
-  children of hidden dirs, getcwd, fsnotify <5.9; selfdefense BTF slab and
-  write-sink cross-page; sock_diag UDP ANY.
+- `audit.c` hidden-socket tracking: **fixed** — inode table raised to 4096
+  entries in an 8192-slot open-addressed hash (O(1) add/lookup under irqsave),
+  child scan chunked across all 16384 entries, scan serialized/throttled and
+  generation-bumped by hidden/child PID changes and hidden socket creation
+  (`sock_alloc_file`); C28 now exercises 300 hidden socket inodes via batched
+  SCM_RIGHTS. Verified by the Proxmox 6.12 (179/0) and 4.4 (167/1 env-only)
+  battery runs; earlier local 6.1/3.10 runs remain historical evidence only.
+- Closed in the 2026-12-28 audit pass: BPF u64/ia32 map keys (C29), hidden
+  directory descendants (component-wise matching, C44), `getcwd` inside a
+  hidden cwd (C44), raw `NETLINK_AUDIT` suppression (C24), raw `tpacket_rcv`
+  drop (C32), legacy SysRq-T task-table hiding (kprobe `show_state_filter`
+  hook + loader PR_SET_NAME fallback, C26), kprobe write-filter pipe
+  copy-back fix (included in verified builds), battery trigger-retry/liveness harness fixes (C40/C41), and
+  procedure gates (surface map + ship gate + CI defaults).
+- Remaining accepted residuals: BPF `BPF_MAP_*_BATCH` and ringbuf/perf program
+  loading (no adversarial BPF loader in hosted images); short-read per-chunk
+  filter bypass; legacy statfs/perf 4.17-5.15/wait4/negative-kill/audit args
+  and SysRq keys other than -T; proc magic-link/bind-mount aliases; fsnotify
+  <5.9; selfdefense BTF slab and write-sink cross-page. (sock_diag UDP ANY is
+  now covered by C36.)
 
-exec/unlink existence oracle; fd/handle aliases; SELinux fake-enforce breadth (closed as residual: CI guests run AppArmor, no SELinux cell possible — the icmp.c hooks are probe-verified locally; breadth stays an accepted residual); no BLS/systemd-boot persist cell (3.10 and 4.4 cells armed since round 25) [r28: persist code itself is fixed and probe-verified — 2-level /boot/efi/<mid>/<kver>/initrd glob in install.sh/uninstall.sh/update_e2e.sh (9457dde), injector flow bug fixed; what remains open is only the CI cell (needs UEFI/OVMF on the runner + trixie sd-boot prep recipe)]; write-hook substitution limited to stdout/pipes; forged open_by_handle_at handle resolving to an innocent-named child of a hidden dir (no population — every child of a hidden dir is itself a hidden-named artifact). [r28: "C2 skipped in fresh-insmod cell" removed — stale since the skip→fail policy change; C8 (encrypted relay) runs unconditionally in every battery mode, 15 SHELL_ROOT_OK hits in matrix run 50661347009 alone.]
+- Historical residuals still tracked: SELinux fake-enforce breadth (CI guests run AppArmor; icmp.c hooks probe-verified locally), BLS/systemd-boot persist CI cell (install/uninstall globs fixed and covered by C19/update_e2e; needs UEFI/OVMF on runner), write-hook substitution limited to stdout/pipes, and forged `open_by_handle_at` aliases for pre-arm bind mounts (path-string aliases and hidden-directory descendants now covered by C44 component matching; bind-mount inode policy remains lab-limited). The old "C2 skipped in fresh-insmod cell" note is stale and removed: C8 runs unconditionally in every battery mode.
 
 - Memory forensics: **closed for the known acquisition primitives on all tiers
   (2026-12-25; 4a6a78e + ede76b6, matrices 51766260722 / 51784074910, lkrg green).**
@@ -281,25 +303,27 @@ exec/unlink existence oracle; fd/handle aliases; SELinux fake-enforce breadth (c
 
 ### Audit gaps still open (2026-12-27)
 
-- Timing/side-channel surface: no executable red-vs-blue anchor; backlog
-  only (`research/attack_surface.md`).
-- Raw NETLINK_AUDIT suppression: CI guests install/start auditd and C24/e2e
-  cover auditd records, but there is no raw netlink helper/probe.
+- Timing/side-channel surface: structural limit, mapped in
+  `research/surface_map.json` (`timing.side_channel`); no deterministic
+  red-vs-blue absence proof.
 - Accepted-residual fixtures still missing: SELinux fake-enforce breadth (no
-  SELinux CI cell), BLS/systemd-boot persist CI cell, >256 hidden socket
-  inodes / >512 children, and `/proc/vmcore` kdump cell.
-- Procedure enforcement: ENHANCEMENT_PROCEDURE §1.6 all-surface mapping and
-  §1.3 red-vs-blue pairs are not statically enforced; push matrix defaults to
-  `suite=battery` (e2e/update/c2 require `suite=all` dispatch or PR label
-  `ci/armed-hosted`); LKRG is path-filtered with no PR trigger; the six-axis
-  ship gate is advisory, not a CI blocker.
+  SELinux CI cell), BLS/systemd-boot persist CI cell, `/proc/vmcore` kdump
+  cell, bind-mount alias inode policy, BPF batch/ringbuf program loader.
+- Procedure enforcement: **fixed** — `research/surface_map.json` +
+  `scripts/surface_map.py` cover every battery case/probe/regression/module;
+  `scripts/ship_gate.py` enforces six-axis scoreboard, zero P0-P2 findings,
+  evidence references and CI wiring; `make audit` runs both gates as a CI
+  blocker; push matrix defaults to `suite=all`; LKRG has a PR trigger.
 - Closed since 2026-12-27: tracefs `dynamic_debug/control`,
   `enabled_functions`, and `set_ftrace_filter` now have battery C31c anchors
   and read filtering on both ftrace and kprobe tiers; ia32 `openat2` parity
   is covered by C21-ia32; C50 covers sha256sum/aide/tripwire/md5sum comms;
-  issues #2/#3/#4 were probe false positives (closed with evidence);
-  #1/#6 were gh-aw critic failure notifications (failure-issue reporting
-  disabled, critic prompt budget tightened); #5 is auto-managed.
+  raw NETLINK_AUDIT (C24), raw AF_PACKET tpacket drop (C32), hidden-dir
+  children and getcwd (C44), BPF x64/u64/ia32 map keys (C29), and >256 hidden
+  socket inodes (C28) are now anchored; issues #2/#3/#4 were probe false
+  positives (closed with evidence); #1/#6 were gh-aw critic failure
+  notifications (failure-issue reporting disabled, critic prompt budget
+  tightened); #5 is auto-managed.
 - Historical notes in `test/matrix/RESULTS.md` (v8.5 open vectors / v8.6
   limitations) and repeated research notes in `research/attack_surface.md`
   are superseded by this list and the reconciliation note there.

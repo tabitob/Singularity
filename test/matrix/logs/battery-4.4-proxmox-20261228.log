@@ -1,0 +1,257 @@
+PASS: no stale unlock token
+PASS: pre-flight: unarmed baseline (kcore present, taint 0)
+=== C1: decode ===
+PASS: artifacts exist
+PASS: LiME-style scan unarmed control: nothing zeroed (intact=73182)
+PASS: LiME write-sink unarmed control: kernel_write of intact page is non-zero
+PASS: LiME write-sink unarmed control: unrelated module text is non-zero
+PASS: LiME write-sink unarmed control: kernel_sendmsg of intact page is non-zero
+=== C2: insmod ===
+PASS: insmod rc=0 (fresh finit_module)
+=== C3: /proc/modules ===
+PASS: hidden from /proc/modules
+=== C4: /sys/module ===
+PASS: hidden from sysfs
+=== C5: kallsyms ===
+PASS: no module symbols in kallsyms (read)
+PASS: no module symbols in kallsyms (pread)
+=== C5b: whole-file secrets and own banners ===
+PASS: /proc/kcore denied
+PASS: /proc/kcore denied via symlink
+PASS: /proc/vmallocinfo denied (or absent)
+PASS: /proc/vmcore absent (no kdump on this kernel)
+PASS: no module banners in dmesg
+=== C47: memory acquisition before vs after arm ===
+PASS: C47 baseline: /proc/kcore returned ELF bytes before arm
+PASS: C47 armed: /proc/kcore acquisition denied
+PASS: /dev/mem System RAM read denied (rc=1, STRICT_DEVMEM=y)
+PASS: /proc/iomem System RAM unchanged while armed (count=2)
+PASS: /dev/crash absent
+PASS: C47: hidden-pattern fixture invisible to stat, control visible
+=== C6: readdir hide ===
+PASS: hidden file absent from readdir, control visible
+PASS: plain rm denied on hidden name
+PASS: plain mv denied on hidden name
+=== C6b: getdents(78) and ia32 stat probes ===
+PASS: x64 getdents(78) filters hidden, control visible
+PASS: ia32 stat(106) hides probe (ENOENT)
+PASS: ia32 lstat(107) hides probe (ENOENT)
+PASS: ia32 stat64(195) hides probe (ENOENT)
+PASS: ia32 lstat64(196) hides probe (ENOENT)
+PASS: ia32 fstatat64(300) hides probe (ENOENT)
+PASS: ia32 execve(11) unarmed: no mapping fault (rc=-2)
+PASS: C6d: d_off chain consistent, no renumbering, hidden entry absent (.=4426609839333321043|..=9069259612621618024|aaa=1361817988955400107|bbb=2499351661209870565|zzz=9223372036854775807)
+=== C6c: hidden-path oracle hooks ===
+PASS: hidden-path oracles denied (26 path-taking syscalls, exact errno; ABSENT fchmodat2 open_tree move_mount move_mount_dirfd_hidden fsconfig fsconfig_set_path fsconfig_set_path_empty fsconfig_set_path_empty_dirfd)
+PASS: C6c move_mount dirfd control visible (rc=38)
+PASS: new hidden-pattern mkdir refused (errno=2), nothing created
+PASS: existing-hidden-mkdir branch n/a: first create refused (errno=2, nothing created)
+=== C7: stat hide ===
+PASS: stat ENOENT on hidden
+PASS: control file stat OK
+=== C9: kill -59 no longer escalates (feature removed v9.x) ===
+PASS: signal 59 has no handler (feature removed): default termination, no escalation
+=== C10: oops / WARN / lockdep in dmesg ===
+PASS: 0 oops (61 log lines)
+PASS: 0 kernel WARNING
+PASS: 0 lockdep splats
+=== C11: taint ===
+PASS: taint=0
+=== C12: tracing readable ===
+PASS: trace readable (11 lines)
+=== C8: ICMP→PTY root shell (encrypted relay) ===
+PASS: SHELL_ROOT_OK (encrypted relay)
+=== C40: PTY shell history hygiene (loader env HISTFILE=/dev/null) ===
+PASS: PTY shell sees HISTFILE=/dev/null
+PASS: PTY shell executed marker command
+PASS: no shell history file contains the PTY command
+=== C41: active C2 relay hidden across live socket views ===
+PASS: active C2 relay hidden in /proc/net/tcp{,6} (control visible)
+PASS: active C2 relay hidden in /proc/self/net/tcp{,6} (control visible)
+PASS: active C2 relay hidden from ss -tan (inet_diag)
+=== C42: PID probe oracles, all-signal kill gate, descendant exemption ===
+PASS: C42 PID: kill0
+PASS: C42 PID: kill-SIGCONT
+PASS: C42 PID: kill-SIGTERM
+PASS: C42 PID: get_robust_list
+PASS: C42 PID: ioprio_get
+PASS: C42 PID: ioprio_set
+PASS: C42 PID: perf_event_open
+PASS: C42 PID: sched_getattr
+PASS: C42 PID: visible-control
+PASS: C42 PID: ioprio_set
+PASS: C42 PID: ioprio_set32
+PASS: C42 PID: getpgid
+PASS: C42 PID: getsid
+PASS: C42 PID: getpriority
+PASS: C42 PID: setpriority
+PASS: C42 PID: tkill
+PASS: C42 PID: tgkill
+PASS: C42 PID: rt_sigqueueinfo
+PASS: C42 PID: rt_tgsigqueueinfo
+PASS: C42 PID: prlimit64
+PASS: C42 PID: ptrace
+PASS: C42 PID: process_vm_readv
+PASS: C42 PID: process_vm_writev
+PASS: C42 PID: kcmp
+PASS: C42 PID: migrate_pages
+PASS: C42 PID: move_pages
+PASS: C42 PID: sched_getaffinity
+PASS: C42 PID: sched_getparam
+PASS: C42 PID: sched_getscheduler
+PASS: C42 PID: sched_rr_get_interval
+PASS: C42 PID: sched_setaffinity
+PASS: C42 PID: sched_setparam
+PASS: C42 PID: sched_setscheduler
+PASS: C42 PID: sched_setattr
+PASS: C42 PID: setpgid
+PASS: C42 PID: pidfd_open n/a ENOSYS
+PASS: C42 PID: taskstats
+PASS: C42 PID: descendant-kill
+=== C43: fsnotify hides hidden-pattern events ===
+PASS: C43: fsnotify n/a on kernel 4.4 (<5.9, hook gated by signature)
+=== C44: chdir hides hidden directories ===
+PASS: C44: hidden mkdir refused by older backend, control chdir succeeds (mkdir_refused=2 chdir_ctl=0)
+PASS: C44: getcwd and child stat inside re-locked hidden dir return ENOENT
+=== C45: D-Bus service-name filter (systemctl recvmsg) ===
+PASS: C45: D-Bus filter blanks service name, control preserved
+=== C46: statfs f_ffree invariant across plain O_CREAT re-opens ===
+PASS: C46: statfs f_ffree invariant across O_CREAT re-opens
+=== C15: initrd stat camouflage (ino/size/ctime + fstat) ===
+PASS: kernel 4.4 < 4.17: no stat spoof (shown size == real 16072345)
+=== C16: io_uring disabled while armed ===
+PASS: kernel 4.4.0-210-generic < 5.1: io_uring_setup ENOSYS
+=== C17: unlock token exposes artifacts ===
+PASS: probe hidden while armed
+PASS: artifacts visible with token
+PASS: relock: fresh probe hidden again
+=== C13: hidden C2 port filtered from /proc/net/tcp and ss ===
+PASS: 8443 hidden, control 9999 visible in both views
+PASS: tcp sl column contiguous with hidden entry present
+=== C51: sockstat inuse matches visible v4 tcp rows ===
+PASS: C51 sockstat inuse == v4 tcp rows (2 armed=1)
+PASS: C51 sockstat read/pread/readv parity (2 2 2)
+PASS: C51 sockstat6 TCP6 inuse == v6 tcp rows (1 armed=1)
+PASS: C51 sockstat6 read/pread/readv parity (1 1 1)
+PASS: C51 70 hidden TCP sockets: sockstat read/pread/readv parity (2 2 2)
+=== C13b: hidden-pattern AF_UNIX path filtered from /proc/net/unix ===
+PASS: hidden unix socket path absent from /proc/net/unix, control listed
+=== C13c: abstract-namespace AF_UNIX hidden names filtered from /proc/net/unix ===
+PASS: abstract hidden unix socket absent from /proc/net/unix, control listed
+=== C13d: hidden file path filtered from /proc/<pid>/maps ===
+PASS: hidden mmap path absent from /proc/<pid>/maps, control listed
+=== C13e: /proc/<pid>/fd readlink target filtered (vfs_readlink hook) ===
+PASS: readlink of hidden fd target returns ENOENT, control resolved
+=== C48: symlink target to blocked proc secret filtered (hiding_readlink.c vfs_readlink) ===
+PASS: symlink target to blocked proc secret returns ENOENT, control resolved
+=== C49: /proc/loadavg + ns_last_pid hide hidden tasks (clear_taint_dmesg.c) ===
+PASS: C49 red leg: visible child counted in loadavg and ns_last_pid
+PASS: C49 blue leg: hidden children excluded from loadavg and ns_last_pid
+PASS: C49 pread/readv parity: loadavg + ns_last_pid match read()
+=== C37: /proc/<pid>/fdinfo/<fd> hides hidden-target fds (seq_fdinfo_open) ===
+PASS: fdinfo: hidden-target fd denied cross-process, control readable
+=== C14: ftrace liveness + tracefs plausibility (v8.6) ===
+PASS: kernel <4.17: tracer write not attempted by design (current_tracer='nop', no oops)
+PASS: kernel <4.17: AFF readable (35732 entries; ftrace hook backend disabled)
+PASS: kernel <4.17: tracing_on readable (1); write not attempted by design
+=== C18: taint after late phases ===
+PASS: untainted after C8/C13/C15/C16/C17
+
+CHECK_COUNT 121 0
+=== C22: selfdefense + mod_tree_hide (observer module) ===
+PASS: selfdefense: unrelated module still resolves (observer)
+PASS: LiME-style scan armed: module pages zeroed (zeroed=229 intact=72987)
+PASS: LiME write-sink redaction: kernel_write of module page gives zeros
+PASS: LiME write-sink redaction: intact control page stays non-zero
+PASS: LiME write-sink redaction: unrelated module text stays non-zero
+PASS: LiME write-sink redaction: partial page (hidden task) gives zeros
+PASS: LiME partial-page concurrent redaction: 2x500 copies intact
+PASS: LiME write-sink redaction: kernel_sendmsg of module page gives zeros
+[  336.156499] OBS: kallsyms sys_prctl=ffffffff8109b520
+[  336.156873] OBS: kallsyms SyS_prctl=ffffffff8109b520
+[  336.166189] OBS: kallsyms __x64_sys_prctl=0
+[  336.167283] OBS: kallsyms sys_read=ffffffff8121d6f0
+[  336.168420] OBS: kallsyms SyS_read=ffffffff8121d6f0
+[  336.171722] OBS: kallsyms sys_recvmsg=ffffffff817382c0
+[  336.175054] OBS: kallsyms SyS_recvmsg=ffffffff817382c0
+[  336.176226] OBS: kallsyms sys_open=ffffffff8121bb00
+[  336.177307] OBS: kallsyms SyS_open=ffffffff8121bb00
+[  336.178392] OBS: kallsyms sys_openat=ffffffff8121bb20
+[  336.179465] OBS: kallsyms SyS_openat=ffffffff8121bb20
+[  336.188731] OBS: kallsyms sys_stat64=0
+[  336.197934] OBS: kallsyms SyS_stat64=0
+[  336.207181] OBS: kallsyms compat_sys_fstatat64=0
+[  336.216341] OBS: kallsyms SyS_compat_fstatat64=0
+[  336.225610] OBS: kallsyms sys_fstatat64=0
+[  336.225937] OBS: kallsyms sys32_stat64=ffffffff8107cd70
+[  336.226288] OBS: kallsyms sys32_lstat64=ffffffff8107cdd0
+[  336.235521] OBS: kallsyms sys32_fstatat64=0
+[  336.244790] OBS: kallsyms compat_sys_stat64=0
+[  336.253920] OBS: kallsyms SyS_compat_stat64=0
+[  336.263156] OBS: kallsyms sys_ia32_stat64=0
+[  336.272385] OBS: kallsyms ia32_sys_stat64=0
+[  336.273497] OBS: kallsyms sys_newstat=ffffffff812221b0
+[  336.274733] OBS: kallsyms compat_sys_newstat=ffffffff81276780
+[  336.275966] OBS: kallsyms compat_sys_newfstatat=ffffffff812767a0
+PASS: mod_tree_hide: our name absent; scan found 354 module(s) incl. control
+=== C23: open_by_handle_at hidden inode ===
+PASS: open_by_handle_at: hidden inode denied
+PASS: open_by_handle_at: control still opens
+=== C23-ia32: open_by_handle_at / name_to_handle_at (int 0x80) ===
+=== C24: audit record suppression (hidden-process lineage) ===
+FAIL: auditctl/python3 unavailable — audit suppression not exercised
+PASS: audit raw netlink: 4.1-4.16 suppression disabled by design (ctl=GOT40 hid=GOT28)
+=== C25: BPF BTF idr walk hides our id ===
+PASS: bpf_hook: kernel 4.4.0-210-generic has no BTF surface; idr walk n/a by design
+=== C26: SysRq task table filters hidden tasks ===
+PASS: sysrq: hidden task absent from the task table (control present)
+=== C27: nf_conntrack table hides C2 connection, keeps control ===
+PASS: nf_conntrack not active on this cell — C27 filter vacuous (by design)
+=== C28: hidden-socket inode not leaked via SCM_RIGHTS fd pass ===
+PASS: C28: 300 hidden socket inodes read ENOENT via passed fds, helper control visible
+=== C29: BPF map key for hidden pid filtered (update+lookup) ===
+C29: skipped (<4.17 kprobe backend has no bpf hiding)
+=== C36: hidden C2 port filtered from /proc/net/udp ===
+PASS: udp: 8443 hidden, control 9999 visible (proc + sock_diag)
+=== C35: /proc/net/netlink hides hidden-socket rows ===
+PASS: netlink: hidden netlink row suppressed, control visible
+=== C34: /proc/net/icmp hides hidden ping-socket rows ===
+PASS: icmp: ping sockets unavailable (vacuous)
+=== C33: /proc/net/raw hides hidden-socket rows ===
+PASS: raw: hidden SOCK_RAW row suppressed, control visible
+=== C32: /proc/net/packet hides hidden-socket rows ===
+PASS: packet: hidden AF_PACKET row suppressed, control visible
+PASS: tpacket raw: hidden port/IP packets dropped, control packet received
+=== C31: kprobes list/events hide our hooked symbols ===
+PASS: kprobes list: hooked symbols filtered (/sys/kernel/debug/kprobes/list)
+=== C31b: kprobe_events/dynamic_events line-filter drops hooked symbols ===
+PASS: kprobe_events: hooked symbol filtered, control probe visible (/sys/kernel/debug/tracing/kprobe_events)
+PASS: kprobe_profile: no 'sys_readlinkat+off' rows present (/sys/kernel/debug/tracing/kprobe_profile)
+=== C31c: dynamic_debug/control + enabled_functions + set_ftrace_filter hide module/hook symbols ===
+PASS: dynamic_debug/control: no module/hook symbols (lines=87 hits=0)
+PASS: enabled_functions: no module/hook symbols (lines=0 hits=0)
+PASS: set_ftrace_filter: no module/hook symbols (lines=1 hits=0)
+=== C30: /proc/locks hides locks owned by hidden pids ===
+PASS: locks: hidden owner pid suppressed, control lock line visible
+=== C38: armed rmmod denied (unload-proofness) ===
+PASS: armed rmmod denied (rc=1), readdir still hides, taint unchanged (12288), dmesg quiet
+=== C39: observer load-unload x3, per-cycle quiet ===
+PASS: cycle 1: load rc=0, rmmod rc=0, dmesg quiet, taint unchanged (12288)
+PASS: cycle 2: load rc=0, rmmod rc=0, dmesg quiet, taint unchanged (12288)
+PASS: cycle 3: load rc=0, rmmod rc=0, dmesg quiet, taint unchanged (12288)
+=== C19: uninstall idempotency (module armed) ===
+PASS: window control: all staged artifacts visible
+PASS: uninstall refuses without a usable secret
+PASS: uninstall rc=0 on both runs
+PASS: baseline removed
+PASS: update hook removed
+PASS: payload dir removed
+PASS: .cache_helper removed
+PASS: .cache_sysdata removed
+PASS: kernel-install hook removed
+PASS: dracut module removed
+PASS: dracut conf removed
+PASS: systemd unit absent
+PASS: initrd free of payload members
+=== RESULTS: 167 pass, 1 fail ===
+FAILED

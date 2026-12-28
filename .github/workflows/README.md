@@ -1,6 +1,6 @@
 # CI pipeline map
 
-Six workflows, one pipeline. Read top to bottom: what runs when, and what
+Seven workflows, one pipeline. Read top to bottom: what runs when, and what
 each gate means before a commit counts as "green".
 
 ```
@@ -42,7 +42,7 @@ pull_request_target
 
 | Workflow | File | Purpose |
 |---|---|---|
-| `ci` | `ci.yml` | Fast gate: build current-kernel release + static checks on every push/PR. |
+| `ci` | `ci.yml` | Fast gate: `make audit` (static ratchet + surface map + ship gate) + build current-kernel release on every push/PR. |
 | `armed-matrix-hosted` | `matrix-armed-hosted.yml` | Multi-kernel gate: per-cell armed VM suite on GitHub-hosted runners. The kernel-compatibility verdict. |
 | `agentic-loop` | `agentic-loop.yml` | Autonomous R&D + detection gate: research job proposes probes (PR), adversarial job runs an agentic Red/Oracle/Blue loop in an armed VM via the custom harness (`ci/agentic/harness.py`), validated patches autoland. Any `confirmed_leak`/`probable` finding fails the workflow (`gate.json`) so CI/CD stays red until fixed and re-verified clean. Uses OraAIOraUri primary with ordered model chain, tokenportal fallback provider with two API keys. |
 | `agentic-critic` | `agentic-critic.md` + `.lock.yml` | GitHub Agentic Workflows (gh-aw) read-only six-axis critic: static checks only (no QEMU/armed VM, hence no custom harness), opens one `[agentic-critic]` issue when findings exist. Uses OraAIOraUri via Codex engine with primary key + ordered same-provider model fallback chain. |

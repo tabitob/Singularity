@@ -113,6 +113,11 @@ ship.
 | A skipped check is a failure | "battery harness integrity" (`skip()` counts as fail) |
 | Kernel build graph complete | "Makefile build graph complete" |
 | Path-taking syscalls all hooked or exempt | `syscall_surface.py` |
+| Every attack surface mapped to an executable red-vs-blue anchor (or explicit lab-limited/structural reason) | `surface_map.py` via `make audit` |
+| Every battery case, catalog probe, regression test and module is mapped | `surface_map.py` via `make audit` |
+| Red-vs-blue pair exists for every proven surface | `surface_map.py` (`red_leg`/`blue_leg` anchors) + agentic Oracle clean/armed diff |
+| Six-axis scoreboard >=9 and zero open P0/P1/P2 before ship | `ship_gate.py` via `make audit` (hard blocker in `ci.yml`) |
+| Push matrix runs the full suite, LKRG runs on PR paths | `ship_gate.py` + `static_ratchet.py` workflow checks |
 | Offensive probes actually catch things | `agentic-loop` Red/Oracle/Blue gate |
 | Independent read-only review | `agentic-critic` six-axis workflow |
 | Procedure doc cannot be deleted | `static_ratchet.py` "required files present" |

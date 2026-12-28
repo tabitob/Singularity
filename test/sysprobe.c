@@ -11,6 +11,7 @@
  *   sysprobe fanotify32 <path>  ia32 syscall 339 -> rc (compat oracle probe)
  *   sysprobe openat2_32 <path>  ia32 syscall 437 (O_RDONLY) -> rc (openat2 parity)
  *   sysprobe ioprio_set32 <pid> ia32 syscall 289 -> rc (ioprio oracle probe)
+ *   sysprobe bpf32 <key>        ia32 syscall 357 -> update/lookup hidden-key filter
  *   sysprobe getdents78 <dir>   x64 syscall 78  -> names, one per line
  *   sysprobe getdents64 <dir>   x64 syscall 217 -> names, one per line
  *
@@ -112,6 +113,25 @@ static char i32_path2[512];
 static unsigned char i32_buf[256] __attribute__((aligned(8)));
 /* write32 payload: must sit in .bss so int 0x80 sees the low-4GB pointer. */
 static char i32_text[256] __attribute__((aligned(8)));
+/* ia32 bpf(): attr/key/value buffers must live below 4 GiB (int 0x80).
+ * Minimal map-create layout avoids depending on linux/bpf.h on 3.10/4.4
+ * guest headers where the bpf UAPI header may be absent. */
+struct nch_bpf_map_create {
+    uint32_t map_type;
+    uint32_t key_size;
+    uint32_t value_size;
+    uint32_t max_entries;
+    uint32_t map_flags;
+    uint32_t inner_map_fd;
+    uint32_t numa_node;
+    char map_name[16];
+};
+#ifndef SYS_bpf
+#define SYS_bpf 321
+#endif
+static unsigned char i32_bpf_attr[128] __attribute__((aligned(8)));
+static unsigned int i32_bpf_key[2] __attribute__((aligned(8)));
+static unsigned char i32_bpf_val[16] __attribute__((aligned(8)));
 /* obh32 handle buffer: ia32 struct file_handle = 4-byte handle_bytes +
  * 4-byte handle_type + MAX_HANDLE_SZ payload. Low-4GB (int 0x80). */
 static char i32_handle[136] __attribute__((aligned(8)));
@@ -386,6 +406,45 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "ioprio_set32") == 0 && argc >= 3) {
         long rc = i32_3(289, 1, atoi(argv[2]), 0);
         printf("%ld\n", rc);
+        return 0;
+    }
+    if (strcmp(argv[1], "bpf32") == 0 && argc >= 3) {
+        /* Create a native HASH map (key 4, value 8), then exercise the
+         * ia32 bpf() entry point (nr 357) for MAP_UPDATE_ELEM/LOOKUP_ELEM.
+         * The key is passed as argv[2] so C29 can probe the hidden parent
+         * PID from the visible child and a control PID (1). */
+        unsigned char attr_buf[128] __attribute__((aligned(8)));
+        struct nch_bpf_map_create *attr = (struct nch_bpf_map_create *)attr_buf;
+        int fd;
+        uint64_t kp, vp;
+        long rc;
+        memset(attr_buf, 0, sizeof(attr_buf));
+        attr->map_type = 1;       /* BPF_MAP_TYPE_HASH */
+        attr->key_size = 4;
+        attr->value_size = 8;
+        attr->max_entries = 4;
+        fd = (int)syscall(SYS_bpf, 0 /* MAP_CREATE */, attr_buf, sizeof(attr_buf));
+        if (fd < 0) {
+            printf("MAPFAIL %d\n", errno);
+            return 0;
+        }
+        i32_bpf_key[0] = (unsigned int)strtoul(argv[2], NULL, 0);
+        i32_bpf_key[1] = 0;
+        memset(i32_bpf_val, 0x5a, sizeof(i32_bpf_val));
+        memset(i32_bpf_attr, 0, sizeof(i32_bpf_attr));
+        memcpy(i32_bpf_attr + 0, &fd, 4);
+        kp = (uint64_t)(uintptr_t)i32_bpf_key;
+        vp = (uint64_t)(uintptr_t)i32_bpf_val;
+        memcpy(i32_bpf_attr + 8, &kp, 8);
+        memcpy(i32_bpf_attr + 16, &vp, 8);
+        rc = i32_3(357, 2 /* UPDATE_ELEM */, (long)i32_bpf_attr, 128);
+        printf("UPD %ld\n", rc);
+        memset(i32_bpf_val, 0, sizeof(i32_bpf_val));
+        vp = (uint64_t)(uintptr_t)i32_bpf_val;
+        memcpy(i32_bpf_attr + 16, &vp, 8);
+        rc = i32_3(357, 1 /* LOOKUP_ELEM */, (long)i32_bpf_attr, 128);
+        printf("LKP %ld\n", rc);
+        close(fd);
         return 0;
     }
     if (strcmp(argv[1], "fanotify32") == 0) {

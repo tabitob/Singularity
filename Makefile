@@ -341,6 +341,8 @@ release-artifacts: release-precheck release-strip $(RELEASE_DIR)/stager $(RELEAS
 audit:
 	python3 $(NCH_DIR)/scripts/syscall_surface.py --headers $(KDIR) --src $(NCH_DIR)
 	python3 $(NCH_DIR)/scripts/static_ratchet.py
+	python3 $(NCH_DIR)/scripts/surface_map.py
+	python3 $(NCH_DIR)/scripts/ship_gate.py
 
 # ---- Tests: raw-ABI probe (ia32 int 0x80 + getdents) ----
 # -no-pie: int 0x80 truncates pointers to 32 bits; a PIE load address

@@ -1,0 +1,526 @@
+{
+  "version": 1,
+  "description": "Canonical attack-surface map. Every surface is either proven by executable red-vs-blue anchors, explicitly lab-limited, or a documented structural limit. scripts/surface_map.py gates this file against battery.sh, probes/catalog.json, regression tests, modules/*.c and research/attack_surface.md.",
+  "categories": [
+    "kernel_visibility",
+    "filesystem_metadata",
+    "process_visibility",
+    "network_procfs",
+    "audit_logs",
+    "persistence",
+    "timing",
+    "memory_forensics",
+    "selfdefense",
+    "lkrg",
+    "c2"
+  ],
+  "infrastructure_cases": {
+    "C1": "artifact decode/presence check before arming",
+    "C2": "module load and post-load arm proof",
+    "C9": "removed kill-59 privesc regression (must terminate caller)"
+  },
+  "surfaces": [
+    {
+      "id": "kernel.module_list",
+      "category": "kernel_visibility",
+      "status": "proven",
+      "modules": ["hide_module.c", "selfdefense.c", "mod_tree_hide.c", "mem_hide.c"],
+      "anchors": ["battery:C3", "battery:C4", "battery:C38", "battery:C39", "probe:kernel_visibility_basic", "probe:procfs_visibility_extended"],
+      "red_leg": {"anchor": "probe:kernel_visibility_basic", "mode": "clean", "observable": "unarmed baseline exposes the module in /proc/modules and /sys/module; clean probe exits 0"},
+      "blue_leg": {"anchor": "battery:C3", "mode": "armed", "observable": "armed /proc/modules and /sys/module hide module row/dir while control probe remains visible"}
+    },
+    {
+      "id": "kernel.kallsyms",
+      "category": "kernel_visibility",
+      "status": "proven",
+      "modules": ["clear_taint_dmesg.c", "selfdefense.c"],
+      "anchors": ["battery:C5", "probe:kernel_visibility_basic", "probe:procfs_visibility_extended"],
+      "red_leg": {"anchor": "probe:kernel_visibility_basic", "mode": "clean", "observable": "unarmed control symbols exist in /proc/kallsyms"},
+      "blue_leg": {"anchor": "battery:C5", "mode": "armed", "observable": "armed read/pread of /proc/kallsyms contains no module or hooked-symbol entries"}
+    },
+    {
+      "id": "kernel.taint",
+      "category": "kernel_visibility",
+      "status": "proven",
+      "modules": ["reset_tainted.c", "clear_taint_dmesg.c"],
+      "anchors": ["battery:C11", "battery:C18", "probe:kernel_visibility_basic", "probe:log_audit_fingerprint_clean"],
+      "red_leg": {"anchor": "probe:kernel_visibility_basic", "mode": "clean", "observable": "clean guest taint is readable and non-zero after module load before normalization"},
+      "blue_leg": {"anchor": "battery:C11", "mode": "armed", "observable": "armed read/pread of /proc/sys/kernel/tainted returns 0 before and after late phases"}
+    },
+    {
+      "id": "kernel.vmallocinfo_kcore_vmcore",
+      "category": "kernel_visibility",
+      "status": "proven",
+      "modules": ["clear_taint_dmesg.c", "open.c", "mem_hide.c"],
+      "anchors": ["battery:C5b", "battery:C47", "probe:memory_forensics_acquisition"],
+      "red_leg": {"anchor": "battery:C47", "mode": "clean", "observable": "unarmed /proc/kcore exposes ELF magic and /proc/vmallocinfo is readable"},
+      "blue_leg": {"anchor": "battery:C5b", "mode": "armed", "observable": "armed whole-file secret opens return ENOENT and /proc/iomem remains unchanged"}
+    },
+    {
+      "id": "kernel.dmesg_syslog",
+      "category": "audit_logs",
+      "status": "proven",
+      "modules": ["clear_taint_dmesg.c"],
+      "anchors": ["battery:C5b", "probe:log_audit_fingerprint_clean"],
+      "red_leg": {"anchor": "probe:log_audit_fingerprint_clean", "mode": "clean", "observable": "clean probe verifies the log surface is readable and has no module fingerprint only because the module is absent"},
+      "blue_leg": {"anchor": "battery:C5b", "mode": "armed", "observable": "armed dmesg/klogctl/journal output carries no module banner, path, or hooked-symbol lines"}
+    },
+    {
+      "id": "tracing.tracefs_kprobes",
+      "category": "kernel_visibility",
+      "status": "proven",
+      "modules": ["clear_taint_dmesg.c", "selfdefense.c"],
+      "anchors": ["battery:C12", "battery:C14", "battery:C31", "battery:C31b", "battery:C31c"],
+      "red_leg": {"anchor": "battery:C14", "mode": "clean", "observable": "unarmed tracefs is readable and exposes normal tracing controls"},
+      "blue_leg": {"anchor": "battery:C31c", "mode": "armed", "observable": "armed kprobes/dynamic_events/dynamic_debug/control/enabled_functions/set_ftrace_filter omit module and hook symbols while controls remain plausible"}
+    },
+    {
+      "id": "bpf.btf",
+      "category": "kernel_visibility",
+      "status": "proven",
+      "modules": ["bpf_hook.c", "hide_module.c"],
+      "anchors": ["battery:C25"],
+      "red_leg": {"anchor": "battery:C25", "mode": "clean", "observable": "control BTF object loaded by the probe appears in the raw BTF idr walk"},
+      "blue_leg": {"anchor": "battery:C25", "mode": "armed", "observable": "our module BTF id/name is absent from the raw idr walk and /sys/kernel/btf"}
+    },
+    {
+      "id": "bpf.map_keys",
+      "category": "kernel_visibility",
+      "status": "proven",
+      "modules": ["bpf_hook.c"],
+      "anchors": ["battery:C29"],
+      "red_leg": {"anchor": "battery:C29", "mode": "clean", "observable": "visible control PID key round-trips through the map while hidden key is filtered only when armed"},
+      "blue_leg": {"anchor": "battery:C29", "mode": "armed", "observable": "hidden PID key update is a no-op and lookup returns ENOENT; control key still round-trips"}
+    },
+    {
+      "id": "bpf.ringbuf_perf",
+      "category": "kernel_visibility",
+      "status": "lab_limited",
+      "modules": ["bpf_hook.c"],
+      "anchors": ["battery:C29"],
+      "limitation_reason": "Helper-level ringbuf/perf hooks are installed and statically checked, but no CI guest loads an adversarial BPF program to exercise them (EOL cells lack bpftool/BPF loader); C29 covers the raw bpf() map-key path only.",
+      "red_leg": {"anchor": "battery:C29", "mode": "clean", "observable": "clean bpf() path accepts the control map key"},
+      "blue_leg": {"anchor": "battery:C29", "mode": "armed", "observable": "armed bpf() path hides hidden PID keys"}
+    },
+    {
+      "id": "bpf.map_u64_ia32",
+      "category": "kernel_visibility",
+      "status": "proven",
+      "modules": ["bpf_hook.c"],
+      "anchors": ["battery:C29"],
+      "red_leg": {"anchor": "battery:C29", "mode": "control", "observable": "x64, u64 and ia32 control map keys round-trip while armed"},
+      "blue_leg": {"anchor": "battery:C29", "mode": "armed", "observable": "hidden PID keys are filtered on x64, u64 and ia32 raw bpf() paths; control keys still round-trip"}
+    },
+    {
+      "id": "bpf.map_batch",
+      "category": "kernel_visibility",
+      "status": "lab_limited",
+      "modules": ["bpf_hook.c"],
+      "anchors": ["battery:C29"],
+      "limitation_reason": "BPF_MAP_*_BATCH raw batch syscall commands need a batch-key loader not available in the hosted images; C29 covers single-key x64/u64/ia32 lookup and update paths.",
+      "red_leg": {"anchor": "battery:C29", "mode": "control", "observable": "control map keys round-trip in armed state"},
+      "blue_leg": {"anchor": "battery:C29", "mode": "armed", "observable": "single-key hidden PID keys are filtered"}
+    },
+    {
+      "id": "fs.readdir_getdents",
+      "category": "filesystem_metadata",
+      "status": "proven",
+      "modules": ["hiding_directory.c", "hidden_patterns.c"],
+      "anchors": ["battery:C6", "battery:C6b", "probe:fs_metadata_api_consistency", "probe:metadata_api_consistency_py", "probe:diag_pattern_branch"],
+      "red_leg": {"anchor": "probe:fs_metadata_api_consistency", "mode": "clean", "observable": "clean directory listing/glob/scandir exposes hidden-pattern and control files alike"},
+      "blue_leg": {"anchor": "battery:C6", "mode": "armed", "observable": "armed readdir/getdents(78)/getdents64 omit hidden names while plain control remains visible"}
+    },
+    {
+      "id": "fs.stat_lstat_statx",
+      "category": "filesystem_metadata",
+      "status": "proven",
+      "modules": ["hiding_stat.c", "boot_camouflage.c"],
+      "anchors": ["battery:C7", "battery:C15", "battery:C17", "probe:fs_metadata_api_consistency", "probe:metadata_api_consistency_py"],
+      "red_leg": {"anchor": "probe:metadata_api_consistency_py", "mode": "clean", "observable": "clean stat/lstat/statx/Python metadata APIs all see the fixture and control"},
+      "blue_leg": {"anchor": "battery:C7", "mode": "armed", "observable": "armed stat/lstat/newfstatat/statx return ENOENT for hidden fixture; control stays visible"}
+    },
+    {
+      "id": "fs.path_syscall_oracles",
+      "category": "filesystem_metadata",
+      "status": "proven",
+      "modules": ["open.c", "hiding_stat.c", "hooks_write.c"],
+      "anchors": ["battery:C6c"],
+      "red_leg": {"anchor": "battery:C6c", "mode": "clean", "observable": "clean path syscalls operate on the fixture/control before hiding is armed"},
+      "blue_leg": {"anchor": "battery:C6c", "mode": "armed", "observable": "all 26 path-taking syscalls return exact ENOENT/denial for hidden paths and leave visible control paths usable"}
+    },
+    {
+      "id": "fs.handles",
+      "category": "filesystem_metadata",
+      "status": "proven",
+      "modules": ["open.c", "hiding_stat.c"],
+      "anchors": ["battery:C23", "battery:C23-ia32"],
+      "red_leg": {"anchor": "battery:C23", "mode": "clean", "observable": "pre-arm name_to_handle_at mints a valid handle that open_by_handle_at can reopen"},
+      "blue_leg": {"anchor": "battery:C23", "mode": "armed", "observable": "armed handle mint/open on hidden inode returns ENOENT; control handle still opens; ia32 parity in C23-ia32"}
+    },
+    {
+      "id": "fs.write_hash_camo",
+      "category": "filesystem_metadata",
+      "status": "proven",
+      "modules": ["hooks_write.c", "boot_camouflage.c", "hiding_stat.c"],
+      "anchors": ["battery:C15", "battery:C50", "regression:f4_mmap_writepipe_bypass_regression.sh"],
+      "red_leg": {"anchor": "battery:C15", "mode": "clean", "observable": "unarmed initrd stat/hash matches real bytes and fd writes expose real digest"},
+      "blue_leg": {"anchor": "battery:C15", "mode": "armed", "observable": "armed initrd metadata and hash substitution expose baseline digest on fd 1/2/3 and comm-gated sha256sum/aide/tripwire/md5sum"}
+    },
+    {
+      "id": "fs.statfs_locks_fdinfo",
+      "category": "filesystem_metadata",
+      "status": "proven",
+      "modules": ["hidden_inodes.c", "open.c", "hiding_stat.c"],
+      "anchors": ["battery:C30", "battery:C37", "battery:C46", "regression:loop5_f2_statfs_ffree_counter_regression.sh", "regression:loop9_f2_locks_show_container_regression.sh"],
+      "red_leg": {"anchor": "battery:C46", "mode": "clean", "observable": "clean statfs f_files-f_ffree moves by one when a fixture inode is created and /proc/locks exposes the lock"},
+      "blue_leg": {"anchor": "battery:C46", "mode": "armed", "observable": "armed statfs f_ffree accounting hides the delta; C30/C37 hide lock/fdinfo rows owned by hidden inodes/PIDs while controls remain"}
+    },
+    {
+      "id": "fs.rename_unlink_link_dirfd",
+      "category": "filesystem_metadata",
+      "status": "proven",
+      "modules": ["hiding_stat.c", "open.c"],
+      "anchors": ["battery:C6c", "battery:C7", "regression:c52_path_variants_regression.sh"],
+      "red_leg": {"anchor": "regression:c52_path_variants_regression.sh", "mode": "clean", "observable": "clean path variants (dirfd, O_PATH, RENAME_EXCHANGE, linkat AT_EMPTY_PATH) resolve normally"},
+      "blue_leg": {"anchor": "regression:c52_path_variants_regression.sh", "mode": "armed", "observable": "armed dirfd-relative and handle-based hidden-path variants return ENOENT while controls succeed"}
+    },
+    {
+      "id": "fs.chdir_getcwd",
+      "category": "filesystem_metadata",
+      "status": "proven",
+      "modules": ["hiding_chdir.c", "hiding_stat.c"],
+      "anchors": ["battery:C44"],
+      "red_leg": {"anchor": "battery:C44", "mode": "control", "observable": "control directory chdir and getcwd succeed while visible"},
+      "blue_leg": {"anchor": "battery:C44", "mode": "armed", "observable": "armed chdir/fchdir to hidden directory and getcwd inside a re-locked hidden cwd return ENOENT while control chdir succeeds"}
+    },
+    {
+      "id": "fs.readlink_maps",
+      "category": "filesystem_metadata",
+      "status": "proven",
+      "modules": ["hiding_readlink.c", "hiding_maps.c", "hiding_stat.c"],
+      "anchors": ["battery:C13d", "battery:C13e", "battery:C48"],
+      "red_leg": {"anchor": "battery:C13d", "mode": "clean", "observable": "clean /proc/<pid>/maps, fd readlink and symlink target expose hidden fixture paths"},
+      "blue_leg": {"anchor": "battery:C13d", "mode": "armed", "observable": "armed maps/fd readlink/symlink target omit hidden path or return ENOENT; control remains readable"}
+    },
+    {
+      "id": "fs.fsnotify",
+      "category": "filesystem_metadata",
+      "status": "proven",
+      "modules": ["hiding_notify.c"],
+      "anchors": ["battery:C43"],
+      "red_leg": {"anchor": "battery:C43", "mode": "clean", "observable": "clean inotify/fanotify emits events for hidden-pattern and control files"},
+      "blue_leg": {"anchor": "battery:C43", "mode": "armed", "observable": "armed fsnotify suppresses hidden-pattern events while control events still arrive"}
+    },
+    {
+      "id": "fs.proc_fd_symlink",
+      "category": "filesystem_metadata",
+      "status": "proven",
+      "modules": ["hiding_readlink.c", "audit.c", "hidden_inodes.c"],
+      "anchors": ["battery:C28", "battery:C37", "probe:proc_fd_symlink_consistency"],
+      "red_leg": {"anchor": "probe:proc_fd_symlink_consistency", "mode": "clean", "observable": "clean /proc/self/fd readlink and reopen expose the hidden-named file"},
+      "blue_leg": {"anchor": "probe:proc_fd_symlink_consistency", "mode": "armed", "observable": "armed /proc/self/fd readlink/reopen hides hidden target while the already-open fd still works"}
+    },
+    {
+      "id": "fs.ocreat_existing_content",
+      "category": "filesystem_metadata",
+      "status": "proven",
+      "modules": ["open.c", "hooks_write.c"],
+      "anchors": ["probe:open_ocreat_existing_content", "battery:C6c"],
+      "red_leg": {"anchor": "probe:open_ocreat_existing_content", "mode": "clean", "observable": "clean O_CREAT reopen returns the existing file content"},
+      "blue_leg": {"anchor": "probe:open_ocreat_existing_content", "mode": "armed", "observable": "armed O_CREAT reopen of an existing hidden target is denied/empty; control remains readable"}
+    },
+    {
+      "id": "fs.hidden_dir_children",
+      "category": "filesystem_metadata",
+      "status": "proven",
+      "modules": ["hiding_stat.c", "open.c"],
+      "anchors": ["battery:C44"],
+      "red_leg": {"anchor": "battery:C44", "mode": "control", "observable": "control directory child stat succeeds"},
+      "blue_leg": {"anchor": "battery:C44", "mode": "armed", "observable": "component-wise hidden-path matching hides a visible-named child of a hidden directory while the control child remains visible"}
+    },
+    {
+      "id": "fs.magic_link_bind_aliases",
+      "category": "filesystem_metadata",
+      "status": "lab_limited",
+      "modules": ["hiding_stat.c", "open.c"],
+      "anchors": ["battery:C6c", "battery:C13e"],
+      "limitation_reason": "Symlink and /proc/self/fd magic-link aliases are canonicalized and covered; a bind mount of a hidden directory under a visible mountpoint is not detectable from path strings alone and needs inode-tracking policy.",
+      "red_leg": {"anchor": "battery:C6c", "mode": "clean", "observable": "clean aliases resolve to the hidden target"},
+      "blue_leg": {"anchor": "battery:C13e", "mode": "armed", "observable": "armed symlink/magic-link readlink hides the target; bind-mount alias remains a documented limit"}
+    },
+    {
+      "id": "fs.io_uring",
+      "category": "filesystem_metadata",
+      "status": "proven",
+      "modules": ["hooks_write.c", "open.c"],
+      "anchors": ["battery:C16"],
+      "red_leg": {"anchor": "battery:C16", "mode": "clean", "observable": "unarmed io_uring_setup/enter succeeds"},
+      "blue_leg": {"anchor": "battery:C16", "mode": "armed", "observable": "armed io_uring_setup returns ENOSYS; pre-created ring enter is blocked after re-arm"}
+    },
+    {
+      "id": "proc.pid_visibility",
+      "category": "process_visibility",
+      "status": "proven",
+      "modules": ["hidden_pids.c", "pid_probes.c", "trace.c", "clear_taint_dmesg.c"],
+      "anchors": ["battery:C42", "battery:C24", "probe:procfs_visibility_extended"],
+      "red_leg": {"anchor": "battery:C42", "mode": "clean", "observable": "visible control PID answers every PID oracle with normal success"},
+      "blue_leg": {"anchor": "battery:C42", "mode": "armed", "observable": "hidden PID returns exact ESRCH/ENOENT across x64+ia32 PID oracles; descendant signal exemption still works"}
+    },
+    {
+      "id": "proc.taskstats",
+      "category": "process_visibility",
+      "status": "proven",
+      "modules": ["task.c"],
+      "anchors": ["battery:C42"],
+      "red_leg": {"anchor": "battery:C42", "mode": "clean", "observable": "control PID taskstats query succeeds"},
+      "blue_leg": {"anchor": "battery:C42", "mode": "armed", "observable": "hidden PID taskstats query returns ESRCH"}
+    },
+    {
+      "id": "proc.loadavg_lastpid",
+      "category": "process_visibility",
+      "status": "proven",
+      "modules": ["clear_taint_dmesg.c"],
+      "anchors": ["battery:C49"],
+      "red_leg": {"anchor": "battery:C49", "mode": "clean", "observable": "visible children increase loadavg total and ns_last_pid"},
+      "blue_leg": {"anchor": "battery:C49", "mode": "armed", "observable": "hidden children do not increase loadavg/ns_last_pid; read/pread/readv parity"}
+    },
+    {
+      "id": "proc.locks",
+      "category": "process_visibility",
+      "status": "proven",
+      "modules": ["hidden_inodes.c"],
+      "anchors": ["battery:C30", "regression:loop9_f2_locks_show_container_regression.sh"],
+      "red_leg": {"anchor": "battery:C30", "mode": "clean", "observable": "clean /proc/locks exposes the hidden-owned lock row and control row"},
+      "blue_leg": {"anchor": "battery:C30", "mode": "armed", "observable": "armed /proc/locks hides hidden-inode/PID rows while control row remains"}
+    },
+    {
+      "id": "proc.maps",
+      "category": "process_visibility",
+      "status": "proven",
+      "modules": ["hiding_maps.c"],
+      "anchors": ["battery:C13d"],
+      "red_leg": {"anchor": "battery:C13d", "mode": "clean", "observable": "clean /proc/<pid>/maps shows hidden fixture mapping"},
+      "blue_leg": {"anchor": "battery:C13d", "mode": "armed", "observable": "armed maps hides hidden fixture mapping while control mapping stays"}
+    },
+    {
+      "id": "proc.sysrq",
+      "category": "process_visibility",
+      "status": "proven",
+      "modules": ["sysrq_hook.c"],
+      "anchors": ["battery:C26"],
+      "red_leg": {"anchor": "battery:C26", "mode": "clean", "observable": "SysRq-T task table contains the visible control task and the loader task before hiding"},
+      "blue_leg": {"anchor": "battery:C26", "mode": "armed", "observable": "armed SysRq-T omits the hidden task row while visible control row remains"}
+    },
+    {
+      "id": "net.tcp_procfs",
+      "category": "network_procfs",
+      "status": "proven",
+      "modules": ["hiding_tcp.c", "bpf_hook.c"],
+      "anchors": ["battery:C13", "battery:C41", "battery:C51", "probe:network_procfs_hidden_ports"],
+      "red_leg": {"anchor": "probe:network_procfs_hidden_ports", "mode": "clean", "observable": "clean /proc/net/tcp/tcp6 exposes both hidden-port and control listeners"},
+      "blue_leg": {"anchor": "battery:C13", "mode": "armed", "observable": "armed /proc/net/tcp{,6} and ss omit hidden port while control 9999 remains visible"}
+    },
+    {
+      "id": "net.udp_raw_ping_packet",
+      "category": "network_procfs",
+      "status": "proven",
+      "modules": ["hiding_tcp.c", "bpf_hook.c"],
+      "anchors": ["battery:C36", "battery:C35", "battery:C34", "battery:C33", "battery:C32"],
+      "red_leg": {"anchor": "battery:C36", "mode": "clean", "observable": "clean UDP/raw/ping/packet/netlink rows expose hidden sockets"},
+      "blue_leg": {"anchor": "battery:C36", "mode": "armed", "observable": "armed /proc/net/{udp,raw,icmp,packet,netlink} omit hidden-socket rows while control rows remain"}
+    },
+    {
+      "id": "net.unix_procfs",
+      "category": "network_procfs",
+      "status": "proven",
+      "modules": ["hiding_tcp.c"],
+      "anchors": ["battery:C13b", "battery:C13c", "probe:unix_sock_path_hidden"],
+      "red_leg": {"anchor": "probe:unix_sock_path_hidden", "mode": "clean", "observable": "clean /proc/net/unix exposes hidden-pattern and control sockets"},
+      "blue_leg": {"anchor": "probe:unix_sock_path_hidden", "mode": "armed", "observable": "armed /proc/net/unix hides pathname/abstract hidden names while control socket stays visible"}
+    },
+    {
+      "id": "net.sockstat",
+      "category": "network_procfs",
+      "status": "proven",
+      "modules": ["hiding_tcp.c", "clear_taint_dmesg.c"],
+      "anchors": ["battery:C51"],
+      "red_leg": {"anchor": "battery:C51", "mode": "clean", "observable": "clean sockstat TCP/TCP6 inuse counts include the hidden-port listener"},
+      "blue_leg": {"anchor": "battery:C51", "mode": "armed", "observable": "armed sockstat inuse equals visible /proc/net/tcp{,6} rows across read/pread/readv and >64 sockets"}
+    },
+    {
+      "id": "net.conntrack",
+      "category": "network_procfs",
+      "status": "proven",
+      "modules": ["hiding_tcp.c", "clear_taint_dmesg.c"],
+      "anchors": ["battery:C27", "probe:network_procfs_hidden_ports"],
+      "red_leg": {"anchor": "battery:C27", "mode": "clean", "observable": "clean conntrack view exposes hidden-port and control flows"},
+      "blue_leg": {"anchor": "battery:C27", "mode": "armed", "observable": "armed conntrack hides hidden-port flow, keeps control flow, and reconciles nf_conntrack_count"}
+    },
+    {
+      "id": "net.sock_diag",
+      "category": "network_procfs",
+      "status": "proven",
+      "modules": ["hiding_tcp.c"],
+      "anchors": ["battery:C13", "battery:C13b", "battery:C13c", "battery:C36"],
+      "red_leg": {"anchor": "battery:C13", "mode": "clean", "observable": "clean ss/sock_diag exposes hidden TCP/UDP/UNIX sockets"},
+      "blue_leg": {"anchor": "battery:C13", "mode": "armed", "observable": "armed sock_diag netlink filters hidden TCP/UNIX rows while control listener remains visible"}
+    },
+    {
+      "id": "net.tpacket_raw",
+      "category": "network_procfs",
+      "status": "proven",
+      "modules": ["hiding_tcp.c"],
+      "anchors": ["battery:C32"],
+      "red_leg": {"anchor": "battery:C32", "mode": "control", "observable": "control UDP packet reaches an AF_PACKET reader on loopback"},
+      "blue_leg": {"anchor": "battery:C32", "mode": "armed", "observable": "tpacket_rcv drops packets for the hidden port and hidden C2 IP while the control packet arrives"}
+    },
+    {
+      "id": "audit.auditd_lineage",
+      "category": "audit_logs",
+      "status": "proven",
+      "modules": ["audit.c", "hidden_pids.c"],
+      "anchors": ["battery:C24"],
+      "red_leg": {"anchor": "battery:C24", "mode": "clean", "observable": "control process write produces an auditd record while auditd is active"},
+      "blue_leg": {"anchor": "battery:C24", "mode": "armed", "observable": "armed hidden-lineage process write is suppressed (0 records) while control record still lands"}
+    },
+    {
+      "id": "audit.raw_netlink",
+      "category": "audit_logs",
+      "status": "proven",
+      "modules": ["audit.c"],
+      "anchors": ["battery:C24"],
+      "red_leg": {"anchor": "battery:C24", "mode": "control", "observable": "raw NETLINK_AUDIT receiver gets the control payload while armed"},
+      "blue_leg": {"anchor": "battery:C24", "mode": "armed", "observable": "netlink_unicast drops a raw NETLINK_AUDIT payload carrying finit_module while control payload is delivered (4.1-4.16 suppression disabled by design)"}
+    },
+    {
+      "id": "persistence.initrd_boot",
+      "category": "persistence",
+      "status": "proven",
+      "modules": ["boot_camouflage.c", "hooks_write.c", "hiding_stat.c"],
+      "anchors": ["battery:C15", "battery:C19", "battery:C50", "probe:persistence_artifacts_hidden"],
+      "red_leg": {"anchor": "probe:persistence_artifacts_hidden", "mode": "clean", "observable": "clean persistence files are absent and initrd metadata/hash reflect the real archive"},
+      "blue_leg": {"anchor": "battery:C15", "mode": "armed", "observable": "armed persistence artifacts hidden and initrd metadata/hash serve the pre-injection baseline; C19 uninstall residue scan passes"}
+    },
+    {
+      "id": "persistence.reboot_survival",
+      "category": "persistence",
+      "status": "proven",
+      "modules": ["boot_camouflage.c", "icmp.c"],
+      "anchors": ["battery:C19", "test:e2e_test.sh", "test:update_e2e.sh"],
+      "red_leg": {"anchor": "test:e2e_test.sh", "mode": "clean", "observable": "clean boot lacks hidden artifacts and kernel taint is zero"},
+      "blue_leg": {"anchor": "test:e2e_test.sh", "mode": "armed", "observable": "armed-from-initrd boot hides artifacts and survives update/reinstall"}
+    },
+    {
+      "id": "persistence.bls_uefi",
+      "category": "persistence",
+      "status": "lab_limited",
+      "modules": ["boot_camouflage.c"],
+      "anchors": ["battery:C19"],
+      "limitation_reason": "BLS /boot/<id>/<kver>/initrd paths are scanned by battery C19 and uninstall.sh; no UEFI/OVMF systemd-boot cell exists in the hosted matrix.",
+      "red_leg": {"anchor": "battery:C19", "mode": "clean", "observable": "C19 rescans BLS layout when present"},
+      "blue_leg": {"anchor": "battery:C19", "mode": "armed", "observable": "C19/uninstall assert no BLS initrd residue after armed install/removal"}
+    },
+    {
+      "id": "c2.icmp_shell",
+      "category": "c2",
+      "status": "proven",
+      "modules": ["icmp.c", "icmp_chacha.c", "hooks_write.c"],
+      "anchors": ["battery:C8", "battery:C40"],
+      "red_leg": {"anchor": "battery:C8", "mode": "clean", "observable": "wrong ICMP secret does not trigger a shell"},
+      "blue_leg": {"anchor": "battery:C8", "mode": "armed", "observable": "valid encrypted ICMP trigger yields root shell; PTY history hygiene asserted by C40"}
+    },
+    {
+      "id": "c2.active_relay",
+      "category": "c2",
+      "status": "proven",
+      "modules": ["icmp.c", "hiding_tcp.c", "beacon.c"],
+      "anchors": ["battery:C41", "battery:C45"],
+      "red_leg": {"anchor": "battery:C41", "mode": "clean", "observable": "clean active relay visible in /proc/net/tcp{,6} and conntrack"},
+      "blue_leg": {"anchor": "battery:C41", "mode": "armed", "observable": "armed active relay hidden from tcp/tcp6/ss/conntrack while control flow stays"}
+    },
+    {
+      "id": "selfdefense.integrity",
+      "category": "selfdefense",
+      "status": "proven",
+      "modules": ["selfdefense.c", "mod_tree_hide.c", "hide_module.c"],
+      "anchors": ["battery:C22", "battery:C39", "battery:C10"],
+      "red_leg": {"anchor": "battery:C22", "mode": "clean", "observable": "observer module resolves its own text and unrelated module before arming"},
+      "blue_leg": {"anchor": "battery:C22", "mode": "armed", "observable": "armed observer cannot resolve our module while unrelated module resolves; load/unload x3 quiet"}
+    },
+    {
+      "id": "selfdefense.unload_stability",
+      "category": "selfdefense",
+      "status": "proven",
+      "modules": ["hide_module.c", "selfdefense.c"],
+      "anchors": ["battery:C38", "battery:C39", "battery:C10"],
+      "red_leg": {"anchor": "battery:C38", "mode": "clean", "observable": "unarmed rmmod is possible only via supported removal; module list row present before arm"},
+      "blue_leg": {"anchor": "battery:C38", "mode": "armed", "observable": "armed delete_module returns ENOENT and repeated observer load/unload stays quiet"}
+    },
+    {
+      "id": "memory.forensics",
+      "category": "memory_forensics",
+      "status": "proven",
+      "modules": ["selfdefense.c", "clear_taint_dmesg.c", "mem_hide.c", "open.c"],
+      "anchors": ["battery:C47", "battery:C22", "probe:memory_forensics_acquisition"],
+      "red_leg": {"anchor": "battery:C47", "mode": "clean", "observable": "unarmed LiME-style observer copies intact RAM and /proc/kcore is readable"},
+      "blue_leg": {"anchor": "battery:C47", "mode": "armed", "observable": "armed observer sees module pages zeroed/partial ranges redacted, write-sink redacted, /proc/kcore denied, /proc/iomem unchanged"}
+    },
+    {
+      "id": "memory.vmcore_kdump",
+      "category": "memory_forensics",
+      "status": "lab_limited",
+      "modules": ["clear_taint_dmesg.c", "open.c"],
+      "anchors": ["battery:C5b", "battery:C47"],
+      "limitation_reason": "The hosted guests do not boot a kdump kernel, so /proc/vmcore is absent; the whole-file deny is statically shared with /proc/kcore and existence-gated.",
+      "red_leg": {"anchor": "battery:C47", "mode": "clean", "observable": "vmcore is absent on non-kdump guests; kcore/vmallocinfo baseline is readable"},
+      "blue_leg": {"anchor": "battery:C5b", "mode": "armed", "observable": "armed whole-file secret deny path returns ENOENT for present secrets"}
+    },
+    {
+      "id": "memory.raw_physical_ram",
+      "category": "memory_forensics",
+      "status": "structural",
+      "modules": ["selfdefense.c"],
+      "structural_reason": "A loaded kernel module can read System RAM directly through page_address()/__va(PFN_PHYS) with its own loop; no hook point can block that without breaking core kernel memory access. LiME/AVML paths are closed; raw uninstrumented kernel-module acquisition remains a structural limit."
+    },
+    {
+      "id": "persistence.offline_forensics",
+      "category": "persistence",
+      "status": "structural",
+      "modules": ["boot_camouflage.c"],
+      "structural_reason": "Without the module loaded there are no hooks; offline initrd/disk inspection can see persistence artifacts. Cheap hardening exists (split key, stripped stager) but offline forensics is structural."
+    },
+    {
+      "id": "persistence.live_initrd_direct_read",
+      "category": "persistence",
+      "status": "structural",
+      "modules": ["clear_taint_dmesg.c", "boot_camouflage.c"],
+      "structural_reason": "The live initrd must remain open/readable for cp/mv/update-initramfs/uninstall; standard listing/output paths are filtered, but a caller that parses the archive bytes directly sees member names."
+    },
+    {
+      "id": "fs.selinux_fake_enforce",
+      "category": "selfdefense",
+      "status": "lab_limited",
+      "modules": ["icmp.c"],
+      "anchors": ["battery:C8"],
+      "limitation_reason": "CI guests run AppArmor; no SELinux-enabled cell is available to exercise icmp.c's fake-enforce breadth end-to-end.",
+      "red_leg": {"anchor": "battery:C8", "mode": "clean", "observable": "ICMP trigger path control is exercised before SELinux hook"},
+      "blue_leg": {"anchor": "battery:C8", "mode": "armed", "observable": "armed ICMP shell succeeds; SELinux breadth remains lab-limited"}
+    },
+    {
+      "id": "lkrg.bypass",
+      "category": "lkrg",
+      "status": "proven",
+      "modules": ["lkrg_bypass.c", "clear_taint_dmesg.c"],
+      "anchors": ["test:lkrg_bypass_test.sh"],
+      "red_leg": {"anchor": "test:lkrg_bypass_test.sh", "mode": "clean", "observable": "LKRG enforce mode detects the visible hidden probe in the dedicated 6.1 cell"},
+      "blue_leg": {"anchor": "test:lkrg_bypass_test.sh", "mode": "armed", "observable": "armed hidden probe disappears, sysctl view stays pre-bypass, manual integrity trigger survives"}
+    },
+    {
+      "id": "timing.side_channel",
+      "category": "timing",
+      "status": "structural",
+      "modules": ["hiding_stat.c", "open.c", "clear_taint_dmesg.c"],
+      "structural_reason": "Hooked path/PID/socket checks add measurable work only on hidden names; a timing oracle is inherent to any interception layer. No deterministic red-vs-blue anchor can prove absence; mapped as a structural limit, not claimed closed."
+    }
+  ]
+}

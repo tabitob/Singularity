@@ -2341,10 +2341,18 @@ static notrace ssize_t filter_iov_content(struct file *file,
         ret = filter_special_kbuf(file, (char *)kbuf, (ssize_t)total,
                                   (char *)tmp, total + 1);
     } else if (generic_line) {
-        if (is_kmsg)
-            ret = line_contains_sensitive_info((char *)kbuf) ? 0 : (ssize_t)total;
-        else
+        if (is_kmsg) {
+            if (line_contains_sensitive_info((char *)kbuf)) {
+                /* Return a blank line, not 0/EOF, so a kmsg reader advances
+                 * past the filtered record instead of stopping. */
+                ((char *)kbuf)[0] = '\n';
+                ret = 1;
+            } else {
+                ret = (ssize_t)total;
+            }
+        } else {
             ret = (ssize_t)filter_kernel_lines((char *)kbuf, total);
+        }
     } else if (hidden_count > 0 && file && is_procfs_file(file)) {
         ret = filter_json_kbuf((char *)kbuf, (ssize_t)total);
     } else {
@@ -4167,10 +4175,23 @@ static int kret_read_ret(struct kretprobe_instance *ri,
      * branch <4.17 returned these files unfiltered. Kretprobe context has
      * preemption disabled: allocate with GFP_ATOMIC, never GFP_KERNEL. */
     if (nch_tracefs_filter_obj(file, filename)) {
+        bool is_kmsg = is_kmsg_device(filename);
         new_len = filter_buffer_content_gfp(d->buf, ret, GFP_ATOMIC);
         fput(file);
-        if (new_len >= 0 && new_len != ret)
+        if (new_len == 0 && is_kmsg) {
+            /* /dev/kmsg readers (dmesg) read one record at a time; returning
+             * 0 for a filtered record is indistinguishable from EOF and made
+             * dmesg stop at the first sensitive line, hiding every later
+             * record (C26 lost its control row). Emit a blank line instead so
+             * the reader advances without leaking the record. */
+            char nl = '\n';
+            if (!copy_to_user(d->buf, &nl, 1))
+                regs->ax = 1;
+            else
+                regs->ax = 0;
+        } else if (new_len >= 0 && new_len != ret) {
             regs->ax = new_len;
+        }
         return 0;
     }
     fput(file);

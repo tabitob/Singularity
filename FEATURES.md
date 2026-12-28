@@ -31,10 +31,16 @@ Run terakhir: commit **6fbe547** — full-suite **52108430618** (suite=all) hija
 | `/proc/loadavg` + `/proc/sys/kernel/ns_last_pid` menyembunyikan task hidden | clear_taint_dmesg.c | B C49 | red: child visible dihitung; blue: 4 child hidden tidak menambah total/last_pid |
 | Hash initrd substitution juga pada fd>2 (bukan hanya stdout/pipes) | boot_camouflage.c + hooks_write.c | B C50 | red: digest palsu di fd3; blue: baseline digest; comm sha256sum/aide/tripwire/md5sum |
 | Audit: record dari proses tersembunyi dibuang, proses normal tetap tercatat | audit.c | B C24 + H r45 | kontrak = lineage proses, **bukan** path |
+| Audit raw `NETLINK_AUDIT`: payload `finit_module` dibuang, payload kontrol terkirim | audit.c | B C24 | receiver NETLINK_AUDIT mentah; 4.1-4.16 suppression disabled by design |
+| `tpacket_rcv`: paket port/IP tersembunyi dibuang dari AF_PACKET, kontrol tetap diterima | hiding_tcp.c | B C32 | red/blue raw AF_PACKET loopback |
+| Anak dari direktori tersembunyi ikut ENOENT (komponen path), kontrol terlihat | hiding_stat.c + open.c | B C44 | component-wise matching di ftrace dan kprobe |
+| `getcwd` di cwd tersembunyi (setelah re-lock) → ENOENT | hiding_chdir.c | B C44 | unlock window untuk masuk, relock untuk uji |
+| BPF map key hidden PID: x64 + u64 + ia32 di-filter, control key round-trip | bpf_hook.c | B C29 | raw `bpf()` dan `sysprobe bpf32` |
+| Hidden socket >256 inode & >512 child PID dipindai penuh | audit.c + hidden_pids.c + hiding_tcp.c | B C28, C51 | hash 8192 slot + chunked child scan + scan generation/throttle |
 | Selfdefense: modul lain tetap resolve, milik kita tidak | selfdefense.c | B C22 + P r42 | via observer module |
 | Latch-tree (`mod_tree`) tidak memuat entri kita | mod_tree_hide.c | B C22 + P r42 | observer scan window modul |
 | BTF: id kita hilang dari idr walk & `/sys/kernel/btf/<mod>` | bpf_hook.c + hide_module.c | B C25 + P r43 | A/B bpftool, 50 entri sama armed vs unarmed |
-| SysRq-T: row task tersembunyi absen | sysrq_hook.c | B C26 + P r43 | 155 row hadir, beacon absen |
+| SysRq-T: row task tersembunyi absen | sysrq_hook.c | B C26 + P r43 | ftrace hook pada >=4.17; kprobe tier memakai hook `show_state_filter` + filtered walk (sched_show_task kprobe sendiri men-truncate loop di 3.10); dmesg kmsg filter tidak lagi berhenti di baris sensitif |
 | initrd: stat size/ino/ctime(ns)/dev dipalsukan ke baseline | hiding_stat.c + boot_camouflage.c | B C15 (armed r45) | setelah payload di-inject |
 | sha256 initrd = digest baseline (FIM lihat hash lama) | hiding_stat.c | B C15 | |
 | ia32 stat64/fstat64 ikut dipalsukan | hiding_stat.c | B C15 | |
@@ -80,8 +86,8 @@ Run terakhir: commit **6fbe547** — full-suite **52108430618** (suite=all) hija
 
 | Fitur | Modul | Kenapa belum |
 |---|---|---|
-| Timing/side-channel; tracefs `dynamic_debug/control`, `enabled_functions`, `set_ftrace_filter`; raw NETLINK_AUDIT; ia32 `openat2` behavioral parity | lihat `TODO.md` "Audit gaps still open" | Belum ada anchor eksekusi red-vs-blue; sebagian backlog di `research/attack_surface.md` |
-| Accepted residuals: inode/child caps, UDP/RAW sockstat counters, SELinux/BLS cells, `/proc/vmcore` kdump, read initrd langsung, raw physical RAM, unzeroed unload, offline forensics, dll. | lihat `TODO.md` "Residual leaks accepted" | Accepted residual/structural limit — bukan klaim closure |
+| Timing/side-channel | lihat `research/surface_map.json` (`timing.side_channel`) | Structural limit: hook work adds latency only on hidden names; no deterministic absence proof |
+| Lab-limited/structural residuals: SELinux/BLS cells, `/proc/vmcore` kdump, bind-mount alias, live initrd direct read, raw physical RAM, offline forensics, BPF batch/ringbuf loader | lihat `research/surface_map.json` (`lab_limited`/`structural`) | Each has a concrete reason and is mapped; not a closure claim |
 
 ## Ringkasan angka
 

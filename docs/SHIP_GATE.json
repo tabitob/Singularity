@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "evidence": {
+    "full_suite": "52108430618",
+    "full_suite_6_12_rerun": "52115736552",
+    "push_battery": "52104942880",
+    "lkrg": "52104942859",
+    "fast_gate": "52104942916"
+  },
+  "axes": {
+    "kernel": {"score": 9, "note": "hooks/ABI/ia32 parity/oracles; no open P0-P2"},
+    "c2": {"score": 9, "note": "listener/relay/auth/resource limits; no open P0-P2"},
+    "persistence": {"score": 9, "note": "initrd/boot/uninstall residue; no open P0-P2"},
+    "tests": {"score": 9, "note": "battery validity/false-pass risk; no open P0-P2"},
+    "hygiene": {"score": 10, "note": "build/docs/evidence chain; audit 0 gaps"},
+    "stealth": {"score": 9, "note": "hiding-decision correctness; no open P0-P2"}
+  },
+  "open_findings": [],
+  "enforcement": {
+    "surface_map_gate": "scripts/surface_map.py via make audit",
+    "red_vs_blue_gate": "surface_map.py requires red_leg/blue_leg anchors; agentic Oracle compares clean vs armed",
+    "ship_gate_ci_blocker": "scripts/ship_gate.py via make audit in ci/hosted-build.sh (ci.yml)",
+    "matrix_push_suite": "all",
+    "lkrg_pr_trigger": true
+  }
+}

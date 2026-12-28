@@ -23,6 +23,18 @@ name: lkrg-hosted
       - 'lab/**'
       - 'test/lkrg_bypass_test.sh'
       - '.github/workflows/lkrg-hosted.yml'
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - 'modules/**'
+      - 'ftrace/**'
+      - 'include/**'
+      - 'main.c'
+      - 'Makefile'
+      - 'ci/**'
+      - 'lab/**'
+      - 'test/lkrg_bypass_test.sh'
+      - '.github/workflows/lkrg-hosted.yml'
 
 permissions:
   contents: read

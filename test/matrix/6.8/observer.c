@@ -471,7 +471,19 @@ static void obs_lime_scan(void)
                 }
             }
             if (!nz) {
-                bool allzero = true;
+                bool allzero = true, src_nz = false;
+                /* The source page can be concurrently zeroed/reused between
+                 * the snapshot and the copy; that is not redaction. Re-check
+                 * the source's first bytes now: only count a zeroed copy
+                 * when the source is still non-zero. */
+                for (i = 0; i < (int)sizeof(tmp); i++) {
+                    if (((unsigned char *)v)[i]) {
+                        src_nz = true;
+                        break;
+                    }
+                }
+                if (!src_nz)
+                    continue;
                 zeroed++;
                 /* Full module pages are copied entirely from sd_zero_page;
                  * partial registered ranges leave the rest of the page
