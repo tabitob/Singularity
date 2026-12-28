@@ -1,0 +1,12 @@
+{
+  "id": "research_boot_camo_hash_bypass",
+  "surface": "persistence_integrity",
+  "syscall": "openat,read,write",
+  "description": "Run sha256sum on the injected initrd image via an alternate comm name (copy the binary) and via a path not containing the literal 'initrd' (symlink). While armed, the write hook only substitutes when comm matches sha256sum/aide/tripwire/md5sum AND buffer contains 'initrd'; a renamed binary or symlinked path leaks the real (post-inject) hash, which differs from the .cache_hash baseline.",
+  "oracle_mode": "assert",
+  "severity": "high",
+  "probe_timeout": 45,
+  "suspected_file": "modules/boot_camouflage.c",
+  "suspected_line": 200,
+  "script": "research_boot_camo_hash_bypass.sh"
+}
