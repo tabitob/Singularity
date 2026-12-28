@@ -1439,9 +1439,6 @@ def run_blue(
                 return result
         applied = apply_patches(proposal["edits"])
         created_reg = write_regression(reg["name"], reg["content"])
-        (store.root / "patches" / f"{finding['finding_id']}.json").write_text(
-            json.dumps({"proposal": proposal, "applied_at": utc_now()}, indent=2) + "\n"
-        )
         # Revert source for fail-before proof: regression must fail on old module.
         if verify_fail_before:
             revert_patches(applied)
@@ -1535,6 +1532,9 @@ def run_blue(
                 result["status"] = "rejected"
                 result["details"].append(f"commit/PR failed: {cinfo['error']}")
                 return result
+        (store.root / "patches" / f"{finding['finding_id']}.json").write_text(
+            json.dumps({"proposal": proposal, "applied_at": utc_now()}, indent=2) + "\n"
+        )
         return result
     except (ValueError, VMBridgeError, subprocess.SubprocessError, OSError) as exc:
         result["details"].append(f"error: {str(exc)[:8000]}")

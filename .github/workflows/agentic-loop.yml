@@ -299,24 +299,39 @@ jobs:
           python3 - <<'PY'
           import json, pathlib, subprocess, sys
           root = pathlib.Path("artifacts/agentic")
+          try:
+              state = json.loads((root / "state.json").read_text())
+          except Exception as exc:
+              print(f"cannot read state.json: {exc}", file=sys.stderr)
+              sys.exit(1)
+          validated = {
+              p.get("finding_id")
+              for p in state.get("patches", [])
+              if p.get("status") == "validated" and p.get("finding_id")
+          }
           leaks = []
-          fd = root / "findings"
-          if fd.is_dir():
-              for f in sorted(fd.glob("*.json")):
+          for f in state.get("findings", []):
+              if f.get("verdict") != "confirmed_leak":
+                  continue
+              if f.get("finding_id") in validated:
+                  continue
+              detail = f
+              fd = root / "findings" / f"{f.get('finding_id', '')}.json"
+              if fd.is_file():
                   try:
-                      d = json.loads(f.read_text())
+                      detail = json.loads(fd.read_text())
                   except Exception:
-                      continue
-                  if d.get("verdict") == "confirmed_leak" and not (root / "patches" / f.name).exists():
-                      leaks.append(d)
+                      pass
+              leaks.append(detail)
           if not leaks:
-              print("no confirmed leaks; no issue")
+              print("no unpatched confirmed leaks; no issue")
               sys.exit(0)
-          lines = [f"- **{d.get('probe_id','?')}** — {d.get('summary','')[:300]}" for d in leaks]
+          lines = [f"- **{d.get('probe_id','?')}** — {(d.get('summary') or d.get('root_cause_hypothesis') or '')[:300]}" for d in leaks]
+          nl = chr(10)
           body = ("Autonomous adversarial run %s found confirmed leaks without a Blue patch "
-                  "in this run. They are re-triable; next research job should consider them.\\n\\n" % "${{ github.run_id }}") + "\\n".join(lines)
+                  "in this run. They are re-triable; next research job should consider them." % "${{ github.run_id }}") + nl + nl + nl.join(lines)
           title = "agentic: unpatched confirmed leaks (run %s)" % "${{ github.run_id }}"
-          subprocess.run(["gh", "issue", "create", "--title", title, "--body", body], check=False)
+          subprocess.run(["gh", "issue", "create", "--title", title, "--body", body], check=True)
           PY
       - name: Autoland validated patch PRs
         if: always()
