@@ -245,3 +245,24 @@ Claims become findings only after deterministic Oracle verification on clean vs 
 - Authoritative residual/open-gap list: `TODO.md` "Residual leaks accepted"
   and "Audit gaps still open". Repeated research-round notes above are
   historical snapshots, not current status.
+
+
+## Research notes — 2026-12-28T11:40:53Z
+
+## Newly identified surfaces (research round)
+
+### Audit netlink raw path
+- `hook_netlink_unicast` drops NETLINK_AUDIT messages matching hidden PIDs, hidden socket inodes, `/proc/<hidden-pid>` paths, `finit_module`/`init_module`, or the module name. CI guests now run auditd, but the raw netlink subscription path (userspace bound to NETLINK_AUDIT with groups) is a separate delivery channel that bypasses auditd file output. Probe `research_audit_netlink_raw_suppression` verifies no module strings reach any audit consumer while armed.
+- `extract_pid_from_audit_msg` only accepts `pid=` tokens delimited by space/tab/colon/comma/paren. Audit payloads embedding a hidden PID in other positions (quoted argv, path components) may bypass filtering. Backlog: `audit_pid_extraction_edge_tokens`.
+- `hidden_socket_inodes` table caps at 256; overflow silently drops later inodes, un-hiding their `/proc/net` rows and audit references. Backlog: `hidden_socket_inode_table_overflow`.
+- On kernels 4.1-4.16 (matrix cell 4.4) audit hooks are intentionally not installed (SSH-stability guard): finit_module and hidden-PID audit records reach auditd unfiltered on that cell. This is an accepted per-kernel gap; probes must branch on kernel version, not treat it as a regression.
+
+### Beacon kthread comm spoof
+- `beacon.c` renames its hidden kthread to `kworker/u16:0`. While the PID is hidden from /proc, a duplicate comm (real kworker + spoof) is enumerable via `/proc/*/comm` if the PID filter ever misses. Probe `research_beacon_comm_duplicate` counts occurrences.
+
+### Boot camouflage bypasses
+- `bc_try_hash_subst` gates on comm name (sha256sum/aide/tripwire/md5sum) and buffer containing literal `initrd`. A renamed sha256sum copy or a symlinked path (`/tmp/img` -> initrd) bypasses substitution and leaks the real post-inject hash, detectable against the `.cache_hash` baseline. Probe `research_boot_camo_hash_bypass`.
+- Size/ctime spoofing (`bc_stat_fix*`) keys on exact ino/dev; access via `/proc/self/fd/N` or `name_to_handle_at` may bypass. Backlog: `boot_camo_stat_fd_bypass`.
+
+### Compat/ia32 (backlog only)
+- CI VM has no 32-bit libc/busybox; `bc_stat_fix_compat`/`bc_stat_fix64_ia32` paths are untestable without a 32-bit static binary. Do not propose a vacuous probe.

@@ -1,0 +1,12 @@
+{
+  "id": "research_beacon_comm_duplicate",
+  "surface": "process_visibility",
+  "syscall": "openat,read",
+  "description": "Count tasks named kworker/u16:0 in /proc/*/comm while armed vs clean. The beacon kthread spoofs this comm; if the armed count exceeds clean by exactly 1 (or any duplicate exists that clean does not have), the spoof is detectable. Deterministic: pure /proc enumeration, no timing.",
+  "oracle_mode": "assert",
+  "severity": "medium",
+  "probe_timeout": 30,
+  "suspected_file": "modules/beacon.c",
+  "suspected_line": 60,
+  "script": "research_beacon_comm_duplicate.sh"
+}

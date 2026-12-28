@@ -1,0 +1,12 @@
+{
+  "id": "research_audit_netlink_raw_suppression",
+  "surface": "audit_logging",
+  "syscall": "socket,bind,sendto,recvmsg",
+  "description": "Bind a raw NETLINK_AUDIT socket, generate an audit event from a visible process whose payload references a hidden PID (e.g. a process that was hidden then exits, producing an audit record with pid=<hidden>), and verify the message is not delivered while armed but is while clean. Uses python3 socket module only; no auditd dependency.",
+  "oracle_mode": "assert",
+  "severity": "high",
+  "probe_timeout": 45,
+  "suspected_file": "modules/audit.c",
+  "suspected_line": 260,
+  "script": "research_audit_netlink_raw_suppression.sh"
+}

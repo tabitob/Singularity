@@ -213,6 +213,104 @@ techniques:
   - Documentation/trace/kprobetrace.rst
   - Documentation/trace/ftrace.rst
   probe_id: research_tracing_kprobe_events_footprint
+- id: audit_netlink_raw_suppression_gap
+  name: Raw NETLINK_AUDIT message suppression
+  surface: audit_logging
+  description: 'audit.c hooks netlink_unicast and drops NETLINK_AUDIT messages whose
+    payload mentions hidden PIDs, hidden socket inodes, /proc/<hidden-pid> paths,
+    finit_module/init_module, or the module name. CI guests now run auditd, but the
+    raw netlink path (userspace audit socket receiving kernel messages directly, bypassing
+    auditd''s file output) is only covered indirectly. A raw NETLINK_AUDIT receiver
+    can observe whether synthetic messages containing a hidden PID or a finit_module
+    string are delivered or silently dropped while armed. Deterministic: send a synthetic
+    audit message from a visible process referencing a hidden PID and check delivery
+    on a bound NETLINK_AUDIT socket.'
+  priority: high
+  references:
+  - modules/audit.c hook_netlink_unicast
+  - Linux audit netlink protocol
+  probe_id: research_audit_netlink_raw_suppression
+- id: audit_pid_extraction_edge_tokens
+  name: Audit PID extraction bypass via token boundaries
+  surface: audit_logging
+  description: 'extract_pid_from_audit_msg only accepts pid= tokens preceded by space/tab/colon/comma/open-paren
+    or start-of-buffer. Audit messages that embed a hidden PID in other delimiters
+    (e.g. ''pid=123'' at end after ''='' inside a quoted execve argv string, or ''ppid=''
+    confusion is handled but ''pid=123,'' inside a path) may bypass the filter and
+    leak the hidden PID to auditd logs. Test: craft audit-generating events whose
+    payload contains the hidden PID in non-standard token positions and grep audit.log
+    for the PID.'
+  priority: medium
+  references:
+  - modules/audit.c extract_pid_from_audit_msg
+  probe_id: research_audit_pid_token_bypass
+- id: hidden_socket_inode_table_overflow
+  name: Hidden socket inode table overflow leak
+  surface: process_visibility
+  description: 'audit.c caps hidden_socket_inodes at MAX_HIDDEN_INODES=256. If more
+    than 256 hidden socket inodes are registered (e.g. a hidden process opens many
+    sockets), later inodes are silently dropped and their /proc/net rows and audit
+    messages referencing them are no longer suppressed. Test: hidden-lineage process
+    opens >256 sockets, then check whether the 257th socket''s inode appears in /proc/net/unix
+    or an audit message while armed.'
+  priority: medium
+  references:
+  - modules/audit.c MAX_HIDDEN_INODES
+  probe_id: research_audit_socket_inode_overflow
+- id: audit_4_4_hook_gap
+  name: Audit suppression disabled on 4.1-4.16 kernels
+  surface: audit_logging
+  description: 'audit.c explicitly returns 0 from hooking_audit_init on kernels 4.1-4.16
+    (Ubuntu 4.4) because ftrace kprobes on audit paths caused SSH unreachability.
+    On the 4.4 matrix cell, NO audit suppression is active: finit_module audit events,
+    hidden-PID audit records, and module-name audit strings all reach auditd. This
+    is a known accepted gap but must be verified as deterministic per-kernel behavior
+    (probe asserts leak on 4.4, no leak on >=4.17).'
+  priority: high
+  references:
+  - modules/audit.c hooking_audit_init version guard
+  probe_id: research_audit_4_4_gap
+- id: beacon_kthread_comm_spoof_fingerprint
+  name: Beacon kthread comm spoof leaves task_struct fingerprint
+  surface: process_visibility
+  description: 'beacon.c renames its kthread to ''kworker/u16:0'' but a real kworker/u16:0
+    may also exist; two tasks with identical comm is itself anomalous. While the PID
+    is hidden from /proc, /proc/sched_debug (if available), /sys/kernel/debug/sched,
+    or a duplicate-comm check via /proc/*/comm enumeration (counting kworker/u16:0
+    occurrences vs expected) can reveal the spoof. Deterministic: count tasks named
+    kworker/u16:0 in /proc while armed vs clean; armed count exceeding clean by 1
+    is a leak.'
+  priority: medium
+  references:
+  - modules/beacon.c beacon_thread_fn
+  probe_id: research_beacon_comm_duplicate
+- id: boot_camouflage_hash_subst_scope
+  name: Boot camouflage hash substitution scope
+  surface: persistence_integrity
+  description: 'bc_try_hash_subst only fires when current->comm is sha256sum/aide/tripwire/md5sum
+    AND the buffer contains ''initrd'' or (aide/tripwire) ''SHA256''/''Size''. Hash
+    tools with different comm names (sha256sum via busybox, openssl dgst, b2sum, cksum,
+    python hashlib) or paths not containing the literal ''initrd'' (e.g. initramfs,
+    vmlinuz symlinks) bypass substitution and reveal the injected initrd''s real hash.
+    Test: run sha256sum on the initrd via a renamed binary or alternate path and compare
+    output hash against the .cache_hash baseline.'
+  priority: high
+  references:
+  - modules/boot_camouflage.c bc_try_hash_subst
+  probe_id: research_boot_camo_hash_bypass
+- id: boot_camouflage_size_spoof_statx_only
+  name: Initrd size spoof coverage across stat variants
+  surface: filesystem_metadata
+  description: 'bc_stat_fix/bc_stat_fix64_ia32/bc_statx_fix spoof st_size/st_blocks/st_ctime
+    for the injected initrd, but only when the stat call resolves to the exact bc_orig_ino/bc_orig_dev.
+    stat via /proc/self/fd/N readlink-resolved path, open_by_handle_at, or name_to_handle_at
+    may bypass the ino/dev match if the handle path skips the hooked stat layer. Test:
+    stat the initrd via /proc/self/fd after open, and via name_to_handle_at+open_by_handle_at
+    if CAP_DAC_READ_SEARCH, comparing st_size against the baseline.'
+  priority: medium
+  references:
+  - modules/boot_camouflage.c bc_stat_hit
+  probe_id: research_boot_camo_stat_fd_bypass
 backlog:
 - id: open_by_handle_at_bypass
   priority: high
@@ -260,3 +358,23 @@ backlog:
 - id: _proc_locks_and_vmallocinfo
   priority: medium
   note: Cross-check locks and vmallocinfo for hidden process/module footprints.
+- id: audit_pid_extraction_edge_tokens
+  priority: medium
+  note: Craft audit events whose payload embeds a hidden PID in non-standard token
+    positions (quoted argv, path components) and grep audit.log for the PID; tests
+    extract_pid_from_audit_msg delimiter handling.
+- id: hidden_socket_inode_table_overflow
+  priority: medium
+  note: Hidden-lineage process opens >256 sockets; check whether the 257th socket
+    inode appears in /proc/net/unix or audit messages while armed (MAX_HIDDEN_INODES
+    cap).
+- id: audit_4_4_gap_verification
+  priority: high
+  note: On the 4.4 matrix cell, verify audit suppression is absent by design (finit_module
+    records reach auditd); probe must assert leak on 4.4 and no-leak on >=4.17, branching
+    on uname -r.
+- id: boot_camo_stat_fd_bypass
+  priority: medium
+  note: Stat the initrd via /proc/self/fd/N and name_to_handle_at/open_by_handle_at;
+    compare st_size/st_ctime against .cache_hash baseline to test bc_stat_hit ino/dev
+    matching bypass.
