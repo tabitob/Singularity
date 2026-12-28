@@ -1767,29 +1767,60 @@ def run_research(llm: LLM, store: Store, *, max_proposals: int = 3) -> Dict[str,
         {source_digest(max_bytes=120000)}
 
         Return ONLY the JSON schema from your instructions with at most {max_proposals}
-        probe_specs. Each probe_spec must be deterministic, safe, and pass the probe contract.
+        probe_specs. Keep the response compact: at most 3 techniques, at most 2 backlog
+        items, attack_surface_markdown <= 1500 chars, and each probe script <= 4096 chars.
+        Each probe_spec must be deterministic, safe, and pass the probe contract.
+    """)
+    compact_user = textwrap.dedent("""
+        Return ONLY one raw JSON object (no markdown, no fences, no prose) with this
+        compact shape:
+        {"techniques":[{"id":"lower_snake_id","name":"short name","surface":"surface",
+        "description":"<=300 chars","priority":"high"}],
+        "probe_specs":[{"id":"research_<surface>_<slug>","surface":"surface",
+        "description":"<=300 chars","script":"#!/bin/bash\\n...","oracle_mode":"assert",
+        "severity":"high","probe_timeout":45}],
+        "attack_surface_markdown":"<=1000 chars","backlog":[]}
+        Limits: at most 1 technique, at most 1 probe_spec, script <= 3000 chars, total
+        output <= 8000 chars. Focus on one high-value uncovered surface from: tracing,
+        BPF/BTF, kprobe debugfs, audit, timing, compat/ia32, filesystem metadata,
+        process lineage, network, persistence/integrity, logs.
+        Your previous response was truncated or not valid JSON; obey these size limits.
     """)
     data: Any = None
     last_exc: Optional[Exception] = None
     prompt = user
-    for attempt in range(1, 3):
-        raw = llm.chat(system, prompt, max_tokens=8192, json_mode=True)
+    for attempt in range(1, 4):
+        raw = llm.chat(
+            system, prompt,
+            max_tokens=8192 if attempt == 1 else 4096,
+            json_mode=True,
+        )
         try:
-            data = extract_json(raw)
+            parsed = extract_json(raw)
+            finish = getattr(llm, "last_finish_reason", "")
+            if finish == "length":
+                raise ValueError("research response truncated (finish_reason=length)")
+            data = parsed
             break
         except ValueError as exc:
             last_exc = exc
+            finish = getattr(llm, "last_finish_reason", "")
             preview = raw[:400].replace("\n", "\\n")
             log(
                 f"research JSON parse error (attempt {attempt}): {exc}; "
-                f"chars={len(raw)} finish_reason={llm.last_finish_reason} "
+                f"chars={len(raw)} finish_reason={finish} "
                 f"reasoning_chars={llm.last_reasoning_chars} usage={llm.last_usage} "
                 f"preview={preview!r}"
             )
-            prompt = user + (
-                "\n\nYour previous response was not valid JSON. Return ONLY one raw "
-                "JSON object matching the schema now; no markdown, no prose, no fences."
-            )
+            if finish == "length":
+                log("research output hit token limit; retrying with compact schema")
+            if attempt == 1:
+                prompt = compact_user
+            else:
+                prompt = compact_user + (
+                    "\nPrevious retry still failed. Output ONLY the minimal JSON object; "
+                    "drop optional fields and shorten the probe script."
+                )
     if data is None:
         raise ValueError(f"research response is not JSON: {last_exc}")
     if not isinstance(data, dict):
