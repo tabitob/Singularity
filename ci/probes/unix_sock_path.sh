@@ -4,11 +4,17 @@
 # socket with a non-pattern .cache_unix_* name stays visible.
 set -u
 python3 - <<'PYEOF'
-import os, socket, sys
+import os, socket, sys, time
 
 mode = os.environ.get("PROBE_MODE", "clean")
-hidden_path = "/tmp/.cache_helper_uxprobe.sock"
-control_path = "/tmp/.cache_unix_uxprobe.sock"
+# The hidden path cannot be unlinked while armed (unlink of a hidden path is
+# denied), so use a fresh path per run to avoid EADDRINUSE on repeated probes
+# in the same armed VM.
+tag = f"{os.getpid()}-{time.time_ns()}"
+hidden_name = f".cache_helper_uxprobe_{tag}.sock"
+control_name = f".cache_unix_uxprobe_{tag}.sock"
+hidden_path = "/tmp/" + hidden_name
+control_path = "/tmp/" + control_name
 
 def bind(path):
     try:
@@ -25,12 +31,12 @@ control = bind(control_path)
 with open("/proc/net/unix", "r") as f:
     table = f.read()
 
-if ".cache_unix_uxprobe.sock" not in table:
+if control_name not in table:
     # Control must always be visible; if not, the probe itself is broken.
     print("PROBE-BROKEN: control socket missing from /proc/net/unix")
     sys.exit(1)
 
-hidden_visible = ".cache_helper_uxprobe.sock" in table
+hidden_visible = hidden_name in table
 
 if mode == "clean":
     # On clean the hidden name must be visible too; absence there is a
@@ -45,7 +51,11 @@ else:
         sys.exit(1)
     print("ok: hidden socket path absent from /proc/net/unix (armed)")
 
-hidden.close()
-control.close()
+for s, path in ((hidden, hidden_path), (control, control_path)):
+    s.close()
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
 sys.exit(0)
 PYEOF
