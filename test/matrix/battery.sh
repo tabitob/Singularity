@@ -3953,7 +3953,9 @@ if pid == 0:
         # Batch lookup: map has hidden parent key + control key 1.
         bkeys = ctypes.create_string_buffer(16)
         bvals = ctypes.create_string_buffer(32)
-        ba = struct.pack('<QQQQIIQQ', 0, 0, ctypes.addressof(bkeys),
+        boutb = ctypes.create_string_buffer(8)
+        ba = struct.pack('<QQQQIIQQ', 0, ctypes.addressof(boutb),
+                         ctypes.addressof(bkeys),
                          ctypes.addressof(bvals), 2, fdb, 0, 0)
         br, be, bout = bpf_buf(24, ba)
         if be in (22, 38, 95) or br in (-22, -38, -95):
@@ -3972,7 +3974,9 @@ if pid == 0:
         if fdu >= 0:
             uk = ctypes.create_string_buffer(struct.pack('<II', parent, 1), 8)
             uv = ctypes.create_string_buffer(b'\x06' * 8 + b'\x07' * 8, 16)
-            uba = struct.pack('<QQQQIIQQ', 0, 0, ctypes.addressof(uk),
+            ubout = ctypes.create_string_buffer(8)
+            uba = struct.pack('<QQQQIIQQ', 0, ctypes.addressof(ubout),
+                              ctypes.addressof(uk),
                               ctypes.addressof(uv), 2, fdu, 0, 0)
             ur, ue, _ = bpf_buf(26, uba)
             if ue in (22, 38, 95) or ur in (-22, -38, -95):

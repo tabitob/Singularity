@@ -979,36 +979,33 @@ static notrace bool nch_bpf_map_from_fd(u32 map_fd, struct bpf_map **map_out,
 }
 
 /* Copy one batch entry leftwards in user memory without a large allocation.
- * The chunk loop is safe for overlapping dst < src (compaction direction). */
+ * Use get_user/put_user byte transfers: they do not run hardened-usercopy
+ * stack-frame checks on a local scratch buffer (Ubuntu 5.15 FRAME_POINTER=y
+ * aborts copy_from_user to a module stack object called through a kprobe/
+ * ftrace hook with BAD_STACK). Safe for overlapping dst < src. */
 static notrace int nch_user_move(u64 dst, u64 src, size_t len)
 {
-    char tmp[64];
-
     while (len) {
-        size_t n = len < sizeof(tmp) ? len : sizeof(tmp);
+        u8 v;
 
-        if (copy_from_user(tmp, (const void __user *)(unsigned long)src, n))
+        if (get_user(v, (u8 __user *)(unsigned long)src))
             return -EFAULT;
-        if (copy_to_user((void __user *)(unsigned long)dst, tmp, n))
+        if (put_user(v, (u8 __user *)(unsigned long)dst))
             return -EFAULT;
-        src += n;
-        dst += n;
-        len -= n;
+        src++;
+        dst++;
+        len--;
     }
     return 0;
 }
 
 static notrace void nch_zero_user(u64 ptr, size_t len)
 {
-    static const char zeros[64];
-
     while (ptr && len) {
-        size_t n = len < sizeof(zeros) ? len : sizeof(zeros);
-
-        if (copy_to_user((void __user *)(unsigned long)ptr, zeros, n))
+        if (put_user((u8)0, (u8 __user *)(unsigned long)ptr))
             return;
-        ptr += n;
-        len -= n;
+        ptr++;
+        len--;
     }
 }
 

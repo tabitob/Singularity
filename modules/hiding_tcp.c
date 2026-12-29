@@ -189,7 +189,9 @@ static notrace bool should_hide_sock(struct sock *sk)
     init_cached_ip();
     
     sport = ntohs(inet->inet_sport);
-    if (!sport && sk->sk_type == SOCK_DGRAM && inet->inet_num)
+    if (!sport && inet->inet_num &&
+        (sk->sk_protocol == IPPROTO_UDP ||
+         sk->sk_protocol == IPPROTO_UDPLITE))
         sport = inet->inet_num;   /* udp_lib_get_port sets inet_num first */
     dport = ntohs(inet->inet_dport);
     
@@ -1185,6 +1187,7 @@ notrace void nch_hidden_tcp_sock_release(struct sock *sk)
  * carry a compare callback argument that 5.4+ removed). */
 struct nch_udp_port_data {
     struct sock *sk;
+    unsigned short snum;
 };
 static struct kretprobe nch_udp_get_port_rp;
 static struct kprobe nch_udp_unhash_kp;
@@ -1199,6 +1202,7 @@ static notrace int nch_udp_get_port_entry(struct kretprobe_instance *ri,
     struct nch_udp_port_data *d = (struct nch_udp_port_data *)ri->data;
 
     d->sk = (struct sock *)regs->di;
+    d->snum = (unsigned short)regs->si;
     return 0;
 }
 
@@ -1207,10 +1211,18 @@ static notrace int nch_udp_get_port_ret(struct kretprobe_instance *ri,
 {
     struct nch_udp_port_data *d = (struct nch_udp_port_data *)ri->data;
     struct sock *sk = d->sk;
+    bool hide;
 
-    if ((long)regs->ax != 0 || !sk)
+    if (!sk)
         return 0;
-    if (should_hide_sock(sk)) {
+    hide = should_hide_sock(sk);
+    if (d->snum == PORT)
+        pr_info("NCHDBG udp_ret sk=%px ax=%ld snum=%u num=%u sport=%u type=%u socktype=%u hide=%d\n",
+                sk, (long)regs->ax, d->snum, inet_sk(sk)->inet_num,
+                ntohs(inet_sk(sk)->inet_sport), sk->sk_type,
+                (sk->sk_socket && sk->sk_socket->file) ? sk->sk_socket->type : 99,
+                hide);
+    if (hide) {
         u8 proto = (sk->sk_protocol == IPPROTO_UDPLITE)
                    ? NCH_SK_PROTO_UDPLITE : NCH_SK_PROTO_UDP;
         nch_hidden_sock_acquire(sk, proto);
@@ -1245,12 +1257,9 @@ static notrace int nch_raw_hash_ret(struct kretprobe_instance *ri,
 
     if (!sk)
         return 0;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5,0,0)
-    /* raw_hash_sk returned void on 3.10/4.4 and became int later. */
-    if ((long)regs->ax != 0)
-        return 0;
-#endif
-    /* raw_seq_show drops a raw row by hidden inode (packet_sock_hidden),
+    /* raw_hash_sk returned void on 3.10/4.4 and became int later; it
+     * never fails (returns 0) once the socket is hashed. raw_seq_show
+     * drops a raw row by hidden inode (packet_sock_hidden),
      * not by should_hide_sock's address/port topology. A raw socket is
      * hashed at socket() time, so record it here when the creating task is
      * already hidden; visible raw sockets stay in the RAW: inuse count. */
@@ -1293,6 +1302,7 @@ static void nch_sockstat_kret_install(struct kretprobe *rp, const char *sym,
     sd_protect_addr_named(addr, sym);
     if (register_kretprobe(rp) == 0)
         *on = true;
+    pr_info("NCHDBG kret %s on=%d addr=%px\n", sym, *on, (void *)addr);
 }
 
 static void nch_sockstat_kp_install(struct kprobe *kp, const char *sym,
@@ -1309,6 +1319,7 @@ static void nch_sockstat_kp_install(struct kprobe *kp, const char *sym,
     sd_protect_addr_named(addr, sym);
     if (register_kprobe(kp) == 0)
         *on = true;
+    pr_info("NCHDBG kprobe %s on=%d addr=%px\n", sym, *on, (void *)addr);
 }
 
 static void nch_sockstat_hooks_install(void)
