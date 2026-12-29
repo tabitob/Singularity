@@ -1010,10 +1010,19 @@ static notrace void nch_net_count_add_locked(struct net *net, int family,
         return;
     for (i = 0; i < NCH_NET_COUNT_MAX; i++) {
         if (nch_net_counts[i].net == net) {
-            if (family == AF_INET)
+            if (family == AF_INET) {
                 atomic_add(delta, &nch_net_counts[i].v4[proto]);
-            else if (family == AF_INET6)
+                if (proto == NCH_SK_PROTO_UDP)
+                    pr_info("NCHDBG add_existing net=%px fam=%d proto=%d delta=%d slot=%d val=%d\n",
+                            net, family, proto, delta, i,
+                            atomic_read(&nch_net_counts[i].v4[proto]));
+            } else if (family == AF_INET6) {
                 atomic_add(delta, &nch_net_counts[i].v6[proto]);
+                if (proto == NCH_SK_PROTO_UDP)
+                    pr_info("NCHDBG add_existing6 net=%px fam=%d proto=%d delta=%d slot=%d val=%d\n",
+                            net, family, proto, delta, i,
+                            atomic_read(&nch_net_counts[i].v6[proto]));
+            }
             return;
         }
         if (!nch_net_counts[i].net && free_slot < 0)
@@ -1051,6 +1060,9 @@ static notrace void nch_net_count_add_locked(struct net *net, int family,
             atomic_set(&nch_net_counts[free_slot].v4[proto], delta);
         else if (family == AF_INET6)
             atomic_set(&nch_net_counts[free_slot].v6[proto], delta);
+        if (proto == NCH_SK_PROTO_UDP)
+            pr_info("NCHDBG add_new net=%px fam=%d proto=%d delta=%d slot=%d\n",
+                    net, family, proto, delta, free_slot);
     }
 }
 
@@ -1070,6 +1082,9 @@ static notrace int nch_net_count_get(struct net *net, bool v6, int proto)
         }
     }
     spin_unlock_irqrestore(&nch_net_count_lock, flags);
+    if (proto == NCH_SK_PROTO_UDP)
+        pr_info("NCHDBG get net=%px proto=%d v6=%d val=%d\n",
+                net, proto, v6, val);
     return val < 0 ? 0 : val;
 }
 
@@ -1130,6 +1145,9 @@ notrace void nch_hidden_sock_acquire(struct sock *sk, u8 proto)
         return;
     if (proto >= NCH_SK_PROTO_NUM)
         return;
+    if (proto == NCH_SK_PROTO_UDP)
+        pr_info("NCHDBG acquire sk=%px fam=%u proto=%u net=%px nr=%d\n",
+                sk, sk->sk_family, proto, sock_net(sk), nch_tracked_sock_nr);
     spin_lock_irqsave(&nch_net_count_lock, flags);
     for (i = 0; i < nch_tracked_sock_nr; i++) {
         if (nch_tracked_socks[i].sk == sk) {
@@ -1225,6 +1243,7 @@ static notrace int nch_udp_get_port_ret(struct kretprobe_instance *ri,
     if (hide) {
         u8 proto = (sk->sk_protocol == IPPROTO_UDPLITE)
                    ? NCH_SK_PROTO_UDPLITE : NCH_SK_PROTO_UDP;
+        pr_info("NCHDBG udp_acquire proto=%u fam=%u\n", proto, sk->sk_family);
         nch_hidden_sock_acquire(sk, proto);
     }
     return 0;

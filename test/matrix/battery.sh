@@ -3964,7 +3964,8 @@ if pid == 0:
             bcnt = struct.unpack_from('<I', bout, 32)[0] if len(bout) >= 36 else 0
             bk = [struct.unpack_from('<I', bkeys, i * 4)[0]
                   for i in range(min(bcnt, 2))]
-            if br == 0 and bcnt == 1 and 1 in bk and parent not in bk:
+            ok_rc = (br == 0) or (br == -1 and be == 2)
+            if ok_rc and bcnt == 1 and 1 in bk and parent not in bk:
                 print("BATCH_LOOKUP_OK")
             else:
                 print("BATCH_LOOKUP_BAD", br, be, bcnt, bk)

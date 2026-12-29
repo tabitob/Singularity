@@ -1074,7 +1074,9 @@ static notrace long nch_bpf_batch_dispatch(const struct pt_regs *regs,
 
         fdput(mf);
         rc = orig_fn(regs);
-        if (rc != 0)
+        /* Batch lookup returns -ENOENT after filling the last entries when
+         * the map is exhausted; those entries still need filtering. */
+        if (rc != 0 && rc != -ENOENT)
             return rc;
         if (get_user(count, &uattr->batch.count) ||
             get_user(keys, &uattr->batch.keys) ||
