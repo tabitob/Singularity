@@ -145,7 +145,7 @@
       "id": "unix_sock_path_hidden",
       "surface": "network",
       "syscall": "bind",
-      "description": "A bound unix socket at a .cache_* path must not appear in /proc/net/unix while armed; the socket table must honor the same basename rule as regular files.",
+      "description": "A bound unix socket whose path contains a full hidden token (.cache_helper) must not appear in /proc/net/unix while armed; a .cache_unix_* control stays visible.",
       "script": "unix_sock_path.sh",
       "oracle_mode": "assert",
       "severity": "medium",

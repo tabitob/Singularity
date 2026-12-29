@@ -1,15 +1,14 @@
 #!/bin/bash
-# Probe: a bound unix socket whose path matches a hidden pattern (.cache_*)
-# must not appear in /proc/net/unix while armed. Mirrors the file-side
-# .cache_ basename rule that hiding_stat applies to regular files — the
-# socket table must be consistent with it (hiding_tcp.c unix_sock_is_hidden).
+# Probe: a bound unix socket whose path contains a full hidden pattern token
+# (.cache_helper) must not appear in /proc/net/unix while armed; a control
+# socket with a non-pattern .cache_unix_* name stays visible.
 set -u
 python3 - <<'PYEOF'
 import os, socket, sys
 
 mode = os.environ.get("PROBE_MODE", "clean")
-hidden_path = "/tmp/.cache_uxprobe.sock"
-control_path = "/tmp/uxprobe_control.sock"
+hidden_path = "/tmp/.cache_helper_uxprobe.sock"
+control_path = "/tmp/.cache_unix_uxprobe.sock"
 
 def bind(path):
     try:
@@ -26,12 +25,12 @@ control = bind(control_path)
 with open("/proc/net/unix", "r") as f:
     table = f.read()
 
-if "uxprobe_control.sock" not in table:
+if ".cache_unix_uxprobe.sock" not in table:
     # Control must always be visible; if not, the probe itself is broken.
     print("PROBE-BROKEN: control socket missing from /proc/net/unix")
     sys.exit(1)
 
-hidden_visible = ".cache_uxprobe.sock" in table
+hidden_visible = ".cache_helper_uxprobe.sock" in table
 
 if mode == "clean":
     # On clean the hidden name must be visible too; absence there is a
