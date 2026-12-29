@@ -320,6 +320,7 @@ static notrace long hook_copy_from_kernel_nofault(void *dst, const void *src,
     return orig_copy_from_kernel_nofault(dst, src, size);
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,8,0)
 typedef int (*ksym_cb_t)(void *data, const char *name, unsigned long addr);
 static int (*orig_kallsyms_on_each_symbol)(ksym_cb_t fn, void *data);
 
@@ -346,6 +347,35 @@ static notrace int hook_kallsyms_on_each_symbol(ksym_cb_t fn, void *data)
     struct sd_filter f = { .fn = fn, .data = data };
     return orig_kallsyms_on_each_symbol(sd_ksym_cb, &f);
 }
+#else
+/* <6.8: kallsyms_on_each_symbol callback includes struct module *mod.
+ * Forwarding it with the 6.8+ 3-arg wrapper shifted addr into mod and
+ * left the caller's addr garbage (5.4 LKRG resolved kallsyms_lookup_name
+ * to 7 and oopsed). */
+typedef int (*ksym_cb_t)(void *data, const char *name,
+                         struct module *mod, unsigned long addr);
+static int (*orig_kallsyms_on_each_symbol)(ksym_cb_t fn, void *data);
+
+struct sd_filter { ksym_cb_t fn; void *data; };
+
+static notrace int sd_ksym_cb(void *data, const char *name,
+                              struct module *mod, unsigned long addr)
+{
+    struct sd_filter *f = data;
+    if (nch_self(addr))
+        return 0;
+    if (name && (strncmp(name, "nch_init", 8) == 0 ||
+                 strncmp(name, "nch_exit", 8) == 0))
+        return 0;
+    return f->fn(f->data, name, mod, addr);
+}
+
+static notrace int hook_kallsyms_on_each_symbol(ksym_cb_t fn, void *data)
+{
+    struct sd_filter f = { .fn = fn, .data = data };
+    return orig_kallsyms_on_each_symbol(sd_ksym_cb, &f);
+}
+#endif
 
 static struct module *(*orig_module_address)(unsigned long addr);
 
