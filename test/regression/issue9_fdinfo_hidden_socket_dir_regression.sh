@@ -21,14 +21,55 @@ control_dir = "/tmp/reg_ctrl_dir_" + tag
 control_child = os.path.join(control_dir, "plain_child.txt")
 hidden_child = os.path.join(hidden_dir, "plain_child.txt")
 
+def unlock_cmd(cmd):
+    nch_dir = os.environ.get("NCH_DIR", "")
+    script = os.path.join(nch_dir, "scripts", "unlock.py") if nch_dir else ""
+    if not script or not os.path.exists(script):
+        return False
+    r = subprocess.run(
+        [sys.executable, script, cmd],
+        env=dict(os.environ),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return r.returncode == 0
+
 fc = fh = None
+used_unlock = False
 try:
-    for d in (control_dir, hidden_dir):
-        try:
-            os.mkdir(d, 0o700)
-        except OSError as e:
-            if e.errno != errno.EEXIST:
+    try:
+        os.mkdir(control_dir, 0o700)
+    except OSError as e:
+        if e.errno != errno.EEXIST:
+            raise
+    try:
+        os.mkdir(hidden_dir, 0o700)
+    except OSError as e:
+        if e.errno == errno.EEXIST:
+            pass
+        elif mode == "armed" and e.errno in (errno.ENOENT, errno.EACCES, errno.EPERM):
+            # Legacy (<4.17) stat/mkdir hooks refuse creating a hidden
+            # directory outright. Use the unlock window to materialize the
+            # pre-existing-hidden-dir state, then relock before probing.
+            if not unlock_cmd("--write"):
                 raise
+            used_unlock = True
+            for _ in range(40):
+                try:
+                    os.mkdir(hidden_dir, 0o700)
+                    break
+                except OSError as e2:
+                    if e2.errno == errno.EEXIST:
+                        break
+                    if e2.errno not in (errno.ENOENT, errno.EACCES, errno.EPERM):
+                        raise
+                    time.sleep(0.1)
+            else:
+                raise OSError(errno.ENOENT, "unlock timeout creating hidden dir", hidden_dir)
+            unlock_cmd("--remove")
+            time.sleep(2.0)  # <4.17 cached unlock state refreshes at 1 Hz
+        else:
+            raise
     fc = os.open(control_child, os.O_CREAT | os.O_RDWR, 0o600)
     os.write(fc, b"x")
     fh = os.open(hidden_child, os.O_CREAT | os.O_RDWR, 0o600)
@@ -88,8 +129,13 @@ finally:
                 os.close(fd)
             except OSError:
                 pass
+    if used_unlock:
+        unlock_cmd("--write")
+        time.sleep(0.2)
     for d in (hidden_dir, control_dir):
         shutil.rmtree(d, ignore_errors=True)
+    if used_unlock:
+        unlock_cmd("--remove")
 
 # ---- Part 2: hidden-port UDP fdinfo, cross-process ----
 def nonloopback_ip():
