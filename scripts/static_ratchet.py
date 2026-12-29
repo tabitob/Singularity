@@ -702,6 +702,10 @@ def main():
         and "elfutils-libelf-devel" in gr
         and "lkrg_sysctl_fake_read" in text("modules/clear_taint_dmesg.c")
         and "lkrg_sysctl_fake_iov" in text("modules/clear_taint_dmesg.c")
+        and "lkrg_put_user_bytes" in text("modules/clear_taint_dmesg.c")
+        and "kret_pread_entry" in text("modules/clear_taint_dmesg.c")
+        and "kret_preadv_entry" in text("modules/clear_taint_dmesg.c")
+        and "MODULE_STATE_COMING" in text("modules/lkrg_bypass.c")
         and "lkrg_pos64(regs->si, regs->di)" in text("modules/clear_taint_dmesg.c"),
     )
 

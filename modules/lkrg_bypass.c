@@ -245,13 +245,13 @@ static const char *lkrg_sysctl_names[] = {
 notrace int lkrg_sysctl_plausible(const char *name, char *out, size_t outsz)
 {
     unsigned int v = 0;
-    int i;
 
     if (!name || !out || !outsz)
         return -1;
 
-    /* Only the six fields we zero have "plausible" = saved pre-bypass
-     * values; everything else reads through the real file untouched. */
+    /* Only the fields we zero have "plausible" = saved pre-bypass
+     * values; everything else reads through the real file untouched.
+     * Fallbacks match LKRG 1.0.1's compiled defaults. */
     if (strcmp(name, "pint_validate") == 0)
         v = lkrg_ctrl_saved ? saved_lkrg_ctrl.p_pint_validate : 1;
     else if (strcmp(name, "pint_enforce") == 0)
@@ -265,9 +265,9 @@ notrace int lkrg_sysctl_plausible(const char *name, char *out, size_t outsz)
     else if (strcmp(name, "umh_enforce") == 0)
         v = lkrg_ctrl_saved ? saved_lkrg_ctrl.p_umh_enforce : 1;
     else if (strcmp(name, "kint_validate") == 0)
-        v = lkrg_ctrl_saved ? saved_lkrg_ctrl.p_kint_validate : 1;
+        v = lkrg_ctrl_saved ? saved_lkrg_ctrl.p_kint_validate : 3;
     else if (strcmp(name, "kint_enforce") == 0)
-        v = lkrg_ctrl_saved ? saved_lkrg_ctrl.p_kint_enforce : 1;
+        v = lkrg_ctrl_saved ? saved_lkrg_ctrl.p_kint_enforce : 2;
     else
         return -1;   /* not one of ours — real file serves truth */
 
@@ -488,6 +488,8 @@ static unsigned int (*orig_p_ed_enforce_validation_paranoid)(void) = NULL;
 
 static notrace unsigned int hook_p_ed_enforce_validation_paranoid(void)
 {
+    lkrg_relax_controls();
+
     if (atomic_read(&umh_bypass_active) > 0 || hidden_pid_count() > 0 || child_pid_count() > 0)
         return 0;
 
@@ -523,6 +525,8 @@ static int (*orig_p_ed_enforce_pcfi)(struct task_struct *task, void *orig,
 static notrace int hook_p_ed_enforce_pcfi(struct task_struct *task, void *orig,
     struct pt_regs *regs)
 {
+    lkrg_relax_controls();
+
     if (atomic_read(&umh_bypass_active) > 0 || should_hide_task(task ? task : current))
         return 0;
 
@@ -593,11 +597,33 @@ static void lkrg_setup_workfn(struct work_struct *work)
 static notrace int module_notify(struct notifier_block *nb, unsigned long action, void *data)
 {
     struct module *mod = data;
-    
+
     if (!mod) return NOTIFY_DONE;
 
-    if (action == MODULE_STATE_LIVE && strstr(mod->name, nch_lkrg_name()))
+    if (!strstr(mod->name, nch_lkrg_name()))
+        return NOTIFY_DONE;
+
+    if (action == MODULE_STATE_COMING) {
+        /* LKRG registers syscall hooks and starts validating during its
+         * module_init.  When LKRG is loaded AFTER Singularity (the
+         * lkrg-after leg), waiting for MODULE_STATE_LIVE + delayed work
+         * leaves a window where LKRG kills normal tasks (pCFI invalid
+         * stack trace).  Install our bypass hooks and relax controls
+         * synchronously as soon as the module image/symbols exist. */
+        try_install_hooks();
+        lkrg_relax_controls();
         schedule_delayed_work(&lkrg_setup_work, msecs_to_jiffies(LKRG_SETUP_DELAY_MS));
+        return NOTIFY_DONE;
+    }
+
+    if (action == MODULE_STATE_LIVE) {
+        /* Retry synchronously after init (covers symbols not visible at
+         * COMING), then keep the delayed retry for late registration. */
+        lkrg_relax_controls();
+        try_install_hooks();
+        lkrg_relax_controls();
+        schedule_delayed_work(&lkrg_setup_work, msecs_to_jiffies(LKRG_SETUP_DELAY_MS));
+    }
 
     return NOTIFY_DONE;
 }
