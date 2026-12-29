@@ -8,7 +8,7 @@ set -u
 MODE="${PROBE_MODE:-clean}"
 
 python3 - "$MODE" <<'PY'
-import errno, fcntl, os, shutil, socket, subprocess, sys, time
+import errno, fcntl, os, shutil, socket, struct, subprocess, sys, time
 
 mode = sys.argv[1]
 tag = "%d_%d" % (os.getpid(), int(time.time() * 1000))
@@ -16,8 +16,8 @@ fail = 0
 
 # ---- Part 1: plain child inside a hidden-pattern directory ----
 hidden_tok = bytes.fromhex("63616368655f68656c706572").decode()
-hidden_dir = "/dev/shm/" + "." + hidden_tok + "_dir_" + tag
-control_dir = "/dev/shm/reg_ctrl_dir_" + tag
+hidden_dir = "/tmp/" + "." + hidden_tok + "_dir_" + tag
+control_dir = "/tmp/reg_ctrl_dir_" + tag
 control_child = os.path.join(control_dir, "plain_child.txt")
 hidden_child = os.path.join(hidden_dir, "plain_child.txt")
 
@@ -60,6 +60,27 @@ try:
     elif not hrow:
         print("PROBE-BROKEN: hidden-dir child flock row missing on clean")
         fail = 1
+
+    def fdinfo_readable(fd):
+        try:
+            with open("/proc/self/fdinfo/%d" % fd) as f:
+                f.read()
+            return True
+        except OSError:
+            return False
+
+    c_fdinfo = fdinfo_readable(fc)
+    h_fdinfo = fdinfo_readable(fh)
+    if not c_fdinfo:
+        print("PROBE-BROKEN: control child fdinfo denied")
+        fail = 1
+    if mode == "armed":
+        if h_fdinfo:
+            print("LEAK: fdinfo of child inside hidden dir readable armed")
+            fail = 1
+    elif not h_fdinfo:
+        print("PROBE-BROKEN: hidden-dir child fdinfo missing on clean")
+        fail = 1
 finally:
     for fd in (fh, fc):
         if fd is not None:
@@ -71,21 +92,41 @@ finally:
         shutil.rmtree(d, ignore_errors=True)
 
 # ---- Part 2: hidden-port UDP fdinfo, cross-process ----
-ip = None
-try:
-    out = subprocess.check_output(
-        ["ip", "-4", "-o", "addr", "show", "scope", "global"]
-    ).decode(errors="replace")
-    for line in out.splitlines():
-        parts = line.split()
-        if len(parts) >= 4 and "/" in parts[3]:
-            ip = parts[3].split("/")[0]
-            break
-except Exception:
-    ip = None
+def nonloopback_ip():
+    try:
+        out = subprocess.check_output(
+            ["ip", "-4", "-o", "addr", "show", "scope", "global"],
+            stderr=subprocess.DEVNULL,
+        ).decode(errors="replace")
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) >= 4 and "/" in parts[3]:
+                addr = parts[3].split("/")[0]
+                if not addr.startswith("127.") and addr != "0.0.0.0":
+                    return addr
+    except Exception:
+        pass
+    # Minimal guests (3.10/4.4 images) may not ship iproute2.
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            for _idx, name in socket.if_nameindex():
+                req = struct.pack("256s", name.encode()[:15])
+                res = fcntl.ioctl(s.fileno(), 0x8915, req)  # SIOCGIFADDR
+                addr = socket.inet_ntoa(res[20:24])
+                if not addr.startswith("127.") and addr != "0.0.0.0":
+                    return addr
+        finally:
+            s.close()
+    except Exception:
+        pass
+    return None
+
+ip = nonloopback_ip()
 
 if not ip:
-    print("capability=absent no_nonloopback_ip")
+    print("PROBE-BROKEN: no nonloopback IPv4 address")
+    fail = 1
 else:
     c = h = None
     try:
@@ -95,12 +136,9 @@ else:
         try:
             h.bind(("0.0.0.0", 8443))
         except OSError as e:
-            if mode == "armed" and e.errno == errno.EADDRINUSE:
-                h = None
-                print("ok: hidden udp port already held")
-            else:
-                print("PROBE-BROKEN: hidden udp bind errno=%d" % e.errno)
-                fail = 1
+            h = None
+            print("PROBE-BROKEN: hidden udp bind errno=%d" % e.errno)
+            fail = 1
         if h is not None:
             with open("/proc/net/udp") as f:
                 udp = f.read()
@@ -137,7 +175,13 @@ else:
                 os.close(w)
                 os._exit(0)
             os.close(w)
-            data = os.read(r, 64).decode()
+            chunks = []
+            while True:
+                chunk = os.read(r, 64)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            data = b"".join(chunks).decode()
             os.close(r)
             os.waitpid(pid, 0)
             parts = data.split()
