@@ -705,7 +705,8 @@ def main():
         and "lkrg_put_user_bytes" in text("modules/clear_taint_dmesg.c")
         and "kret_pread_entry" in text("modules/clear_taint_dmesg.c")
         and "kret_preadv_entry" in text("modules/clear_taint_dmesg.c")
-        and "MODULE_STATE_COMING" in text("modules/lkrg_bypass.c")
+        and "MODULE_STATE_LIVE" in text("modules/lkrg_bypass.c")
+        and "MODULE_STATE_COMING" not in text("modules/lkrg_bypass.c")
         and "lkrg_pos64(regs->si, regs->di)" in text("modules/clear_taint_dmesg.c"),
     )
 
