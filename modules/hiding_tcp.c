@@ -1205,15 +1205,33 @@ static asmlinkage long (*orig_raw_seq_show)(struct seq_file *seq, void *v);
 static asmlinkage long (*orig_icmp_seq_show)(struct seq_file *seq, void *v);
 static asmlinkage long (*orig_netlink_seq_show)(struct seq_file *seq, void *v);
 
+/* Persistence artifact names are kept out of nch_patterns so filesystem
+ * copies remain visible to initramfs/run-parts.  AF_UNIX socket names have
+ * no such constraint (abstract names never touch disk; a socket path in
+ * /proc/net/unix is only metadata), so match them as substrings anywhere in
+ * the name.  The dotless "cache_*" spelling covers probe/operator names
+ * derived from .cache_helper/.cache_sysdata. */
+static notrace bool unix_artifact_substring(const char *path)
+{
+    if (!path || !path[0])
+        return false;
+    if (strstr(path, "cache_"))
+        return true;
+    if (strstr(path, nch_paf_2()) || strstr(path, nch_paf_3()) ||
+        strstr(path, nch_paf_4()) || strstr(path, nch_paf_5()) ||
+        strstr(path, nch_paf_6()))
+        return true;
+    return false;
+}
+
 /* One bound address, either namespace:
- * - pathname: sun_path[0] != '\0', match the full path and the .cache_
- *   basename rule like the file side does;
+ * - pathname: sun_path[0] != '\0', match the full path and artifact names;
  * - abstract: sun_path[0] == '\0', the name starts at sun_path[1] and has
  *   no filesystem presence at all, so /proc/net/unix (and ss -x) are the
- *   only places it shows — match patterns against &sun_path[1] (the
- *   sun_path[0] guard used to skip this whole block and left abstract
- *   sockets named with hidden patterns visible; found by red_net_unix_
- *   sock_abstract_hidden in loop 50368683888). */
+ *   only places it shows — match patterns and artifact names against
+ *   &sun_path[1] (the sun_path[0] guard used to skip this whole block and
+ *   left abstract sockets named with hidden patterns visible; found by
+ *   red_net_unix_sock_abstract_hidden in loop 50368683888). */
 static notrace bool unix_addr_is_hidden(const struct sockaddr_un *name)
 {
     const char *path;
@@ -1225,36 +1243,22 @@ static notrace bool unix_addr_is_hidden(const struct sockaddr_un *name)
     path = name->sun_path;
     if (!path[0]) {
         /* Abstract namespace: the name follows the NUL and never hits the
-         * filesystem, so the whole name IS the basename — apply the .cache_
-         * rule to path[0] directly (strrchr('/') would never match). */
+         * filesystem, so the whole name IS the basename — apply pattern and
+         * artifact substring matching to path[1] directly (strrchr('/')
+         * would never match). */
         path = path + 1;
         if (!path[0])
             return false;
         for (i = 0; nch_patterns[i] != NULL; i++)
             if (strstr(path, nch_patterns[i]))
                 return true;
-        if (path[0] == '.' && strncmp(path + 1, "cache_", 6) == 0)
-            return true;
-        /* The persistence artifact names (zz-netcore, zz-system-cache,
-         * 59-blk-cache-sync, kmod-net-mgr, .cache_*) are excluded from
-         * nch_patterns only because the FILESYSTEM copies must stay visible
-         * to run-parts/initramfs while armed. An abstract socket name has
-         * zero filesystem presence — hiding it cannot affect initramfs
-         * regeneration — so artifact-name matching applies here. The zz-*
-         * names match as PREFIXES: an operator channel derives its name
-         * from the artifact scheme (found by red_net_unix_abstract_hidden
-         * in loop 50378915879: abstract socket <zz-netcore>_probe leaked in
-         * /proc/net/unix because zz-netcore is a prefix of the name, not a
-         * substring of any nch_patterns entry, and nch_is_artifact_name is
-         * exact-match for filesystem basenames). */
-        if (strncmp(path, nch_paf_5(), 10) == 0 ||
-            strncmp(path, nch_paf_2(), 15) == 0)
-            return true;
-        return nch_is_artifact_name(path);
+        return unix_artifact_substring(path);
     }
     for (i = 0; nch_patterns[i] != NULL; i++)
         if (strstr(path, nch_patterns[i]))
             return true;
+    if (unix_artifact_substring(path))
+        return true;
     bname = strrchr(path, '/');
     if (bname && bname[1] == '.' && strncmp(bname + 2, "cache_", 6) == 0)
         return true;
