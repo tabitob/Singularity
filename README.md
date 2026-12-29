@@ -360,6 +360,11 @@ Singularity implements comprehensive evasion against Linux Kernel Runtime Guard:
 
 Hidden processes are invisible to all LKRG integrity verification mechanisms.
 
+**CI validation:** `lkrg-hosted` runs `test/lkrg_bypass_test.sh` on every hosted
+kernel cell (3.10, 4.4, 5.4, 5.10, 5.15, 6.1, 6.8, 6.12) against LKRG 1.0.1
+in default enforce mode; run **52494587363** at **412a78e** is green on all
+8 cells (red, armed, and late-load `after` legs).
+
 ### Falco Bypass
 
 Singularity implements a comprehensive anti-EDR defense system that prevents eBPF-based security tools from detecting hidden processes and network connections. The protection works by intercepting kernel functions that eBPF programs use to collect and report data.

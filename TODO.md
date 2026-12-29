@@ -41,6 +41,10 @@ write-filter pipe copy-back fix (included in verified builds), trigger retries a
 in C40/C41. 3.10/6.1 have no Proxmox VM/image and were not re-run after
 these fixes (local QEMU prohibited); prior local runs exposed C26/C36/C41,
 which now pass on the shared 4.4/6.12 tiers.
+LKRG CI (2026-12-29): `.github/workflows/lkrg-hosted.yml` runs
+`test/lkrg_bypass_test.sh` across every hosted kernel cell in
+`ci/cells-hosted.txt` (3.10–6.12), red -> armed -> reboot -> after per cell;
+run **52494587363** at **412a78e** is green on all 8 cells.
 
 ## Prior state — 2026-12-27 (HEAD 6fbe547; dynamic_debug tracefs leak fixed; C31c/C21-ia32/C50 coverage; issues audited)
 Latest evidence: full-suite dispatch **52108430618** (6fbe547, suite=all)
@@ -93,13 +97,15 @@ must also appear in `scripts/static_ratchet.py` `MODULE_TEST_GAP`, which fails t
 CI gate if a module is unanchored and unlisted. Removing an entry means adding a
 test, not deleting the gate.
 - None. `modules/lkrg_bypass.c` is anchored by `test/lkrg_bypass_test.sh` in the
-  dedicated 6.1 `lkrg` suite (`.github/workflows/lkrg-hosted.yml`): red leg loads
-  LKRG 1.0.1 in default enforce mode and proves the hidden probe is visible;
-  armed leg proves the probe disappears, the pre-bypass sysctl view survives,
-  and a manual LKRG integrity trigger does not panic the VM.
+  dedicated `lkrg` matrix suite (`.github/workflows/lkrg-hosted.yml`) over every
+  hosted kernel cell (3.10-6.12): red leg loads LKRG 1.0.1 in default enforce
+  mode and proves the hidden probe is visible; armed leg proves the probe
+  disappears, the default sysctl view survives via read/pread/readv/preadv/
+  preadv2, and a manual trigger does not panic; after leg loads LKRG while
+  Singularity is armed.
 
 ## Audit follow-ups deferred (2026-12-21)
-- LKRG CI + `/proc/sys/lkrg/*` read EOF: **closed** (`.github/workflows/lkrg-hosted.yml`, `test/lkrg_bypass_test.sh`) — 6.1 cell builds LKRG 1.0.1 in-guest; red leg proves LKRG enforce + visible probe, armed leg proves hidden probe + spoofed sysctl + manual trigger survival; fixed `lkrg_sysctl_fake_read` f_pos/short-read EOF so `cat` no longer loops, and `lkrg_sysctl_fake_iov` now serves readv/preadv/preadv2 plus ia32 variants with the same offset/EOF/short-read semantics (readv advances `f_pos`; preadv uses syscall offset; ia32 uses 8-byte compat iovec layout).
+- LKRG CI + `/proc/sys/lkrg/*` read EOF: **closed** (`.github/workflows/lkrg-hosted.yml`, `test/lkrg_bypass_test.sh`) — all 8 hosted kernel cells (3.10-6.12) build LKRG 1.0.1 in-guest; run **52494587363** @ **412a78e** green; red leg proves LKRG enforce + visible probe, armed leg proves hidden probe + spoofed sysctl + manual trigger survival, after leg covers LKRG loading while Singularity is armed; fixed `lkrg_sysctl_fake_read` f_pos/short-read EOF so `cat` no longer loops, and `lkrg_sysctl_fake_iov` now serves readv/preadv/preadv2 plus ia32 variants with the same offset/EOF/short-read semantics (readv advances `f_pos`; preadv uses syscall offset; ia32 uses 8-byte compat iovec layout).
 - `/proc/loadavg` and `/proc/sys/kernel/ns_last_pid` filtering: **closed** (C49, 66cb4d3) — hidden live tasks are subtracted from loadavg total, and hidden PIDs are replaced by the nearest visible PID in both loadavg last_pid and ns_last_pid.
 - Path/read/fstat hot-path optimizations: **accepted residual by
   deliberate choice (2026-12-24)**. A naive cached-token skip is unsafe:

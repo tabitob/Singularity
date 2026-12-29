@@ -512,8 +512,8 @@
       "status": "proven",
       "modules": ["lkrg_bypass.c", "clear_taint_dmesg.c"],
       "anchors": ["test:lkrg_bypass_test.sh"],
-      "red_leg": {"anchor": "test:lkrg_bypass_test.sh", "mode": "clean", "observable": "LKRG enforce mode detects the visible hidden probe in the dedicated 6.1 cell"},
-      "blue_leg": {"anchor": "test:lkrg_bypass_test.sh", "mode": "armed", "observable": "armed hidden probe disappears, sysctl view stays pre-bypass, manual integrity trigger survives"}
+      "red_leg": {"anchor": "test:lkrg_bypass_test.sh", "mode": "clean", "observable": "LKRG 1.0.1 enforce mode sees the visible hidden probe across all hosted kernel cells (3.10-6.12)"},
+      "blue_leg": {"anchor": "test:lkrg_bypass_test.sh", "mode": "armed", "observable": "armed hidden probe disappears, default sysctl view survives via read/pread/readv/preadv/preadv2, manual integrity trigger survives, and late-load after leg passes"}
     },
     {
       "id": "timing.side_channel",
