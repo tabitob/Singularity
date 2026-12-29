@@ -124,11 +124,10 @@ test, not deleting the gate.
   <4.17 kprobe tier for 3.10/4.x) and clear_taint_dmesg subtracts the v6 count
   from TCP6: inuse on read/pread/readv/kretprobe paths. C51 runs a hidden ::1
   listener and asserts TCP6 inuse == visible /proc/net/tcp6 rows (red 3 != 2 on
-  3.10 before 91e42b1, green on all 8 after). Accepted residual: UDP/RAW
-  protocol inuse counters in sockstat{,6} are not subtracted (UDP hashing is
-  udp_lib_hash/udp_unhash4 internals that changed across 3.10-6.12; hooking
-  them safely across all tiers is not viable without a per-version UDP table
-  walk). Rows in /proc/net/udp{,6}/raw are still filtered.
+  3.10 before 91e42b1, green on all 8 after). UDP/RAW protocol inuse counters:
+  code/test added in the 2026-12-29 pass (udp_lib_get_port/raw_hash_sk and
+  unhash kprobes feed per-net UDP/UDPLITE/RAW counters; C51 checks UDP/UDP6
+  rows); armed-matrix verification pending.
 - PID oracle ioprio_set: **closed (2026-12-26; 2dd7061, matrix 51889592298).**
   ioprio_set(IOPRIO_WHO_PROCESS, hidden_pid, ...) returned 0 for a same-uid
   hidden task (C42 red: hidden got=0 want=-3). Hooked __x64_sys_ioprio_set,
@@ -218,12 +217,22 @@ Fresh audit residuals (2026-12-27; post-f59923a kernel changes are the clear_tai
   hook + loader PR_SET_NAME fallback, C26), kprobe write-filter pipe
   copy-back fix (included in verified builds), battery trigger-retry/liveness harness fixes (C40/C41), and
   procedure gates (surface map + ship gate + CI defaults).
-- Remaining accepted residuals: BPF `BPF_MAP_*_BATCH` and ringbuf/perf program
-  loading (no adversarial BPF loader in hosted images); short-read per-chunk
-  filter bypass; legacy statfs/perf 4.17-5.15/wait4/negative-kill/audit args
-  and SysRq keys other than -T; proc magic-link/bind-mount aliases; fsnotify
-  <5.9; selfdefense BTF slab and write-sink cross-page. (sock_diag UDP ANY is
-  now covered by C36.)
+- Closed in the 2026-12-29 code pass (static/build verified; armed-matrix
+  evidence pending the next CI run): `perf_event_open` PID oracle on
+  4.17-5.15 via direct kprobe argument rewrite (C42); BPF
+  `BPF_MAP_*_BATCH` + `GET_NEXT_KEY`/`DELETE`/`LOOKUP_AND_DELETE` hidden-key
+  filtering (C29); old-signature `fsnotify` suppression on 3.10/4.4/5.4
+  (C43); UDP/UDPLITE/RAW sockstat inuse tracking (C51); kprobe-tier
+  `pwrite64` content filtering and `current_tracer` fake-success;
+  kprobe-tier `/proc/<pid>/numa_maps` suppression via `seq_path` kretprobe
+  (C13d); and cross-page selfdefense write-sink redaction up to 32 KiB
+  (C22).
+- Remaining accepted residuals: BPF ringbuf/perf program loading (no
+  adversarial BPF loader in hosted images); short-read per-chunk filter
+  bypass; legacy statfs/wait4/negative-kill/audit args and SysRq keys other
+  than -T; proc magic-link/bind-mount aliases; selfdefense BTF slab and
+  write-sink chunks >32 KiB or pool exhaustion. (sock_diag UDP ANY is now
+  covered by C36.)
 
 - Historical residuals still tracked: SELinux fake-enforce breadth (CI guests run AppArmor; icmp.c hooks probe-verified locally), BLS/systemd-boot persist CI cell (install/uninstall globs fixed and covered by C19/update_e2e; needs UEFI/OVMF on runner), write-hook substitution limited to stdout/pipes, and forged `open_by_handle_at` aliases for pre-arm bind mounts (path-string aliases and hidden-directory descendants now covered by C44 component matching; bind-mount inode policy remains lab-limited). The old "C2 skipped in fresh-insmod cell" note is stale and removed: C8 runs unconditionally in every battery mode.
 
@@ -315,7 +324,7 @@ Fresh audit residuals (2026-12-27; post-f59923a kernel changes are the clear_tai
   red-vs-blue absence proof.
 - Accepted-residual fixtures still missing: SELinux fake-enforce breadth (no
   SELinux CI cell), BLS/systemd-boot persist CI cell, `/proc/vmcore` kdump
-  cell, bind-mount alias inode policy, BPF batch/ringbuf program loader.
+  cell, bind-mount alias inode policy, BPF ringbuf/perf program loader.
 - Procedure enforcement: **fixed** — `research/surface_map.json` +
   `scripts/surface_map.py` cover every battery case/probe/regression/module;
   `scripts/ship_gate.py` enforces six-axis scoreboard, zero P0-P2 findings,

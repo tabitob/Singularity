@@ -379,7 +379,9 @@ the INT3 context; d_path only reads kernel memory), the decision is
 `should_hide_path_kern` on the truncated path, truncation fails open,
 and a hit returns `NCH_HIDE_ZERO` so the real show_map_vma never
 prints the line. Battery C13d now executes on legacy cells.
-`show_numa_map` stays ftrace-only (no battery coverage).
+`show_numa_map` is covered on <4.17 by a kretprobe on `seq_path`
+(restricted to `numa_maps` seq_files) that rewinds the just-rendered
+hidden-path line; C13d also checks `/proc/<pid>/numa_maps`.
 
 **Phase 6 (landed, 0a28bc3):** `vfs_readlink` runs as a Kretprobe pair
 (`nch_rl_entry` saves buffer+bufsiz from the C-ABI `di/si/dx`;
@@ -389,16 +391,29 @@ under `pagefault_disable` and rewrites the return to `-ENOENT` when
 tier's post-filter; copy failure fails open). Battery C13e now
 executes on legacy cells.
 
-**Still empty on <4.17** (`write32` is unnecessary — see above;
-`pwrite64`, `io_uring_enter`, …): consequences on 3.10/4.4:
+**Remaining <4.17 limits** (`write32` is unnecessary — see above;
+`io_uring_enter` is >=5.1 only): consequences on 3.10/4.4:
 
-- taint/marker filtering of `pwrite64` does not run; the writev and
-  zero-copy families never had content filtering on any tier (ftrace
-  tier only checks the target file), so nothing regressed there.
-- `boot_camouflage` hash substitution runs for `write` only.
-- ftrace/tracing-file taint scrubbing (`hooked_write_ftrace`) passes
-  through unfiltered on <4.17 (documented gap, low value: writing to
-  tracefs from a hidden task is already an anomaly).
+- `sys_pwrite64` now shares `nch_write_kp` (same first three C-ABI
+  args as `sys_write`), so taint/marker filtering and anti-forensic
+  path drops apply to `pwrite64` too; content still caps at
+  `BUF_SIZE` (4096) in INT3 context, and the writev/zero-copy families
+  remain target-file-only on every tier.
+- `boot_camouflage` hash substitution still runs for `write` only.
+- writes to `current_tracer` are now faked as successful without
+  changing the tracer (matching the ftrace tier); `ftrace_enabled` /
+  `tracing_on` writes still pass through on <4.17 because the
+  ftrace-tier readback scrubber (`hooked_write_ftrace`) is not
+  INT3-safe.
+- `fsnotify` on <5.9 uses the old six-argument signature: ftrace on
+  4.17-5.8 (qstr name on 5.4+, unsigned-char name below 5.4) and a
+  kprobe pre_handler on 3.10/4.4; the pre-5.9 battery C43 runs the
+  same red/blue inotify check on all cells.
+- 4.17-5.15 `perf_event_open` uses a direct kprobe on the syscall
+  wrapper that rewrites a hidden pid to an unallocated pid, so the
+  syscall itself returns `-ESRCH` without needing a skip trampoline.
+- selfdefense write-sink redaction now covers multi-page chunks via a
+  separate 8-slot x 8-page scratch pool (up to 32 KiB per chunk).
 
 **To convert the rest:** each hook needs a kprobe pre_handler with the
 same drop/scrub/pass contract above (`regs->di` = fd directly on

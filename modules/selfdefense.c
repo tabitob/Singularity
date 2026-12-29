@@ -742,6 +742,18 @@ static char sd_wpool[SD_WPOOL_PAGES][PAGE_SIZE] __attribute__((aligned(PAGE_SIZE
 static u64 sd_wpool_bm;
 static DEFINE_SPINLOCK(sd_pool_lock);
 
+/* Write-sink buffers can span more than one page (kernel_write/vfs_write of a
+ * direct-map buffer crossing a page boundary). Keep a small multi-page pool
+ * separate from the single-page read pool; each slot is virtually contiguous
+ * and is released by the same kretprobe ret handler. */
+#define SD_WPOOL_WRITE_SLOTS 8
+#define SD_WPOOL_WRITE_PAGES 8
+#define SD_WRITE_SLOT_BASE 1000
+static char sd_wpool_write[SD_WPOOL_WRITE_SLOTS][SD_WPOOL_WRITE_PAGES * PAGE_SIZE]
+                        __attribute__((aligned(PAGE_SIZE)));
+static unsigned long sd_wpool_write_bm;
+static DEFINE_SPINLOCK(sd_wpool_write_lock);
+
 static notrace int sd_pool_alloc(void)
 {
     unsigned long flags;
@@ -768,6 +780,42 @@ static notrace void sd_pool_free(int idx)
     spin_lock_irqsave(&sd_pool_lock, flags);
     sd_wpool_bm &= ~(1ULL << idx);
     spin_unlock_irqrestore(&sd_pool_lock, flags);
+}
+
+static notrace int sd_wpool_write_alloc(void)
+{
+    unsigned long flags;
+    int i, ret = -1;
+
+    spin_lock_irqsave(&sd_wpool_write_lock, flags);
+    for (i = 0; i < SD_WPOOL_WRITE_SLOTS; i++) {
+        if (!(sd_wpool_write_bm & (1UL << i))) {
+            sd_wpool_write_bm |= (1UL << i);
+            ret = i;
+            break;
+        }
+    }
+    spin_unlock_irqrestore(&sd_wpool_write_lock, flags);
+    return ret;
+}
+
+static notrace void sd_wpool_write_free(int idx)
+{
+    unsigned long flags;
+
+    if (idx < 0 || idx >= SD_WPOOL_WRITE_SLOTS)
+        return;
+    spin_lock_irqsave(&sd_wpool_write_lock, flags);
+    sd_wpool_write_bm &= ~(1UL << idx);
+    spin_unlock_irqrestore(&sd_wpool_write_lock, flags);
+}
+
+static notrace void sd_pool_release(int slot)
+{
+    if (slot >= SD_WRITE_SLOT_BASE)
+        sd_wpool_write_free(slot - SD_WRITE_SLOT_BASE);
+    else
+        sd_pool_free(slot);
 }
 
 #define SD_MAX_PARTIAL 768
@@ -923,8 +971,92 @@ static notrace const void *sd_redact_read_page(const void *src, int *slot)
     return out;
 }
 
-/* Write-sink variant (kernel_write/vfs_write/kernel_sendmsg): same pool
- * lifetime, and the requested chunk must fit in one page. */
+/* Write-sink variant (kernel_write/vfs_write/kernel_sendmsg). A chunk that
+ * fits in one page keeps the fast single-page pool path; a chunk crossing a
+ * page boundary uses a contiguous multi-page scratch slot so every source
+ * page is checked and partial ranges on later pages are redacted too. */
+static notrace const void *sd_redact_src_multi(const void *buf, size_t count,
+                                               int *slot)
+{
+    unsigned long base = (unsigned long)buf & PAGE_MASK;
+    unsigned long off = (unsigned long)buf & ~PAGE_MASK;
+    size_t pages = (off + count + PAGE_SIZE - 1) >> PAGE_SHIFT;
+    unsigned long flags;
+    char *scratch;
+    bool hidden = false;
+    int s, p, i;
+
+    if (pages > SD_WPOOL_WRITE_PAGES)
+        return NULL;
+
+    spin_lock_irqsave(&sd_pages_lock, flags);
+    for (p = 0; p < (int)pages; p++) {
+        unsigned long phys = sd_va_phys((void *)(base +
+                                                 (unsigned long)p * PAGE_SIZE));
+
+        if (!phys)
+            continue;
+        if (sd_is_mod_page(phys)) {
+            hidden = true;
+            break;
+        }
+        for (i = 0; i < sd_partial_count; i++) {
+            if (sd_partial[i].phys == phys) {
+                hidden = true;
+                break;
+            }
+        }
+        if (hidden)
+            break;
+    }
+    spin_unlock_irqrestore(&sd_pages_lock, flags);
+    if (!hidden)
+        return NULL;
+
+    s = sd_wpool_write_alloc();
+    if (s < 0)
+        return NULL;
+    scratch = sd_wpool_write[s];
+    memset(scratch, 0, pages * PAGE_SIZE);
+
+    spin_lock_irqsave(&sd_pages_lock, flags);
+    for (p = 0; p < (int)pages; p++) {
+        unsigned long page_va = base + (unsigned long)p * PAGE_SIZE;
+        unsigned long phys = sd_va_phys((void *)page_va);
+        size_t start = (p == 0) ? off : 0;
+        size_t end = off + count - (size_t)p * PAGE_SIZE;
+        size_t len;
+        bool mod_page = phys && sd_is_mod_page(phys);
+
+        if (end > PAGE_SIZE)
+            end = PAGE_SIZE;
+        if (start >= end)
+            continue;
+        len = end - start;
+        if (!mod_page)
+            memcpy(scratch + (size_t)p * PAGE_SIZE + start,
+                   (const void *)(page_va + start), len);
+        if (!phys)
+            continue;
+        for (i = 0; i < sd_partial_count; i++) {
+            size_t zstart, zend;
+
+            if (sd_partial[i].phys != phys)
+                continue;
+            zstart = sd_partial[i].off;
+            zend = sd_partial[i].off + sd_partial[i].len;
+            if (zend > PAGE_SIZE)
+                zend = PAGE_SIZE;
+            if (zstart < PAGE_SIZE && zend > zstart)
+                memset(scratch + (size_t)p * PAGE_SIZE + zstart, 0,
+                       zend - zstart);
+        }
+    }
+    spin_unlock_irqrestore(&sd_pages_lock, flags);
+    *slot = SD_WRITE_SLOT_BASE + s;
+    return scratch + off;
+}
+
 static notrace const void *sd_redact_src(const void *buf, size_t count, int *slot)
 {
     unsigned long off, phys, flags;
@@ -937,11 +1069,11 @@ static notrace const void *sd_redact_src(const void *buf, size_t count, int *slo
         return NULL;
     if (!buf || !count)
         return NULL;
-    phys = sd_va_phys(buf);
-    if (!phys)
-        return NULL;
     off = (unsigned long)buf & ~PAGE_MASK;
     if (count > PAGE_SIZE - off)
+        return sd_redact_src_multi(buf, count, slot);
+    phys = sd_va_phys(buf);
+    if (!phys)
         return NULL;
     if (sd_is_mod_page(phys))
         return sd_zero_page + off;
@@ -975,7 +1107,7 @@ static int notrace sd_pool_rp_ret(struct kretprobe_instance *ri,
                                   struct pt_regs *regs)
 {
     if (ri->data)
-        sd_pool_free(*(int *)ri->data);
+        sd_pool_release(*(int *)ri->data);
     return 0;
 }
 

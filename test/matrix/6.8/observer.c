@@ -42,24 +42,32 @@ MODULE_PARM_DESC(lime_conc,
                  "concurrent partial-page write redaction stress (2 kthreads)");
 
 static void *obs_mod_v;
+static void *obs_mod_cross_v;
 static void *obs_part_v;
 static unsigned long obs_part_off;
 static void *obs_intact_v;
+static void *obs_intact_cross_v;
 
-static ssize_t obs_write64_at(struct file *f, const void *buf, loff_t pos)
+static ssize_t obs_write_len_at(struct file *f, const void *buf, size_t len,
+                                loff_t pos)
 {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
-    return kernel_write(f, buf, 64, &pos);
+    return kernel_write(f, buf, len, &pos);
 #else
     {
         mm_segment_t oldfs = get_fs();
         ssize_t ret;
         set_fs(KERNEL_DS);
-        ret = vfs_write(f, (const char __user *)buf, 64, &pos);
+        ret = vfs_write(f, (const char __user *)buf, len, &pos);
         set_fs(oldfs);
         return ret;
     }
 #endif
+}
+
+static ssize_t obs_write64_at(struct file *f, const void *buf, loff_t pos)
+{
+    return obs_write_len_at(f, buf, 64, pos);
 }
 
 static ssize_t obs_write64(struct file *f, const void *buf)
@@ -497,11 +505,19 @@ static void obs_lime_scan(void)
                 if (allzero) {
                     if (!obs_mod_v)
                         obs_mod_v = v;
+                    if (!obs_mod_cross_v && pfn + 1 <= endpfn &&
+                        pfn_valid(pfn + 1) &&
+                        page_address(pfn_to_page(pfn + 1)))
+                        obs_mod_cross_v = v;
                 }
             } else if (memcmp(tmp, vpage, sizeof(tmp)) == 0) {
                 intact++;
                 if (!obs_intact_v)
                     obs_intact_v = v;
+                if (!obs_intact_cross_v && pfn + 1 <= endpfn &&
+                    pfn_valid(pfn + 1) &&
+                    page_address(pfn_to_page(pfn + 1)))
+                    obs_intact_cross_v = v;
             }
         }
     }
@@ -519,6 +535,25 @@ static void obs_lime_scan(void)
                             "/tmp/.obs_lime_wp");
     if (obs_intact_v)
         obs_lime_write_test(obs_intact_v, "/tmp/.obs_lime_wc");
+    /* Cross-page write-sink fixture: a module page followed by a valid page.
+     * The target redactor must produce a contiguous buffer with the module
+     * page zeroed; the old one-page-only path returned NULL and leaked it. */
+    if (obs_mod_cross_v) {
+        struct file *f = filp_open("/tmp/.obs_lime_wx",
+                                   O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (!IS_ERR(f)) {
+            obs_write_len_at(f, obs_mod_cross_v, PAGE_SIZE + 64, 0);
+            filp_close(f, NULL);
+        }
+    }
+    if (obs_intact_cross_v) {
+        struct file *f = filp_open("/tmp/.obs_lime_wxc",
+                                   O_WRONLY | O_CREAT | O_TRUNC, 0600);
+        if (!IS_ERR(f)) {
+            obs_write_len_at(f, obs_intact_cross_v, PAGE_SIZE + 64, 0);
+            filp_close(f, NULL);
+        }
+    }
     /* Control: an unrelated module's own text must NOT be redacted, and
      * its return address must not be mistaken for a self-write. */
     obs_lime_write_test((void *)obs_lime_scan, "/tmp/.obs_lime_wt");

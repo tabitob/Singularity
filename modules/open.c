@@ -1561,7 +1561,7 @@ static notrace bool nch_open_should_deny(const char __user *upath, int flags)
      * the hiding is for always opens an existing file without O_CREAT). */
     if (flags & O_CREAT)
         return false;
-    return should_hide_path_kern(buf);
+    return should_hide_path_kern_atomic(buf);
 }
 /* String half extracted for the INT3 callers (kprobe tier): the same
  * whole-file-secret + pattern decisions, on an already-copied buffer. */
@@ -1571,7 +1571,7 @@ static notrace bool nch_open_should_deny_str(const char *buf)
     b = b ? b + 1 : buf;
     if (strncmp(buf, "/proc/", 6) == 0 && nch_proc_secret_name(b))
         return true;
-    return should_hide_path_kern(buf);
+    return should_hide_path_kern_atomic(buf);
 }
 
 /* <4.17: the ia32 table calls the SAME sys_* wrappers as x64, and the C
@@ -1625,7 +1625,7 @@ static notrace bool nch_open_kret_should_hide(const char __user *upath)
     if (copied < 0 || copied == NCH_OPEN_BUF - 1)
         return false;           /* fault or truncation: fail-open */
     buf[copied] = '\0';
-    return should_hide_path_kern(buf);
+    return should_hide_path_kern_atomic(buf);
 }
 
 static notrace int nch_open_add_entry(struct kretprobe_instance *ri,

@@ -85,7 +85,7 @@ static int nch_getcwd_ret(struct kretprobe_instance *ri,
     if (copied <= 0)
         return 0;
     buf[copied] = '\0';
-    if (should_hide_path_kern(buf))
+    if (should_hide_path_kern_atomic(buf))
         regs->ax = (unsigned long)(-ENOENT);
     return 0;
 }

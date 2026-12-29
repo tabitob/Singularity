@@ -27,7 +27,7 @@ canonical ids. Status is one of:
 | `bpf.map_keys` | proven | C29 raw bpf() map key hidden-PID filter + control key |
 | `bpf.ringbuf_perf` | lab_limited | helper hooks present; no adversarial BPF program loader in hosted cells |
 | `bpf.map_u64_ia32` | proven | C29 x64/u64/ia32 raw bpf() map key filtering + control keys |
-| `bpf.map_batch` | lab_limited | BPF_MAP_*_BATCH needs a raw batch loader; single-key paths covered by C29 |
+| `bpf.map_batch` | lab_limited | C29 now drives raw BPF_MAP_*_BATCH + GET_NEXT_KEY/delete against a pre-hide hidden key; armed-matrix evidence pending before promotion to proven |
 
 ## Filesystem metadata
 
@@ -42,7 +42,7 @@ canonical ids. Status is one of:
 | `fs.rename_unlink_link_dirfd` | proven | C6c, C7, c52_path_variants_regression.sh |
 | `fs.chdir_getcwd` | proven | C44 (chdir/fchdir + getcwd inside re-locked hidden cwd) |
 | `fs.readlink_maps` | proven | C13d, C13e, C48 |
-| `fs.fsnotify` | proven | C43 (fsnotify hook on >=5.9; older signature is lab-limited) |
+| `fs.fsnotify` | proven | C43 (7-arg >=5.9 hook; hiding_notify.c also implements the old 6-arg signature for 3.10/4.4/5.4, pending armed confirmation on those cells) |
 | `fs.proc_fd_symlink` | proven | C28, C37, probe proc_fd_symlink_consistency |
 | `fs.ocreat_existing_content` | proven | probe open_ocreat_existing_content, C6c |
 | `fs.hidden_dir_children` | proven | C44, issue9_fdinfo_hidden_socket_dir_regression.sh component-wise hidden-path matching hides children of hidden dirs; control child visible |
@@ -67,7 +67,7 @@ canonical ids. Status is one of:
 | `net.tcp_procfs` | proven | C13, C41, C51, probe network_procfs_hidden_ports |
 | `net.udp_raw_ping_packet` | proven | C36, C35, C34, C33, C32, issue9_fdinfo_hidden_socket_dir_regression.sh |
 | `net.unix_procfs` | proven | C13b, C13c, probe unix_sock_path_hidden, issue8_unix_socket_tokens_regression.sh |
-| `net.sockstat` | proven | C51 (v4+v6 read/pread/readv, >64 sockets) |
+| `net.sockstat` | proven | C51 (v4+v6 read/pread/readv, >64 sockets; 2026-12-29 adds UDP/UDPLITE/RAW counters, armed confirmation pending) |
 | `net.conntrack` | proven | C27, probe network_procfs_hidden_ports |
 | `net.sock_diag` | proven | C13, C13b, C13c, C36 (ss/sock_diag) |
 | `net.tpacket_raw` | proven | C32 raw AF_PACKET reader: hidden port/IP packets dropped, control delivered |

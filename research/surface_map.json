@@ -117,9 +117,9 @@
       "status": "lab_limited",
       "modules": ["bpf_hook.c"],
       "anchors": ["battery:C29"],
-      "limitation_reason": "BPF_MAP_*_BATCH raw batch syscall commands need a batch-key loader not available in the hosted images; C29 covers single-key x64/u64/ia32 lookup and update paths.",
-      "red_leg": {"anchor": "battery:C29", "mode": "control", "observable": "control map keys round-trip in armed state"},
-      "blue_leg": {"anchor": "battery:C29", "mode": "armed", "observable": "single-key hidden PID keys are filtered"}
+      "limitation_reason": "C29 now drives raw BPF_MAP_*_BATCH and GET_NEXT_KEY against a pre-hide hidden key; the batch filter code is in bpf_hook.c, but armed-matrix evidence is pending before marking this surface proven.",
+      "red_leg": {"anchor": "battery:C29", "mode": "control", "observable": "control map keys and batch entries round-trip in armed state"},
+      "blue_leg": {"anchor": "battery:C29", "mode": "armed", "observable": "single-key, batch, and next-key hidden PID keys are filtered"}
     },
     {
       "id": "fs.readdir_getdents",

@@ -97,7 +97,7 @@ static int hook_show_map_vma_kp(struct pt_regs *regs)
     p = d_path(&f->f_path, buf, NCH_MAPS_PATH_BUF);
     if (IS_ERR(p))
         return 0;               /* fail-open: let the line print */
-    return should_hide_path_kern(p) ? NCH_HIDE_ZERO : 0;
+    return should_hide_path_kern_atomic(p) ? NCH_HIDE_ZERO : 0;
 }
 
 /* Fallback site for kernels where show_map_vma is inlined into its
@@ -124,7 +124,7 @@ static int hook_show_map_kp(struct pt_regs *regs)
     p = d_path(&f->f_path, buf, NCH_MAPS_PATH_BUF);
     if (IS_ERR(p))
         return 0;               /* fail-open: let the line print */
-    return should_hide_path_kern(p) ? NCH_HIDE_ZERO : 0;
+    return should_hide_path_kern_atomic(p) ? NCH_HIDE_ZERO : 0;
 }
 
 /* Tail-scan suppression for the <4.17 seq_file_path kretprobe below:
@@ -152,7 +152,7 @@ static notrace void nch_maps_suppress_tail(struct seq_file *m)
     saved = buf[end];
     buf[end] = '\0';
     for (i = start; i < end; i++) {
-        if (buf[i] == '/' && should_hide_path_kern(&buf[i])) {
+        if (buf[i] == '/' && should_hide_path_kern_atomic(&buf[i])) {
             hit = start;
             break;
         }
@@ -209,6 +209,37 @@ static notrace int nch_sfp_ret(struct kretprobe_instance *ri,
     return 0;
 }
 
+/* show_numa_map (fs/proc/task_mmu.c) renders the VMA path through
+ * seq_path(), not seq_file_path(). seq_path is an exported symbol on every
+ * supported kernel, so a kretprobe there closes /proc/<pid>/numa_maps on
+ * the <4.17 kprobe tier too. Restrict to the numa_maps seq_file so normal
+ * seq_path users are untouched. */
+static notrace int nch_sp_entry(struct kretprobe_instance *ri,
+                                struct pt_regs *regs)
+{
+    struct nch_sfp_data *d = (struct nch_sfp_data *)ri->data;
+
+    d->m = (struct seq_file *)regs->di;
+    return 0;
+}
+
+static notrace int nch_sp_ret(struct kretprobe_instance *ri,
+                              struct pt_regs *regs)
+{
+    struct nch_sfp_data *d = (struct nch_sfp_data *)ri->data;
+    struct seq_file *m = d->m;
+    const char *name;
+
+    (void)regs;
+    if (!m || !m->file || !m->file->f_path.dentry)
+        return 0;
+    name = m->file->f_path.dentry->d_name.name;
+    if (!name || strcmp(name, "numa_maps") != 0)
+        return 0;
+    nch_maps_suppress_tail(m);
+    return 0;
+}
+
 static struct ftrace_hook hooks[] = {
     HOOK("show_map_vma", hook_show_map_vma_kp, NULL),
     HOOK("show_map", hook_show_map_kp, NULL),
@@ -216,6 +247,8 @@ static struct ftrace_hook hooks[] = {
      * calls seq_path directly) — the row skips -ENOENT there, which is
      * fine: 3.10 resolves show_map_vma and suppresses at the source. */
     KHOOK_KRET("seq_file_path", nch_sfp_entry, nch_sfp_ret,
+               sizeof(struct nch_sfp_data)),
+    KHOOK_KRET("seq_path", nch_sp_entry, nch_sp_ret,
                sizeof(struct nch_sfp_data)),
 };
 #endif

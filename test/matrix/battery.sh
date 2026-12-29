@@ -1161,13 +1161,10 @@ for name, fn in (
 ):
     emit(name, fn(), -3)  # -ESRCH
 # perf_event_open lives in kernel/events/core.c, which is compiled without
-# ftrace instrumentation through 5.15; the ftrace hook is only installed on
-# >=5.16 (kprobes cover <4.17). Mark that subtest n/a on 4.17..5.15 only.
-_uver = tuple(int(x) for x in os.uname().release.split('.')[:2] if x.isdigit())
-if (4, 17) <= _uver < (5, 16):
-    print("OK perf_event_open n/a uninstrumented kernel/events/core.c on <5.16")
-else:
-    emit("perf_event_open", sc(298, ctypes.create_string_buffer(128), pid, -1, -1, 0), -3)
+# ftrace instrumentation through 5.15; pid_probes installs a direct kprobe on
+# the syscall wrapper for 4.17..5.15 and rewrites a hidden pid argument to an
+# unallocated pid so the syscall itself returns -ESRCH.
+emit("perf_event_open", sc(298, ctypes.create_string_buffer(128), pid, -1, -1, 0), -3)
 # sched_getattr (nr 315) appeared in 3.14; on 3.10 the optional hook is
 # absent and the syscall itself is -ENOSYS. Only skip that subtest when the
 # visible control also returns -ENOSYS; otherwise keep the hidden check strict.
@@ -1365,9 +1362,9 @@ else
 fi
 
 echo "=== C43: fsnotify hides hidden-pattern events ==="
-_fsn_kver=$(uname -r | cut -d. -f1-2)
-if [ "$(printf '%s\n5.9\n' "$_fsn_kver" | sort -V | head -1)" = "5.9" ]; then
-    if command -v python3 >/dev/null 2>&1; then
+# fsnotify's signature changed at 5.9; hiding_notify.c handles both the
+# seven-argument >=5.9 shape and the old six-argument shape on 3.10/4.4/5.4.
+if command -v python3 >/dev/null 2>&1; then
         _fsn_out=$(NCH_FSN_NS="$_NCH_NS" python3 - <<'PY'
 import ctypes, os, select, struct, sys, time
 ns = os.environ["NCH_FSN_NS"]
@@ -1428,11 +1425,8 @@ PY
             *)
                 bad "C43: fsnotify leak/missing: $_fsn_out" ;;
         esac
-    else
-        bad "C43: fsnotify not exercised: python3 missing"
-    fi
 else
-    ok "C43: fsnotify n/a on kernel $_fsn_kver (<5.9, hook gated by signature)"
+    bad "C43: fsnotify not exercised: python3 missing"
 fi
 
 echo "=== C44: chdir hides hidden directories ==="
@@ -2257,6 +2251,75 @@ else
 fi
 kill "$_c51_lp" 2>/dev/null; wait "$_c51_lp" 2>/dev/null
 
+# UDP accounting: a hidden UDP socket on the hidden port (ANY address) is
+# dropped from /proc/net/udp and must also be subtracted from sockstat's
+# UDP: inuse; a visible control socket keeps the row count non-zero. The
+# fixture binds the hidden port explicitly so it is non-vacuous even when
+# C2_IP differs from 127.0.0.1. IPv6 does the same for UDP6.
+_c51_udp_ready="/tmp/c51_udp_ready_$$"
+rm -f "$_c51_udp_ready"
+nohup python3 - "$_c51_udp_ready" <<'PYUDP51' >/dev/null 2>&1 &
+import socket, sys, time
+ready = sys.argv[1]
+try:
+    s4h = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s4h.bind(("0.0.0.0", 8443))
+except OSError as e:
+    open(ready, "w").write("fail4:%d" % e.errno)
+    sys.exit(0)
+s4c = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s4c.bind(("0.0.0.0", 0))
+v6ok = 0
+try:
+    s6h = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+    s6h.bind(("::", 8443))
+    s6c = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+    s6c.bind(("::", 0))
+    v6ok = 1
+except OSError:
+    pass
+open(ready, "w").write("ok%d" % v6ok)
+time.sleep(10)
+PYUDP51
+_c51_udp=$!
+_c51_w=0
+while [ $_c51_w -lt 50 ] && [ ! -s "$_c51_udp_ready" ]; do sleep 0.1; _c51_w=$((_c51_w+1)); done
+_c51_udp_state=$(cat "$_c51_udp_ready" 2>/dev/null || true)
+if [ "${_c51_udp_state#ok}" = "$_c51_udp_state" ]; then
+    bad "C51 UDP fixture failed to bind hidden port 8443 (${_c51_udp_state:-missing})"
+else
+    _c51_udp_inuse=$(awk '/^UDP:/{for(i=1;i<=NF;i++) if($i=="inuse"){print $(i+1); exit}}' /proc/net/sockstat 2>/dev/null)
+    _c51_udp_rows=$(sudo -n cat /proc/net/udp 2>/dev/null | awk 'FNR>1' | wc -l)
+    _c51_udp_hid=$(sudo -n awk 'FNR>1 && toupper($2) ~ /:20FB$/ {c++} END{print c+0}' /proc/net/udp 2>/dev/null)
+    if [ -z "$_c51_udp_inuse" ]; then
+        bad "C51: /proc/net/sockstat UDP line unreadable"
+    elif [ "${_c51_udp_hid:-0}" -ne 0 ]; then
+        bad "C51 UDP: hidden 8443 row visible in /proc/net/udp ($_c51_udp_hid)"
+    elif [ "$_c51_udp_inuse" -eq "$_c51_udp_rows" ] && [ "$_c51_udp_rows" -ge 1 ]; then
+        ok "C51 sockstat UDP inuse == v4 udp rows ($_c51_udp_inuse armed=$_MACT)"
+    else
+        bad "C51 sockstat UDP inuse ($_c51_udp_inuse) != v4 udp rows ($_c51_udp_rows) armed=$_MACT"
+        echo "--- C51 diag: sockstat ---"; sudo -n cat /proc/net/sockstat
+        echo "--- C51 diag: /proc/net/udp ---"; sudo -n cat /proc/net/udp
+    fi
+    if [ -r /proc/net/sockstat6 ] && [ "${_c51_udp_state#ok1}" != "$_c51_udp_state" ]; then
+        _c51_udp6_inuse=$(awk '/^UDP6:/{for(i=1;i<=NF;i++) if($i=="inuse"){print $(i+1); exit}}' /proc/net/sockstat6 2>/dev/null)
+        _c51_udp6_rows=$(sudo -n cat /proc/net/udp6 2>/dev/null | awk 'FNR>1' | wc -l)
+        _c51_udp6_hid=$(sudo -n awk 'FNR>1 && toupper($2) ~ /:20FB$/ {c++} END{print c+0}' /proc/net/udp6 2>/dev/null)
+        if [ "${_c51_udp6_hid:-0}" -ne 0 ]; then
+            bad "C51 UDP6: hidden 8443 row visible in /proc/net/udp6 ($_c51_udp6_hid)"
+        elif [ -n "$_c51_udp6_inuse" ] && [ "$_c51_udp6_inuse" -eq "$_c51_udp6_rows" ] && [ "$_c51_udp6_rows" -ge 1 ]; then
+            ok "C51 sockstat6 UDP6 inuse == v6 udp rows ($_c51_udp6_inuse armed=$_MACT)"
+        else
+            bad "C51 sockstat6 UDP6 inuse ($_c51_udp6_inuse) != v6 udp rows ($_c51_udp6_rows) armed=$_MACT"
+            echo "--- C51 diag: sockstat6 ---"; sudo -n cat /proc/net/sockstat6
+            echo "--- C51 diag: /proc/net/udp6 ---"; sudo -n cat /proc/net/udp6
+        fi
+    fi
+fi
+kill "$_c51_udp" 2>/dev/null; wait "$_c51_udp" 2>/dev/null
+rm -f "$_c51_udp_ready" 2>/dev/null
+
 # IPv6 TCP accounting: sockstat6 TCP6: inuse is sock_prot_inuse_get(net,
 # &tcpv6_prot); a hidden ::1 listener (the hidden IPv6 address) is dropped
 # from /proc/net/tcp6 by the seq filter and must also be subtracted here.
@@ -2497,6 +2560,19 @@ else
         fi
     else
         bad "maps control mapping not listed — view broken"
+    fi
+    if [ -r "/proc/$MPID/numa_maps" ]; then
+        nmph=$(grep -cF ".cache_helper_mapstest_" "/proc/$MPID/numa_maps" 2>/dev/null || true)
+        nmpc=$(grep -cF "mapstest_control_" "/proc/$MPID/numa_maps" 2>/dev/null || true)
+        if [ "$nmpc" -ge 1 ]; then
+            if [ "$nmph" = "0" ]; then
+                ok "hidden mmap path absent from /proc/<pid>/numa_maps, control listed"
+            else
+                bad "hidden mmap path visible in /proc/<pid>/numa_maps ($nmph rows)"
+            fi
+        else
+            bad "numa_maps control mapping not listed — view broken"
+        fi
     fi
     kill "$MPID" 2>/dev/null; wait "$MPID" 2>/dev/null
 fi
@@ -2829,7 +2905,7 @@ if [ -f "$_OBS" ] && command -v python3 >/dev/null; then
     sudo -n dmesg -C 2>/dev/null || true
     # kernel_sendmsg redaction probe: a loopback TCP listener captures the
     # 64 bytes the observer sends from a module page.
-    sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc /tmp/.obs_lime_wt /tmp/.obs_lime_c0 /tmp/.obs_lime_c1 /tmp/.obs_lime_cref1
+    sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc /tmp/.obs_lime_wt /tmp/.obs_lime_wx /tmp/.obs_lime_wxc /tmp/.obs_lime_c0 /tmp/.obs_lime_c1 /tmp/.obs_lime_cref1
     _lp_token="$$.$RANDOM.$(date +%s)"
     LP_TOKEN="$_lp_token" nohup python3 - <<'PYLP' >/dev/null 2>&1 &
 import os, socket
@@ -2911,7 +2987,7 @@ PYFIX
     if [ "$_sdrc" -ne 0 ]; then
         bad "observer module failed to load (rc=$_sdrc)"
         kill "$_lpid" 2>/dev/null; wait "$_lpid" 2>/dev/null
-        sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc /tmp/.obs_lime_wt /tmp/.obs_lime_c0 /tmp/.obs_lime_c1 /tmp/.obs_lime_cref1
+        sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc /tmp/.obs_lime_wt /tmp/.obs_lime_wx /tmp/.obs_lime_wxc /tmp/.obs_lime_c0 /tmp/.obs_lime_c1 /tmp/.obs_lime_cref1
     else
         # selfdefense contract: an unrelated live module (the observer
         # itself) must still resolve through module_address_lookup. tls is
@@ -2936,6 +3012,22 @@ print("ok" if len(d)==64 and d==b"\0"*64 else "bad:%d:%r"%(len(d),d[:8]))' 2>/de
             ok "LiME write-sink redaction: kernel_write of module page gives zeros"
         else
             bad "LiME write-sink redaction kernel_write: $_kwr"
+        fi
+        _kwx=$(sudo -n python3 -c 'try: d=open("/tmp/.obs_lime_wx","rb").read()
+except OSError: d=b""
+print("ok" if len(d)==4160 and d[:64]==b"\0"*64 else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
+        if [ "$_kwx" = "ok" ]; then
+            ok "LiME write-sink redaction: cross-page module write zeros first page"
+        else
+            bad "LiME write-sink cross-page redaction: $_kwx"
+        fi
+        _kwxc=$(sudo -n python3 -c 'try: d=open("/tmp/.obs_lime_wxc","rb").read()
+except OSError: d=b""
+print("ok" if len(d)==4160 and any(d[:64]) else "bad:%d:%r"%(len(d),d[:8]))' 2>/dev/null)
+        if [ "$_kwxc" = "ok" ]; then
+            ok "LiME write-sink redaction: cross-page intact control stays non-zero"
+        else
+            bad "LiME write-sink cross-page intact control: $_kwxc"
         fi
         _part=$(echo "$_sdlog" | grep 'OBS: lime_write part=' | tail -1 | sed -n 's/.*part=\([0-9]*\).*/\1/p')
         _ctl=$(echo "$_sdlog" | grep 'OBS: lime_write part=' | tail -1 | sed -n 's/.*ctl=\([0-9]*\).*/\1/p')
@@ -2992,7 +3084,7 @@ print("ok" if len(d)==64 and d==b"\0"*64 else "bad:%d:%r"%(len(d),d[:8]))' 2>/de
             fi
         fi
         kill "$_lpid" 2>/dev/null; wait "$_lpid" 2>/dev/null
-        sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc /tmp/.obs_lime_wt /tmp/.obs_lime_c0 /tmp/.obs_lime_c1 /tmp/.obs_lime_cref1
+        sudo -n rm -f /tmp/obs_lport /tmp/obs_lsend /tmp/.obs_lime_w /tmp/.obs_lime_wp /tmp/.obs_lime_wc /tmp/.obs_lime_wt /tmp/.obs_lime_wx /tmp/.obs_lime_wxc /tmp/.obs_lime_c0 /tmp/.obs_lime_c1 /tmp/.obs_lime_cref1
         # kallsyms ground truth is diagnostic output, not an assertion:
         # _sdlog keeps only the last 8 OBS lines, so print the full dump
         # here where it lands in the job log (the 4.4 console does not
@@ -3732,11 +3824,40 @@ def bpf(cmd, attr):
     r = libc.syscall(NR_BPF, cmd, ctypes.byref(b), 128)
     return r, ctypes.get_errno()
 
+def bpf_buf(cmd, attr):
+    b = ctypes.create_string_buffer(attr, 128)
+    ctypes.set_errno(0)
+    r = libc.syscall(NR_BPF, cmd, ctypes.byref(b), 128)
+    return r, ctypes.get_errno(), b
+
 # map: HASH, key 4, value 8, 16 entries
 attr = struct.pack('<IIIIIII16s', 1, 4, 8, 16, 0, 0, 0, b'c29map')
 fd, err = bpf(MAP_CREATE, attr)
 if fd < 0:
     print("MAPFAIL", err); sys.exit(0)
+
+# Pre-populate a batch/next-key map while the parent PID is still visible:
+# a hidden key inserted before hiding must not leak through BPF batch or
+# GET_NEXT_KEY after the parent turns hidden.
+battr = struct.pack('<IIIIIII16s', 1, 4, 8, 16, 0, 0, 0, b'c29batch')
+fdb, errb = bpf(MAP_CREATE, battr)
+if fdb >= 0:
+    b_hk = ctypes.create_string_buffer(struct.pack('<I', os.getpid()), 4)
+    b_hv = ctypes.create_string_buffer(b'\x04' * 8, 8)
+    b_ck = ctypes.create_string_buffer(struct.pack('<I', 1), 4)
+    b_cv = ctypes.create_string_buffer(b'\x05' * 8, 8)
+    bpf(UPDATE, struct.pack('<I4xQQQ', fdb, ctypes.addressof(b_hk), ctypes.addressof(b_hv), 0))
+    bpf(UPDATE, struct.pack('<I4xQQQ', fdb, ctypes.addressof(b_ck), ctypes.addressof(b_cv), 0))
+
+# Separate map containing ONLY the hidden parent key: GET_NEXT_KEY(NULL)
+# must return -ENOENT rather than the hidden key (non-vacuous regardless of
+# hash iteration order).
+nattr = struct.pack('<IIIIIII16s', 1, 4, 8, 16, 0, 0, 0, b'c29next')
+fdn, errn = bpf(MAP_CREATE, nattr)
+if fdn >= 0:
+    n_hk = ctypes.create_string_buffer(struct.pack('<I', os.getpid()), 4)
+    n_hv = ctypes.create_string_buffer(b'\x08' * 8, 8)
+    bpf(UPDATE, struct.pack('<I4xQQQ', fdn, ctypes.addressof(n_hk), ctypes.addressof(n_hv), 0))
 
 # The PARENT hides itself (comm matches the hidden pattern list) BEFORE
 # forking: the bpf key under test is the parent pid. Renaming the child
@@ -3815,6 +3936,67 @@ if pid == 0:
         print("IA32_CTL_UPD", c32.get("UPD", "ERR"), "LKP", c32.get("LKP", "ERR"))
     else:
         print("IA32_MISSING")
+    # BPF_MAP_GET_NEXT_KEY on a map containing only the hidden key must
+    # fail with ENOENT and leave no hidden PID in the next_key buffer.
+    if fdn >= 0:
+        nk = ctypes.create_string_buffer(8)
+        ga = struct.pack('<I4xQQQ', fdn, 0, ctypes.addressof(nk), 0)
+        gr, ge, _ = bpf_buf(4, ga)
+        nkval = struct.unpack_from('<I', nk, 0)[0] if gr == 0 else 0
+        if gr < 0 and ge == 2 and nkval == 0:
+            print("NEXT_KEY_OK", gr, ge, nkval)
+        else:
+            print("NEXT_KEY_BAD", gr, ge, nkval)
+    else:
+        print("NEXT_KEY_BAD", errn)
+    if fdb >= 0:
+        # Batch lookup: map has hidden parent key + control key 1.
+        bkeys = ctypes.create_string_buffer(16)
+        bvals = ctypes.create_string_buffer(32)
+        ba = struct.pack('<QQQQIIQQ', 0, 0, ctypes.addressof(bkeys),
+                         ctypes.addressof(bvals), 2, fdb, 0, 0)
+        br, be, bout = bpf_buf(24, ba)
+        if be in (22, 38, 95) or br in (-22, -38, -95):
+            print("BATCH_NA", be)
+        else:
+            bcnt = struct.unpack_from('<I', bout, 32)[0] if len(bout) >= 36 else 0
+            bk = [struct.unpack_from('<I', bkeys, i * 4)[0]
+                  for i in range(min(bcnt, 2))]
+            if br == 0 and bcnt == 1 and 1 in bk and parent not in bk:
+                print("BATCH_LOOKUP_OK")
+            else:
+                print("BATCH_LOOKUP_BAD", br, be, bcnt, bk)
+        # Batch update: hidden key must not be inserted; control must round-trip.
+        attr_u = struct.pack('<IIIIIII16s', 1, 4, 8, 16, 0, 0, 0, b'c29batchu')
+        fdu, erru = bpf(MAP_CREATE, attr_u)
+        if fdu >= 0:
+            uk = ctypes.create_string_buffer(struct.pack('<II', parent, 1), 8)
+            uv = ctypes.create_string_buffer(b'\x06' * 8 + b'\x07' * 8, 16)
+            uba = struct.pack('<QQQQIIQQ', 0, 0, ctypes.addressof(uk),
+                              ctypes.addressof(uv), 2, fdu, 0, 0)
+            ur, ue, _ = bpf_buf(26, uba)
+            if ue in (22, 38, 95) or ur in (-22, -38, -95):
+                print("BATCH_NA", ue)
+            else:
+                lh = ctypes.create_string_buffer(8)
+                lc = ctypes.create_string_buffer(8)
+                hk = ctypes.create_string_buffer(struct.pack('<I', parent), 4)
+                ck = ctypes.create_string_buffer(struct.pack('<I', 1), 4)
+                r1, e1 = bpf(LOOKUP, struct.pack('<I4xQQ', fdu, ctypes.addressof(hk), ctypes.addressof(lh)))
+                r2, e2 = bpf(LOOKUP, struct.pack('<I4xQQ', fdu, ctypes.addressof(ck), ctypes.addressof(lc)))
+                if ur == 0 and r1 < 0 and r2 == 0:
+                    print("BATCH_UPDATE_OK")
+                else:
+                    print("BATCH_UPDATE_BAD", ur, ue, r1, e1, r2, e2)
+            os.close(fdu)
+        else:
+            print("BATCH_NA", erru)
+    else:
+        print("BATCH_NA", errb)
+    if fdn >= 0:
+        os.close(fdn)
+    if fdb >= 0:
+        os.close(fdb)
     sys.stdout.flush(); os._exit(0)
 os.waitpid(pid, 0)
 PYBPF
@@ -3822,16 +4004,28 @@ PYBPF
     case "$_c29out" in
         MAPFAIL*)
             ok "bpf map: MAP_CREATE unsupported on $(uname -r) — vacuous";;
+        *"BATCH_LOOKUP_BAD"*|*"BATCH_UPDATE_BAD"*|*"NEXT_KEY_BAD"*)
+            bad "bpf map: batch/next-key hidden pid key LEAKS ($_c29out)";;
         *"HIDDEN_LKP 0 0"*)
             bad "bpf map: hidden pid key LEAKS (lookup succeeded) ($_c29out)";;
         *"U64_HIDDEN_LKP 0 0"*)
             bad "bpf map: hidden u64 pid key LEAKS ($_c29out)";;
         *"IA32_HIDDEN_UPD 0 LKP 0"*)
             bad "bpf map: hidden ia32 pid key LEAKS ($_c29out)";;
-        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"IA32_CTL_UPD 0 LKP 0"*)
-            ok "bpf map: x64/u64/ia32 hidden pid keys filtered, control keys round-trip";;
-        *"IA32_MISSING"*)
-            ok "bpf map: x64 hidden pid key filtered (ia32 sysprobe missing)";;
+        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"IA32_CTL_UPD 0 LKP 0"*"NEXT_KEY_OK"*"BATCH_LOOKUP_OK"*"BATCH_UPDATE_OK"*)
+            ok "bpf map: x64/u64/ia32 keys + batch + next-key filtered, controls round-trip";;
+        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"IA32_CTL_UPD 0 LKP 0"*"NEXT_KEY_OK"*"BATCH_NA"*)
+            ok "bpf map: x64/u64/ia32 keys + next-key filtered (batch n/a)";;
+        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"IA32_MISSING"*"NEXT_KEY_OK"*"BATCH_LOOKUP_OK"*"BATCH_UPDATE_OK"*)
+            ok "bpf map: x64/u64 keys + batch + next-key filtered (ia32 sysprobe missing)";;
+        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"IA32_MISSING"*"NEXT_KEY_OK"*"BATCH_NA"*)
+            ok "bpf map: x64/u64 keys + next-key filtered (ia32 sysprobe missing, batch n/a)";;
+        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"IA32_MISSING"*)
+            bad "bpf map: batch/next-key subtest missing ($_c29out)";;
+        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"NEXT_KEY_OK"*"BATCH_NA"*)
+            bad "bpf map: ia32 control subtest missing ($_c29out)";;
+        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"NEXT_KEY_OK"*)
+            bad "bpf map: batch subtest missing ($_c29out)";;
         *)
             bad "bpf map: unexpected output ($_c29out)";;
     esac

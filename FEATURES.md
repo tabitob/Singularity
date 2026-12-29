@@ -87,7 +87,8 @@ Run terakhir: commit **6fbe547** — full-suite **52108430618** (suite=all) hija
 | Fitur | Modul | Kenapa belum |
 |---|---|---|
 | Timing/side-channel | lihat `research/surface_map.json` (`timing.side_channel`) | Structural limit: hook work adds latency only on hidden names; no deterministic absence proof |
-| Lab-limited/structural residuals: SELinux/BLS cells, `/proc/vmcore` kdump, bind-mount alias, live initrd direct read, raw physical RAM, offline forensics, BPF batch/ringbuf loader | lihat `research/surface_map.json` (`lab_limited`/`structural`) | Each has a concrete reason and is mapped; not a closure claim |
+| Lab-limited/structural residuals: SELinux/BLS cells, `/proc/vmcore` kdump, bind-mount alias, live initrd direct read, raw physical RAM, offline forensics, BPF ringbuf/perf loader | lihat `research/surface_map.json` (`lab_limited`/`structural`) | Each has a concrete reason and is mapped; not a closure claim |
+| 2026-12-29 code pass (armed CI pending): `perf_event_open` PID oracle 4.17-5.15, BPF batch/next-key/delete map keys, old-signature fsnotify on 3.10/4.4/5.4, UDP/UDPLITE/RAW sockstat counters, kprobe `pwrite64`/`current_tracer`, kprobe `numa_maps`, cross-page write-sink up to 32 KiB | pid_probes.c, bpf_hook.c, hiding_notify.c, hiding_tcp.c, clear_taint_dmesg.c, hooks_write.c, hiding_maps.c, selfdefense.c | Static/build verified; battery C42/C29/C43/C51/C13d/C22 extended, awaiting hosted armed run | Code and tests are in tree; do not treat as armed-proven until CI log attached |
 
 ## Ringkasan angka
 

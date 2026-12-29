@@ -318,10 +318,11 @@ notrace void nch_unlink_bypass_leave(void)  { this_cpu_dec(nch_unlink_bypass); }
 static notrace bool nch_unlink_bypass_active(void)
 { return this_cpu_read(nch_unlink_bypass) > 0; }
 
-notrace bool should_hide_path_kern(const char *kpath)
+static notrace bool should_hide_path_kern_impl(const char *kpath, bool atomic)
 {
     int pid;
     char *clean = NULL;
+    char clean_buf[PATH_BUF_SIZE];
 
     if (!kpath)
         return false;
@@ -340,14 +341,26 @@ notrace bool should_hide_path_kern(const char *kpath)
 
         if (plen > dlen &&
             strcmp(kpath + plen - dlen, nch_del_suffix) == 0) {
-            clean = __getname();
-            if (clean) {
-                memcpy(clean, kpath, plen - dlen);
-                clean[plen - dlen] = '\0';
-                kpath = clean;
+            if (atomic) {
+                /* Kprobe/kretprobe callers run with preemption disabled:
+                 * __getname() can sleep. Use a bounded stack view of the
+                 * deleted suffix; clean stays NULL so the __putname()
+                 * cleanup paths below are no-ops. */
+                if (plen - dlen < sizeof(clean_buf)) {
+                    memcpy(clean_buf, kpath, plen - dlen);
+                    clean_buf[plen - dlen] = '\0';
+                    kpath = clean_buf;
+                }
+            } else {
+                clean = __getname();
+                if (clean) {
+                    memcpy(clean, kpath, plen - dlen);
+                    clean[plen - dlen] = '\0';
+                    kpath = clean;
+                }
+                /* alloc failure: fall through on the suffixed path —
+                 * availability first, same fail-open rule as maps. */
             }
-            /* alloc failure: fall through on the suffixed path —
-             * availability first, same fail-open rule as maps. */
         }
     }
 
@@ -465,6 +478,16 @@ notrace bool should_hide_path_kern(const char *kpath)
     if (clean)
         __putname(clean);
     return false;
+}
+
+notrace bool should_hide_path_kern(const char *kpath)
+{
+    return should_hide_path_kern_impl(kpath, false);
+}
+
+notrace bool should_hide_path_kern_atomic(const char *kpath)
+{
+    return should_hide_path_kern_impl(kpath, true);
 }
 
 static notrace noinline int count_hidden_subdirs(const char __user *pathname_user)
@@ -1642,7 +1665,7 @@ static notrace bool nch_stat_should_hide(const char __user *upath)
         return false;           /* fault or truncation: fail-open */
     buf[copied] = '\0';
 
-    return should_hide_path_kern(buf);
+    return should_hide_path_kern_atomic(buf);
 }
 
 /* ia32 (int 0x80) and x64 callers both reach the SAME sys_* function on

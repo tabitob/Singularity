@@ -158,7 +158,7 @@ static int nch_rl_ret(struct kretprobe_instance *ri, struct pt_regs *regs)
     if (copied <= 0)
         return 0;               /* fault: fail-open */
     buf[copied] = '\0';
-    if (should_hide_path_kern(buf) || nch_rl_proc_secret_target(buf) ||
+    if (should_hide_path_kern_atomic(buf) || nch_rl_proc_secret_target(buf) ||
         is_hidden_socket_link(buf))
         /* regs_set_return_value() absent on 3.10/4.4 — write x86_64's
          * return register directly (kretprobe handlers are x86_64-only
