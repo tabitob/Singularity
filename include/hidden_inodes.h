@@ -13,6 +13,13 @@
  * succeeds. Files that were already on disk when the module armed are
  * counted at init by a bounded scan of the persistence directories. */
 void nch_hidden_ino_add(struct inode *inode);
+/* Raw (dev, ino) registration for sockets classified hidden by the network
+ * layer (e.g. a UDP socket on the hidden port).  Unlike nch_hidden_ino_add
+ * this does NOT touch the per-superblock statfs counter, and the lookup
+ * bypasses dentry-name verification because sockfs dentries are always
+ * named "socket:[ino]". */
+void nch_hidden_ino_add_sock(struct inode *inode);
+bool nch_hidden_ino_hit_sock(const struct inode *inode);
 /* v8.12: value-keyed (dev, ino) capture for destructive ops — the values
  * survive the file's death, so unlink can capture before, drop after. */
 struct nch_hidden_key {
