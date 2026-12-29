@@ -56,7 +56,8 @@ flake) + 3.10 rerun **52090110106**; push battery **52082578016**; LKRG
 The v9.19 queue is DONE (details in HISTORY.md); open audit gaps are listed
 under "Residual leaks accepted" below. Open issues: #2/#3/#4 closed as
 probe false positives; #1/#6 critic failure notifications handled;
-#5 is the auto-managed gh-aw Detection Runs tracker (do not close manually).
+#5 was the auto-managed gh-aw Detection Runs tracker (closed 2026-12-29;
+`agentic-critic.md` now sets `safe-outputs.threat-detection.report-as-issue: false`).
 The only deferred secrets item is the AGENTIC_GH_TOKEN /
 AGENTIC_HELDOUT_TARBALL_B64 pair — it only matters if branch protection is
 ever enabled (the workflows already fall back to GITHUB_TOKEN), so it stays
@@ -323,7 +324,8 @@ Fresh audit residuals (2026-12-27; post-f59923a kernel changes are the clear_tai
   socket inodes (C28) are now anchored; issues #2/#3/#4 were probe false
   positives (closed with evidence); #1/#6 were gh-aw critic failure
   notifications (failure-issue reporting disabled, critic prompt budget
-  tightened); #5 is auto-managed.
+  tightened); #5 was the auto-managed Detection Runs tracker (closed;
+  threat-detection report-as-issue disabled).
 - Historical notes in `test/matrix/RESULTS.md` (v8.5 open vectors / v8.6
   limitations) and repeated research notes in `research/attack_surface.md`
   are superseded by this list and the reconciliation note there.
