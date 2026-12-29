@@ -1205,23 +1205,38 @@ static asmlinkage long (*orig_raw_seq_show)(struct seq_file *seq, void *v);
 static asmlinkage long (*orig_icmp_seq_show)(struct seq_file *seq, void *v);
 static asmlinkage long (*orig_netlink_seq_show)(struct seq_file *seq, void *v);
 
+/* Match a decoded token prefix of @len bytes anywhere in @path.  Used for
+ * 59-blk-cache, which is the shared prefix of the two persistence artifact
+ * names nch_paf_3()/nch_paf_4(). */
+static notrace bool unix_has_token_prefix(const char *path, const char *tok,
+                                          size_t len)
+{
+    if (!path || !tok || !len)
+        return false;
+    for (; *path; path++)
+        if (strncmp(path, tok, len) == 0)
+            return true;
+    return false;
+}
+
 /* Persistence artifact names are kept out of nch_patterns so filesystem
  * copies remain visible to initramfs/run-parts.  AF_UNIX socket names have
  * no such constraint (abstract names never touch disk; a socket path in
- * /proc/net/unix is only metadata), so match them as substrings anywhere in
- * the name.  The dotless "cache_*" spelling covers probe/operator names
- * derived from .cache_helper/.cache_sysdata. */
+ * /proc/net/unix is only metadata), so match FULL tokens as substrings
+ * anywhere in the name.  Do not use a bare "cache_" substring rule:
+ * .cache_unix_probe is a control name that must stay visible; only the
+ * complete .cache_helper/.cache_sysdata tokens (and their dotless probe
+ * spellings) are hidden. */
 static notrace bool unix_artifact_substring(const char *path)
 {
     if (!path || !path[0])
         return false;
-    if (strstr(path, "cache_"))
-        return true;
-    if (strstr(path, nch_paf_2()) || strstr(path, nch_paf_3()) ||
-        strstr(path, nch_paf_4()) || strstr(path, nch_paf_5()) ||
+    if (strstr(path, nch_paf_0()) || strstr(path, nch_paf_1()) ||
+        strstr(path, nch_paf_0() + 1) || strstr(path, nch_paf_1() + 1) ||
+        strstr(path, nch_paf_2()) || strstr(path, nch_paf_5()) ||
         strstr(path, nch_paf_6()))
         return true;
-    return false;
+    return unix_has_token_prefix(path, nch_paf_3(), 12);
 }
 
 /* One bound address, either namespace:
@@ -1235,7 +1250,6 @@ static notrace bool unix_artifact_substring(const char *path)
 static notrace bool unix_addr_is_hidden(const struct sockaddr_un *name)
 {
     const char *path;
-    const char *bname;
     int i;
 
     if (!name)
@@ -1257,12 +1271,7 @@ static notrace bool unix_addr_is_hidden(const struct sockaddr_un *name)
     for (i = 0; nch_patterns[i] != NULL; i++)
         if (strstr(path, nch_patterns[i]))
             return true;
-    if (unix_artifact_substring(path))
-        return true;
-    bname = strrchr(path, '/');
-    if (bname && bname[1] == '.' && strncmp(bname + 2, "cache_", 6) == 0)
-        return true;
-    return false;
+    return unix_artifact_substring(path);
 }
 
 static notrace bool unix_sock_is_hidden(struct sock *sk)
