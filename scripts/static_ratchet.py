@@ -674,7 +674,9 @@ def main():
     lkrg_test = text("test/lkrg_bypass_test.sh")
     check(
         "lkrg CI suite wired",
-        "ci/run-hosted-cell.sh 1 lkrg 6.1" in lkrg_wf
+        'ci/run-hosted-cell.sh "${{ matrix.cell }}" lkrg "${{ matrix.target }}"' in lkrg_wf
+        and "ci/cells-hosted.txt" in lkrg_wf
+        and "fromJSON(needs.prepare.outputs.matrix)" in lkrg_wf
         and "pull_request:" in lkrg_wf
         and "test/lkrg_bypass_test.sh" in lkrg_wf
         and "continue-on-error" not in lkrg_wf
@@ -685,14 +687,19 @@ def main():
         and "phase lkrg-after lkrg-after" in text("ci/run-cell.sh")
         and "modules/lkrg_bypass.c" in lkrg_test
         and "LKRG_SHA256=" in lkrg_test
+        and "LKRG_BASELINE" in lkrg_test
         and "check_probe_visible visible red" in lkrg_test
         and "run_armed_checks armed" in lkrg_test
         and "run_armed_checks after" in lkrg_test
-        and "os.pread" in lkrg_test
-        and "os.readv" in lkrg_test
-        and "os.preadv" in lkrg_test
-        and "syscall(327" in lkrg_test
+        and "vector_read read" in lkrg_test
+        and "vector_read pread" in lkrg_test
+        and "vector_read readv" in lkrg_test
+        and "vector_read preadv" in lkrg_test
+        and "vector_read preadv2" in lkrg_test
+        and "libc.syscall(327" in lkrg_test
+        and "kernel_ge 4 6" in lkrg_test
         and "head -c 1" in lkrg_test
+        and "elfutils-libelf-devel" in gr
         and "lkrg_sysctl_fake_read" in text("modules/clear_taint_dmesg.c")
         and "lkrg_sysctl_fake_iov" in text("modules/clear_taint_dmesg.c")
         and "lkrg_pos64(regs->si, regs->di)" in text("modules/clear_taint_dmesg.c"),

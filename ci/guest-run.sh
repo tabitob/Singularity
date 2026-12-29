@@ -30,12 +30,12 @@ install_guest_deps() {
     kver=$(uname -r)
 
     if [ "$osid" = centos ] || [ "$osid" = rhel ]; then
-        if [ ! -d "/lib/modules/${kver}/build" ] || ! command -v make >/dev/null || ! command -v python3 >/dev/null || [ ! -f /usr/lib64/libc.a ] || ! command -v auditctl >/dev/null; then
+        if [ ! -d "/lib/modules/${kver}/build" ] || ! command -v make >/dev/null || ! command -v python3 >/dev/null || [ ! -f /usr/lib64/libc.a ] || ! command -v auditctl >/dev/null || [ ! -f /usr/include/libelf.h ] || ! command -v awk >/dev/null; then
             sudo -n sed -i 's|^mirrorlist=|#mirrorlist=|; s|^#baseurl=http://mirror.centos.org|baseurl=http://vault.centos.org|' /etc/yum.repos.d/CentOS-*.repo || true
             sudo -n yum install -yq epel-release >/tmp/apt.log 2>&1 || true
             # EPEL 7 is archived too; python3 lives there.
             sudo -n sed -i -E 's|^metalink=|#metalink=|; s|^#?baseurl=.*|baseurl=https://archives.fedoraproject.org/pub/archive/epel/7/$basearch|' /etc/yum.repos.d/epel*.repo || true
-            sudo -n yum install -yq "kernel-devel-${kver}" make gcc perl python3 glibc-static audit >>/tmp/apt.log 2>&1 || {
+            sudo -n yum install -yq "kernel-devel-${kver}" make gcc gawk perl python3 glibc-static audit elfutils-libelf-devel >>/tmp/apt.log 2>&1 || {
                 echo "YUM_FAIL rc=$?"; tail -40 /tmp/apt.log; exit 1;
             }
         fi
@@ -44,8 +44,8 @@ install_guest_deps() {
     fi
 
     if [ "$osid" = photon ]; then
-        if [ ! -d "/lib/modules/${kver}/build" ]; then
-            sudo -n tdnf install -yq "linux-dev-${kver}" make gcc tar python3 >/tmp/apt.log 2>&1 || {
+        if [ ! -d "/lib/modules/${kver}/build" ] || [ ! -f /usr/include/libelf.h ]; then
+            sudo -n tdnf install -yq "linux-dev-${kver}" make gcc tar python3 elfutils-libelf-devel >/tmp/apt.log 2>&1 || {
                 echo "tdnf header install failed (best effort; toolchain may be preinstalled)"; tail -20 /tmp/apt.log;
             }
         fi
@@ -55,7 +55,7 @@ install_guest_deps() {
 
     hdr="linux-headers-${kver}"
     case "$kver" in *pve) hdr="pve-headers-${kver}" ;; esac
-    if [ ! -d "/lib/modules/${kver}/build" ] || ! command -v make >/dev/null || ! command -v python3 >/dev/null || ! command -v git >/dev/null || [ ! -f /usr/include/stdio.h ]; then
+    if [ ! -d "/lib/modules/${kver}/build" ] || ! command -v make >/dev/null || ! command -v python3 >/dev/null || ! command -v git >/dev/null || [ ! -f /usr/include/stdio.h ] || [ ! -f /usr/include/libelf.h ]; then
         pkgs=("$hdr" make gcc perl python3 git libelf-dev libc6-dev)
         sudo -n apt-get update >>/tmp/apt.log 2>&1 || true
         if ! sudo -n apt-get install -yq --no-install-recommends --allow-unauthenticated "${pkgs[@]}" >>/tmp/apt.log 2>&1; then
