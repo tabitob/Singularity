@@ -52,6 +52,8 @@ tools:
 
 safe-outputs:
   report-failure-as-issue: false
+  threat-detection:
+    report-as-issue: false
   create-issue:
     title-prefix: "[agentic-critic] "
     max: 1
