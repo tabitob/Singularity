@@ -171,7 +171,7 @@
       "category": "filesystem_metadata",
       "status": "proven",
       "modules": ["hidden_inodes.c", "open.c", "hiding_stat.c"],
-      "anchors": ["battery:C30", "battery:C37", "battery:C46", "regression:loop5_f2_statfs_ffree_counter_regression.sh", "regression:loop9_f2_locks_show_container_regression.sh"],
+      "anchors": ["battery:C30", "battery:C37", "battery:C46", "regression:loop5_f2_statfs_ffree_counter_regression.sh", "regression:loop9_f2_locks_show_container_regression.sh", "regression:issue9_fdinfo_hidden_socket_dir_regression.sh"],
       "red_leg": {"anchor": "battery:C46", "mode": "clean", "observable": "clean statfs f_files-f_ffree moves by one when a fixture inode is created and /proc/locks exposes the lock"},
       "blue_leg": {"anchor": "battery:C46", "mode": "armed", "observable": "armed statfs f_ffree accounting hides the delta; C30/C37 hide lock/fdinfo rows owned by hidden inodes/PIDs while controls remain"}
     },
@@ -234,7 +234,7 @@
       "category": "filesystem_metadata",
       "status": "proven",
       "modules": ["hiding_stat.c", "open.c"],
-      "anchors": ["battery:C44"],
+      "anchors": ["battery:C44", "regression:issue9_fdinfo_hidden_socket_dir_regression.sh"],
       "red_leg": {"anchor": "battery:C44", "mode": "control", "observable": "control directory child stat succeeds"},
       "blue_leg": {"anchor": "battery:C44", "mode": "armed", "observable": "component-wise hidden-path matching hides a visible-named child of a hidden directory while the control child remains visible"}
     },
@@ -325,7 +325,7 @@
       "category": "network_procfs",
       "status": "proven",
       "modules": ["hiding_tcp.c", "bpf_hook.c"],
-      "anchors": ["battery:C36", "battery:C35", "battery:C34", "battery:C33", "battery:C32"],
+      "anchors": ["battery:C36", "battery:C35", "battery:C34", "battery:C33", "battery:C32", "regression:issue9_fdinfo_hidden_socket_dir_regression.sh"],
       "red_leg": {"anchor": "battery:C36", "mode": "clean", "observable": "clean UDP/raw/ping/packet/netlink rows expose hidden sockets"},
       "blue_leg": {"anchor": "battery:C36", "mode": "armed", "observable": "armed /proc/net/{udp,raw,icmp,packet,netlink} omit hidden-socket rows while control rows remain"}
     },
@@ -334,7 +334,7 @@
       "category": "network_procfs",
       "status": "proven",
       "modules": ["hiding_tcp.c"],
-      "anchors": ["battery:C13b", "battery:C13c", "probe:unix_sock_path_hidden"],
+      "anchors": ["battery:C13b", "battery:C13c", "probe:unix_sock_path_hidden", "regression:issue8_unix_socket_tokens_regression.sh"],
       "red_leg": {"anchor": "probe:unix_sock_path_hidden", "mode": "clean", "observable": "clean /proc/net/unix exposes hidden-pattern and control sockets"},
       "blue_leg": {"anchor": "probe:unix_sock_path_hidden", "mode": "armed", "observable": "armed /proc/net/unix hides pathname/abstract hidden names while control socket stays visible"}
     },

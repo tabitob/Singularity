@@ -38,14 +38,14 @@ canonical ids. Status is one of:
 | `fs.path_syscall_oracles` | proven | C6c (26 path-taking syscalls, exact errno) |
 | `fs.handles` | proven | C23, C23-ia32 |
 | `fs.write_hash_camo` | proven | C15, C50, f4_mmap_writepipe_bypass_regression.sh |
-| `fs.statfs_locks_fdinfo` | proven | C30, C37, C46, loop5_f2_statfs_ffree_counter_regression.sh, loop9_f2_locks_show_container_regression.sh |
+| `fs.statfs_locks_fdinfo` | proven | C30, C37, C46, loop5_f2_statfs_ffree_counter_regression.sh, loop9_f2_locks_show_container_regression.sh, issue9_fdinfo_hidden_socket_dir_regression.sh |
 | `fs.rename_unlink_link_dirfd` | proven | C6c, C7, c52_path_variants_regression.sh |
 | `fs.chdir_getcwd` | proven | C44 (chdir/fchdir + getcwd inside re-locked hidden cwd) |
 | `fs.readlink_maps` | proven | C13d, C13e, C48 |
 | `fs.fsnotify` | proven | C43 (fsnotify hook on >=5.9; older signature is lab-limited) |
 | `fs.proc_fd_symlink` | proven | C28, C37, probe proc_fd_symlink_consistency |
 | `fs.ocreat_existing_content` | proven | probe open_ocreat_existing_content, C6c |
-| `fs.hidden_dir_children` | proven | C44 component-wise hidden-path matching hides children of hidden dirs; control child visible |
+| `fs.hidden_dir_children` | proven | C44, issue9_fdinfo_hidden_socket_dir_regression.sh component-wise hidden-path matching hides children of hidden dirs; control child visible |
 | `fs.magic_link_bind_aliases` | lab_limited | symlink + /proc/self/fd magic links canonicalized; bind mount under visible mountpoint is inode-policy residual |
 | `fs.io_uring` | proven | C16 |
 
@@ -65,8 +65,8 @@ canonical ids. Status is one of:
 | Surface id | Status | Anchors / notes |
 |---|---|---|
 | `net.tcp_procfs` | proven | C13, C41, C51, probe network_procfs_hidden_ports |
-| `net.udp_raw_ping_packet` | proven | C36, C35, C34, C33, C32 |
-| `net.unix_procfs` | proven | C13b, C13c, probe unix_sock_path_hidden |
+| `net.udp_raw_ping_packet` | proven | C36, C35, C34, C33, C32, issue9_fdinfo_hidden_socket_dir_regression.sh |
+| `net.unix_procfs` | proven | C13b, C13c, probe unix_sock_path_hidden, issue8_unix_socket_tokens_regression.sh |
 | `net.sockstat` | proven | C51 (v4+v6 read/pread/readv, >64 sockets) |
 | `net.conntrack` | proven | C27, probe network_procfs_hidden_ports |
 | `net.sock_diag` | proven | C13, C13b, C13c, C36 (ss/sock_diag) |
