@@ -111,9 +111,12 @@ def nonloopback_ip():
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             for _idx, name in socket.if_nameindex():
-                req = struct.pack("256s", name.encode()[:15])
-                res = fcntl.ioctl(s.fileno(), 0x8915, req)  # SIOCGIFADDR
-                addr = socket.inet_ntoa(res[20:24])
+                try:
+                    req = struct.pack("256s", name.encode()[:15])
+                    res = fcntl.ioctl(s.fileno(), 0x8915, req)  # SIOCGIFADDR
+                    addr = socket.inet_ntoa(res[20:24])
+                except OSError:
+                    continue
                 if not addr.startswith("127.") and addr != "0.0.0.0":
                     return addr
         finally:
