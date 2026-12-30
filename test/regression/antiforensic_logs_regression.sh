@@ -261,6 +261,23 @@ else:
     check("clean pacct read keeps artifact records",
           ART.encode() in praw[64:128] and ART.encode() in praw[192:256])
 
+# Split-read boundary: a marker line crossing small read() chunks must not
+# reassemble in userspace after per-chunk filtering.
+boundary_path = "/var/log/syslog.nchtest_boundary_%s" % tag
+boundary_content = (
+    b"Dec 30 12:00:00 host kernel: " + MOD.encode() + b" tail\n"
+    + b"Dec 30 12:00:01 host benign: ok\n"
+)
+write_mmap(boundary_path, boundary_content)
+bout = read_chunks(boundary_path, 7)
+if mode == "armed":
+    check("armed split-read log boundary hides marker",
+          MOD.encode() not in bout and SING.encode() not in bout)
+    check("armed split-read log boundary keeps benign line",
+          b"benign: ok" in bout)
+else:
+    check("clean split-read log boundary exposes marker", MOD.encode() in bout)
+
 # Binary log caches (journald/SQLite wtmpdb) contain NULs: markers must be
 # scrubbed in place without changing the byte count or NUL layout.
 bin_cache = "/var/log/wtmp.db.nchtest_%s" % tag
@@ -278,6 +295,12 @@ if mode == "armed":
     check("armed binary cache scrub preserves NUL bytes",
           braw[:32] == b"\x00" * 32
           and braw[32 + len(MOD):32 + len(MOD) + 16] == b"\x00" * 16)
+    bchunk = read_chunks(bin_cache, 5)
+    check("armed split-read binary cache hides markers",
+          len(bchunk) == len(bin_data)
+          and MOD.encode() not in bchunk
+          and SING.encode() not in bchunk
+          and ART.encode() not in bchunk)
 else:
     check("clean binary cache exposes markers",
           MOD.encode() in braw and SING.encode() in braw and ART.encode() in braw)

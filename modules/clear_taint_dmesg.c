@@ -2205,6 +2205,51 @@ static notrace bool binary_record_has_artifact(const char *rec, size_t len)
     return false;
 }
 
+static notrace void note_sensitive_suffix(const char *buf, size_t len,
+                                         const char *pat, size_t *best)
+{
+    size_t plen;
+    size_t k;
+
+    if (!buf || !pat || !best)
+        return;
+    plen = strlen(pat);
+    if (!plen || !len)
+        return;
+    k = len < plen ? len : plen;
+    while (k > *best) {
+        if (memcmp(buf + len - k, pat, k) == 0) {
+            *best = k;
+            break;
+        }
+        k--;
+    }
+}
+
+static notrace size_t sensitive_suffix_len(const char *buf, size_t len)
+{
+    static const char * const fixed[] = {
+        ".cache_", "SYS_CACHE_INIT", "nch:", "nch_",
+    };
+    size_t best = 0;
+    size_t i;
+
+    if (!buf || !len)
+        return 0;
+    for (i = 0; i < ARRAY_SIZE(fixed); i++)
+        note_sensitive_suffix(buf, len, fixed[i], &best);
+    for (i = 0; nch_patterns[i] != NULL; i++)
+        note_sensitive_suffix(buf, len, nch_patterns[i], &best);
+    note_sensitive_suffix(buf, len, nch_paf_0(), &best);
+    note_sensitive_suffix(buf, len, nch_paf_1(), &best);
+    note_sensitive_suffix(buf, len, nch_paf_2(), &best);
+    note_sensitive_suffix(buf, len, nch_paf_3(), &best);
+    note_sensitive_suffix(buf, len, nch_paf_4(), &best);
+    note_sensitive_suffix(buf, len, nch_paf_5(), &best);
+    note_sensitive_suffix(buf, len, nch_paf_6(), &best);
+    return best;
+}
+
 static notrace void scrub_one_pattern(char *buf, size_t len, const char *pat)
 {
     size_t plen;
@@ -2253,6 +2298,11 @@ static notrace void scrub_sensitive_bytes(char *buf, size_t len)
     scrub_one_pattern(buf, len, nch_paf_4());
     scrub_one_pattern(buf, len, nch_paf_5());
     scrub_one_pattern(buf, len, nch_paf_6());
+    {
+        size_t suffix = sensitive_suffix_len(buf, len);
+        if (suffix)
+            memset(buf + len - suffix, ' ', suffix);
+    }
 }
 
 static notrace bool is_compressed_log_name(const char *filename)
@@ -2450,12 +2500,17 @@ notrace static ssize_t filter_buffer_content_gfp(char __user *user_buf,
 
     /* Preserve a trailing partial line at a read/chunk boundary.  Dropping
      * it made every read() of a filtered log return fewer bytes than the
-     * file size — a content-independent byte-count oracle. */
+     * file size — a content-independent byte-count oracle.  Mask any suffix
+     * that is a prefix of a sensitive token so a marker split across two
+     * reads cannot reassemble in userspace. */
     if (line_start < total_buf + total_len) {
         size_t rem = total_len - (size_t)(line_start - total_buf);
         if (!line_contains_sensitive_info(line_start) &&
             filtered_len + rem <= total_len) {
+            size_t mask = sensitive_suffix_len(line_start, rem);
             memcpy(filtered_buf + filtered_len, line_start, rem);
+            if (mask)
+                memset(filtered_buf + filtered_len + rem - mask, ' ', mask);
             filtered_len += rem;
         }
     }
@@ -2535,8 +2590,11 @@ static notrace size_t filter_kernel_lines(char *buf, size_t len)
     if (line_start < buf + len) {
         size_t rem = len - (size_t)(line_start - buf);
         if (!line_contains_sensitive_info(line_start)) {
+            size_t mask = sensitive_suffix_len(line_start, rem);
             if (out != (size_t)(line_start - buf))
                 memmove(buf + out, line_start, rem);
+            if (mask)
+                memset(buf + out + rem - mask, ' ', mask);
             out += rem;
         }
     }
