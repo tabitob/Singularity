@@ -276,7 +276,8 @@ if mode == "armed":
           MOD.encode() not in braw and SING.encode() not in braw
           and ART.encode() not in braw)
     check("armed binary cache scrub preserves NUL bytes",
-          braw[:32] == b"\x00" * 32 and braw[32 + len(MOD) + 16:32 + len(MOD) + 32] == b"\x00" * 16)
+          braw[:32] == b"\x00" * 32
+          and braw[32 + len(MOD):32 + len(MOD) + 16] == b"\x00" * 16)
 else:
     check("clean binary cache exposes markers",
           MOD.encode() in braw and SING.encode() in braw and ART.encode() in braw)

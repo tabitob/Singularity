@@ -1755,6 +1755,12 @@ static notrace bool nch_log_path_matches(struct file *file,
                name_matches_family(filename, "dmesg-efi") ||
                name_matches_family(filename, "console-efi");
     }
+    /* /proc/<pid>/mountinfo and /proc/mounts expose bind-mount source and
+     * target paths; hide lines whose path carries a hidden pattern. */
+    if (is_procfs_file(file) &&
+        (strcmp(filename, "mountinfo") == 0 ||
+         strcmp(filename, "mounts") == 0))
+        return true;
     /* Every file under /var/log is a log surface, including subdirectories
      * (apt/history.log, dpkg.log, cloud-init.log, nginx logs, rotated and
      * compressed files) — the old fixed-basename list missed all of them. */
