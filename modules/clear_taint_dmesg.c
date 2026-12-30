@@ -1655,22 +1655,6 @@ static notrace bool name_matches_family(const char *name, const char *base)
            name[n] == '_';
 }
 
-static notrace bool is_journal_file_name(const char *name)
-{
-    size_t n;
-
-    if (!name)
-        return false;
-    if (strcmp(name, "journal") == 0)
-        return true;
-    n = strlen(name);
-    if (n > 8 && strcmp(name + n - 8, ".journal") == 0)
-        return true;
-    if (n > 9 && strcmp(name + n - 9, ".journal~") == 0)
-        return true;
-    return false;
-}
-
 notrace static bool should_filter_file(const char *filename) {
     if (!filename)
         return false;
@@ -1767,7 +1751,12 @@ static notrace bool nch_log_path_matches(struct file *file,
     if (nch_ancestor_is(file, "var", 6) && nch_ancestor_is(file, "log", 4))
         return true;
     if (nch_ancestor_is(file, "run", 4) && nch_ancestor_is(file, "log", 3))
-        return is_journal_file_name(filename);
+        return true;
+    /* Log-like cache stores outside /var/log: volatile journal dir and the
+     * wtmpdb login database. */
+    if (nch_ancestor_is(file, "var", 5) &&
+        nch_ancestor_is(file, "wtmpdb", 2))
+        return true;
     if (nch_ancestor_is(file, "var", 5) && nch_ancestor_is(file, "account", 3))
         return name_matches_family(filename, "pacct");
     if (nch_ancestor_is(file, "run", 4) && name_matches_family(filename, "utmp"))

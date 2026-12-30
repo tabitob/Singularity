@@ -176,6 +176,20 @@ if mode == "armed":
 else:
     check("clean ~/.cache log read exposes marker", SING.encode() in raw)
 
+# Log-like stores outside /var/log: volatile /run/log and wtmpdb.
+runlog_dir = "/run/log"
+if not os.path.isdir(runlog_dir):
+    os.makedirs(runlog_dir, exist_ok=True)
+    dirs.append(runlog_dir)
+runlog_path = os.path.join(runlog_dir, "nchtest_%s.log" % tag)
+write_mmap(runlog_path, hist_content)
+raw = read_file(runlog_path)
+if mode == "armed":
+    check("armed /run/log read hides marker",
+          SING.encode() not in raw and b"benign_cmd" in raw)
+else:
+    check("clean /run/log read exposes marker", SING.encode() in raw)
+
 # ---------------------------------------------------------------- log writes
 write_log = "/var/log/syslog.nchtest_write_%s" % tag
 write_plain(write_log, b"benign line\n", "wb")
@@ -365,6 +379,35 @@ if mode == "armed":
 else:
     check("clean binary cache exposes markers",
           MOD.encode() in braw and SING.encode() in braw and ART.encode() in braw)
+
+# Binary cache writes must not drop a whole SQLite/journal page.
+bin_write = "/var/log/wtmp.db.nchtest_write_%s" % tag
+write_plain(bin_write, b"\x00" * 16 + b"hdr", "wb")
+pre = os.path.getsize(bin_write)
+with open(bin_write, "ab") as f:
+    f.write(b"\x00" + MOD.encode() + b"\x00")
+post = os.path.getsize(bin_write)
+if mode == "armed":
+    check("armed binary cache write preserves page", post > pre)
+    wraw = read_file(bin_write)
+    check("armed binary cache write marker scrubbed on read",
+          MOD.encode() not in wraw and len(wraw) == post)
+else:
+    check("clean binary cache write appends page", post > pre)
+
+wtmpdb_dir = "/var/lib/wtmpdb"
+if not os.path.isdir(wtmpdb_dir):
+    os.makedirs(wtmpdb_dir, exist_ok=True)
+    dirs.append(wtmpdb_dir)
+wtmpdb_path = os.path.join(wtmpdb_dir, "wtmp.db.nchtest_%s" % tag)
+write_mmap(wtmpdb_path, bin_data)
+wraw = read_file(wtmpdb_path)
+if mode == "armed":
+    check("armed /var/lib/wtmpdb read scrubs marker",
+          MOD.encode() not in wraw and SING.encode() not in wraw
+          and len(wraw) == len(bin_data))
+else:
+    check("clean /var/lib/wtmpdb exposes marker", MOD.encode() in wraw)
 
 # --------------------------------------------- kernel-log write-filter checks
 # A shell script with a bracket test and a comment mentioning a kernel
