@@ -2,7 +2,7 @@
 
 Legenda bukti: **B** = sel battery (`test/matrix/battery.sh`), **P** = `test/matrix/6.8/feature-proofs-*.log`, **C** = `feature-coverage-*.log`, **H** = probe manual (dicatat di `HISTORY.md`).
 
-Run terakhir: commit **6fbe547** — full-suite **52108430618** (suite=all) hijau untuk 7 sel + 6.12 rerun **52115736552** hijau (6.12 pertama hang lalu di-cancel setelah ~50m), push battery **52104942880** 8/8 hijau, LKRG **52104942859** hijau, fast gate ci **52104942916** hijau. Sebelumnya commit **a2ddacf**: full-suite coverage 52085415169 (7 sel) + 3.10 rerun 52090110106, push battery 52082578016 8/8, LKRG 52085418303, ci 52082578071. Rincian di `test/matrix/RESULTS.md` dan `TODO.md`.
+Run terakhir: commit **6a814af** — full-suite **52648987811** (suite=all) hijau di semua 8 sel (battery 3.10 171/0 + 166/0, 4.4 172/0 + 167/0, sel lain 183/0 + 189/0; regression 6/6; E2E 10-11/0; C2 negative ALL_PASS; update UPDATE_E2E_PASS), LKRG **52648987849** hijau di semua 8 sel. Sebelumnya commit **6fbe547**: full-suite 52108430618 (7 sel) + 6.12 rerun 52115736552, push battery 52104942880 8/8, LKRG 52104942859. Rincian di `test/matrix/RESULTS.md` dan `TODO.md`.
 
 ## 1. Proven — fitur bekerja, ada bukti armed-VM
 
@@ -56,8 +56,9 @@ Run terakhir: commit **6fbe547** — full-suite **52108430618** (suite=all) hija
 | Zero-copy read tidak bocor (splice/sendfile/copy_file_range/tee) | open.c | P r33 | fd kcore diambil sebelum arm |
 | `truncate` ke file tersembunyi → ENOENT | hooks_write.c | H r22 | disapu manual lewat symlink kcore |
 | `setxattr`/`removexattr`/`utime`/`chmod` file tersembunyi ditolak | open.c + hooks_write.c | B C6c | errno persis |
-| LKRG coexistence: `kint_validate` 3 → 0, tanpa alert; `/proc/sys/lkrg/*` read/pread/readv/preadv/preadv2 EOF benar | lkrg_bypass.c + clear_taint_dmesg.c | P r36, r40 + CI `lkrg-hosted` 8-cell matrix 52494587363 @412a78e (3.10–6.12) | LKRG 1.0.1 di-build di guest; `test/lkrg_bypass_test.sh` red-vs-blue per sel, termasuk after leg; fix `f_pos`/short-read EOF + vector/ia32 iovec |
+| LKRG coexistence: `kint_validate` 3 → 0, tanpa alert; `/proc/sys/lkrg/*` read/pread/readv/preadv/preadv2 EOF benar | lkrg_bypass.c + clear_taint_dmesg.c | P r36, r40 + CI `lkrg-hosted` 8-cell matrix 52648987849 @6a814af (3.10–6.12) | LKRG 1.0.1 di-build di guest; `test/lkrg_bypass_test.sh` red-vs-blue per sel, termasuk after leg; fix `f_pos`/short-read EOF + vector/ia32 iovec; run sebelumnya 52494587363 @412a78e hijau |
 | Persistence: modul dimuat dari initrd tanpa unit/systemd/cmdline | persist/install.sh | P r37 | kcore denied setelah reboot |
+| Batch 2026-12-29/30: `perf_event_open` PID oracle 4.17-5.15 (C42), BPF batch/next-key/delete map keys (C29), old-signature fsnotify 3.10/4.4/5.4 (C43), UDP/UDPLITE/RAW sockstat inuse parity termasuk seed socket pre-arm (C51), kprobe `pwrite64`/`current_tracer`/`numa_maps` (C13d), cross-page write-sink 32 KiB (C22) | pid_probes.c, bpf_hook.c, hiding_notify.c, hiding_tcp.c, clear_taint_dmesg.c, hooks_write.c, hiding_maps.c, selfdefense.c | B C42/C29/C43/C51/C13d/C22 + full-suite 52648987811 @6a814af (8/8) | 3.10 seed memakai `sk_for_each_rcu` untuk `hlist_head` kABI; 4.x `sk_nulls_for_each_rcu`; C51 strict UDP/UDP6 rows == sockstat inuse di semua sel dan fase |
 | Boot camouflage: `/var/lib/.cache_hash` dibaca & jadi baseline stat | boot_camouflage.c | B C15 | lewat `bc_stat_hit()` |
 
 | `write()`/`writev()`/`pwrite64` ke fd file tersembunyi | hooks_write.c | **P r46** | fd yang dibuka di unlock window tetap bisa ditulisi (desain); open/truncate baru → ENOENT |
@@ -88,7 +89,6 @@ Run terakhir: commit **6fbe547** — full-suite **52108430618** (suite=all) hija
 |---|---|---|
 | Timing/side-channel | lihat `research/surface_map.json` (`timing.side_channel`) | Structural limit: hook work adds latency only on hidden names; no deterministic absence proof |
 | Lab-limited/structural residuals: SELinux/BLS cells, `/proc/vmcore` kdump, bind-mount alias, live initrd direct read, raw physical RAM, offline forensics, BPF ringbuf/perf loader | lihat `research/surface_map.json` (`lab_limited`/`structural`) | Each has a concrete reason and is mapped; not a closure claim |
-| 2026-12-29 code pass (armed CI pending): `perf_event_open` PID oracle 4.17-5.15, BPF batch/next-key/delete map keys, old-signature fsnotify on 3.10/4.4/5.4, UDP/UDPLITE/RAW sockstat counters, kprobe `pwrite64`/`current_tracer`, kprobe `numa_maps`, cross-page write-sink up to 32 KiB | pid_probes.c, bpf_hook.c, hiding_notify.c, hiding_tcp.c, clear_taint_dmesg.c, hooks_write.c, hiding_maps.c, selfdefense.c | Static/build verified; battery C42/C29/C43/C51/C13d/C22 extended, awaiting hosted armed run | Code and tests are in tree; do not treat as armed-proven until CI log attached |
 
 ## Ringkasan angka
 
@@ -98,4 +98,4 @@ Run terakhir: commit **6fbe547** — full-suite **52108430618** (suite=all) hija
 | Teruji tapi terhalang environment lab | 1 |
 | Belum teruji langsung / residual | lihat tabel §3 dan `TODO.md` "Residual leaks accepted" / "Audit gaps still open" |
 | Sel battery | C1–C51 + C52 regression (multi-assertion per sel) |
-| Run armed | full-suite 52108430618 (7 sel) + 6.12 rerun 52115736552; push battery 52104942880 8/8 (6fbe547): semua sel 3.10–6.12 hijau |
+| Run armed | full-suite 52648987811 8/8 + LKRG 52648987849 8/8 (6a814af): semua sel 3.10–6.12 hijau; sebelumnya 52108430618 (7 sel) + 52115736552 dan LKRG 52104942859 (6fbe547) |

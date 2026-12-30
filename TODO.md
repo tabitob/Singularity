@@ -28,23 +28,24 @@ This file is the loop's state machine: gates → loop → scoreboard → state �
 | Hygiene | build, docs, evidence chain | **10/10** round 6: 0 findings — audit 0 gaps, every evidence header matches its body, every TODO claim backed |
 | Stealth | hiding-decision correctness | **9/10** round 13 (T13Stealth, on the final tree; the earlier round-5 score predated 378 changed lines and was not evidence for it). 0 P0/P1/P2; 1 P3 (unlink_path_is_protected_at hardcodes unlocked=false). Open-family create gate verified consistent across all 8 x64+ia32 variants; hook register positions checked per ABI |
 
-## State — 2026-12-28 (working tree; Proxmox 6.12/4.4 test VMs battery verification green/1 env-only; local QEMU forbidden)
-Proxmox verification (2026-12-28, no local QEMU): 6.12 test VM (6.12.121,
-ftrace tier) battery 179 pass / 0 fail; 4.4 test VM (4.4.0-210, kprobe tier)
-battery 167 pass / 1 fail (C24 only: auditd/auditctl not installed on the
-EOL Ubuntu image; raw NETLINK_AUDIT leg passed). Logs:
-`test/matrix/logs/battery-6.12-proxmox-20261228.log` and
-`test/matrix/logs/battery-4.4-proxmox-20261228.log`. Verified fixes:
-loader PR_SET_NAME `[kworker/0:1]` self-hide fallback (kprobe tier), kprobe
-write-filter pipe copy-back fix (included in verified builds), trigger retries across the 5 s
-`nch_last_trigger` cooldown, and `sudo -n kill -0` listener liveness guards
-in C40/C41. 3.10/6.1 have no Proxmox VM/image and were not re-run after
-these fixes (local QEMU prohibited); prior local runs exposed C26/C36/C41,
-which now pass on the shared 4.4/6.12 tiers.
-LKRG CI (2026-12-29): `.github/workflows/lkrg-hosted.yml` runs
-`test/lkrg_bypass_test.sh` across every hosted kernel cell in
-`ci/cells-hosted.txt` (3.10–6.12), red -> armed -> reboot -> after per cell;
-run **52494587363** at **412a78e** is green on all 8 cells.
+## State — 2026-12-30 (HEAD 6a814af; full-suite 8/8 green; LKRG 8/8 green)
+Latest evidence: full-suite **52648987811** (6a814af, suite=all) green on all
+8 cells — 3.10 battery 171/0 + armed 166/0; 4.4 172/0 + 167/0;
+5.4/5.10/5.15/6.1/6.8/6.12 183/0 + 189/0; E2E 10-11/0; C2 negative ALL_PASS;
+update UPDATE_E2E_PASS on every cell. LKRG **52648987849** (6a814af) green on
+all 8 cells (red/armed/after). Fixes verified: c940c12 audit residual batch
+(BPF batch/next-key/delete keys C29, perf_event_open 4.17-5.15 C42,
+old-signature fsnotify C43, UDP/UDPLITE/RAW sockstat counters C51, kprobe
+pwrite64/current_tracer/numa_maps, cross-page write-sink 32 KiB C22);
+2c191a7 pre-existing hidden UDP socket seed (so sockstat UDP inuse matches
+filtered rows) and 6a814af 3.10 CentOS hlist_head UDP traversal fix
+(sk_for_each_rcu; avoids init oops).
+Prior Proxmox verification (2026-12-28, no local QEMU): 6.12 test VM
+(6.12.121, ftrace tier) battery 179/0; 4.4 test VM (4.4.0-210, kprobe tier)
+battery 167/1 (C24 only: auditctl not installed on EOL Ubuntu image; raw
+NETLINK_AUDIT leg passed). Logs: `test/matrix/logs/battery-6.12-proxmox-20261228.log`
+and `test/matrix/logs/battery-4.4-proxmox-20261228.log`.
+LKRG CI prior run **52494587363** at **412a78e** green on all 8 cells.
 
 ## Prior state — 2026-12-27 (HEAD 6fbe547; dynamic_debug tracefs leak fixed; C31c/C21-ia32/C50 coverage; issues audited)
 Latest evidence: full-suite dispatch **52108430618** (6fbe547, suite=all)
@@ -125,9 +126,16 @@ test, not deleting the gate.
   from TCP6: inuse on read/pread/readv/kretprobe paths. C51 runs a hidden ::1
   listener and asserts TCP6 inuse == visible /proc/net/tcp6 rows (red 3 != 2 on
   3.10 before 91e42b1, green on all 8 after). UDP/RAW protocol inuse counters:
-  code/test added in the 2026-12-29 pass (udp_lib_get_port/raw_hash_sk and
-  unhash kprobes feed per-net UDP/UDPLITE/RAW counters; C51 checks UDP/UDP6
-  rows); armed-matrix verification pending.
+  **closed on all 8 cells (2026-12-30; c940c12 + 2c191a7 + 6a814af,
+  full-suite 52648987811).** udp_lib_get_port/raw_hash_sk and unhash probes
+  feed per-net UDP/UDPLITE/RAW counters; hiding_tcp_init walks the exported
+  udp_table once to seed pre-existing hidden UDP/UDPLITE sockets (e.g.
+  chronyd 127.0.0.1:323) so the inuse subtraction matches the rows filtered
+  from /proc/net/udp. On CentOS 7 3.10 udp_hslot.head is the kABI hlist_head
+  variant (NULL-terminated): seed uses sk_for_each_rcu for 3.10 and >=5.0,
+  and sk_nulls_for_each_rcu for 4.x hlist_nulls tables (6a814af fixes the
+  init oops from treating NULL as a sock). C51 asserts strict UDP/UDP6
+  inuse == visible rows on every cell and phase.
 - PID oracle ioprio_set: **closed (2026-12-26; 2dd7061, matrix 51889592298).**
   ioprio_set(IOPRIO_WHO_PROCESS, hidden_pid, ...) returned 0 for a same-uid
   hidden task (C42 red: hidden got=0 want=-3). Hooked __x64_sys_ioprio_set,
@@ -202,7 +210,10 @@ test, not deleting the gate.
 
 ## Residual leaks accepted
 
-Fresh audit residuals (2026-12-27; post-f59923a kernel changes are the clear_taint_dmesg tracefs read-filter fix, verified by push battery 52104942880, full-suite 52108430618 (7 cells) + 6.12 rerun 52115736552, and LKRG 52104942859 @ 6fbe547; earlier test/ratchet/uninstall fixes verified by 52082578016 and 52085415169 + 52090110106 @ a2ddacf):
+Fresh audit residuals (2026-12-27; latest full-suite **52648987811** @ 6a814af and
+LKRG **52648987849** @ 6a814af; earlier evidence: full-suite 52108430618 +
+52115736552 and LKRG 52104942859 @ 6fbe547, 52085415169 + 52090110106 and
+52082578016/52085418303 @ a2ddacf):
 - `audit.c` hidden-socket tracking: **fixed** — inode table raised to 4096
   entries in an 8192-slot open-addressed hash (O(1) add/lookup under irqsave),
   child scan chunked across all 16384 entries, scan serialized/throttled and
@@ -217,8 +228,8 @@ Fresh audit residuals (2026-12-27; post-f59923a kernel changes are the clear_tai
   hook + loader PR_SET_NAME fallback, C26), kprobe write-filter pipe
   copy-back fix (included in verified builds), battery trigger-retry/liveness harness fixes (C40/C41), and
   procedure gates (surface map + ship gate + CI defaults).
-- Closed in the 2026-12-29 code pass (static/build verified; armed-matrix
-  evidence pending the next CI run): `perf_event_open` PID oracle on
+- Closed in the 2026-12-29 code pass and armed-verified on all 8 cells by
+  full-suite 52648987811 @6a814af: `perf_event_open` PID oracle on
   4.17-5.15 via direct kprobe argument rewrite (C42); BPF
   `BPF_MAP_*_BATCH` + `GET_NEXT_KEY`/`DELETE`/`LOOKUP_AND_DELETE` hidden-key
   filtering (C29); old-signature `fsnotify` suppression on 3.10/4.4/5.4

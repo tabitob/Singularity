@@ -1,5 +1,42 @@
 # Singularity LKM Matrix Results
 
+## 2026-12-30 — full-suite 52648987811 + LKRG 52648987849 (6a814af)
+
+Push full-suite **52648987811** (6a814af, `suite=all`: battery, regression,
+E2E, C2 negative, update) is green on all 8 cells; LKRG **52648987849**
+(6a814af) is green on all 8 cells (red, armed, reboot, late-load `after`).
+Per-cell results (battery unarmed/armed; E2E; C2 negative; regression; update):
+
+| Cell | Kernel | Battery | E2E | C2 negative | Regression | Update |
+|---|---|---|---|---|---|---|
+| 1 | 6.1 | 183/0, 189/0 | 11/0 | ALL_PASS | 6/6 PASS | UPDATE_E2E_PASS |
+| 2 | 6.8 | 183/0, 189/0 | 11/0 | ALL_PASS | 6/6 PASS | UPDATE_E2E_PASS |
+| 3 | 5.4 | 183/0, 189/0 | 11/0 | ALL_PASS | 6/6 PASS | UPDATE_E2E_PASS |
+| 4 | 5.10 | 183/0, 189/0 | 11/0 | ALL_PASS | 6/6 PASS | UPDATE_E2E_PASS |
+| 5 | 5.15 | 183/0, 189/0 | 11/0 | ALL_PASS | 6/6 PASS | UPDATE_E2E_PASS |
+| 6 | 3.10 | 171/0, 166/0 | 11/0 | ALL_PASS | 6/6 PASS | UPDATE_E2E_PASS |
+| 9 | 6.12 | 183/0, 189/0 | 11/0 | ALL_PASS | 6/6 PASS | UPDATE_E2E_PASS |
+| 10 | 4.4 | 172/0, 167/0 | 10/0 | ALL_PASS | 6/6 PASS | UPDATE_E2E_PASS |
+
+Key changes verified by this run:
+
+- `c940c12`: BPF batch/next-key/delete hidden-key filtering (C29);
+  `perf_event_open` PID oracle on 4.17-5.15 (C42); old-signature fsnotify on
+  3.10/4.4/5.4 (C43); UDP/UDPLITE/RAW sockstat counters (C51); kprobe-tier
+  `pwrite64` content filtering, `current_tracer` fake-success and
+  `numa_maps` suppression (C13d); cross-page selfdefense write-sink redaction
+  up to 32 KiB (C22).
+- `2c191a7`: seed pre-existing hidden UDP/UDPLITE sockets by walking the
+  exported `udp_table` at init (e.g. chronyd on 127.0.0.1:323), so sockstat
+  UDP inuse subtraction equals the rows filtered from `/proc/net/udp`.
+- `6a814af`: CentOS 7 3.10 `udp_hslot.head` is the kABI `hlist_head` variant
+  (NULL-terminated); use `sk_for_each_rcu` for 3.10 and >=5.0 and
+  `sk_nulls_for_each_rcu` for 4.x hlist_nulls tables. Fixes the 3.10
+  module-init oops from the first seed attempt.
+- C51 is strict on every cell and phase: UDP/UDP6 sockstat inuse equals the
+  visible `/proc/net/udp{,6}` rows while armed (including the pre-arm
+  system-socket fixture and post-arm hidden fixture).
+
 ## 2026-12-28 — Proxmox 6.12/4.4 test VM battery verification (working tree)
 
 Local QEMU is prohibited on the workstation; verification was run only on the
