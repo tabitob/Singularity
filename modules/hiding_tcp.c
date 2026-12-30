@@ -1360,12 +1360,13 @@ static notrace void nch_seed_hidden_udp_sockets(void)
     for (i = 0; i <= tbl->mask; i++) {
         struct udp_hslot *slot = &tbl->hash[i];
         struct sock *sk;
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5,0,0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5,0,0) || \
+    LINUX_VERSION_CODE < KERNEL_VERSION(4,0,0)
+        sk_for_each_rcu(sk, &slot->head) {
+#else
         struct hlist_nulls_node *node;
 
         sk_nulls_for_each_rcu(sk, node, &slot->head) {
-#else
-        sk_for_each_rcu(sk, &slot->head) {
 #endif
             if (!sk ||
                 (sk->sk_family != AF_INET && sk->sk_family != AF_INET6))
