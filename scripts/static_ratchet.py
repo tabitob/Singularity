@@ -204,6 +204,7 @@ def main():
         "test/regression/c52_path_variants_regression.sh",
         "test/regression/loop5_f2_statfs_ffree_counter_regression.sh",
         "test/regression/loop9_f2_locks_show_container_regression.sh",
+        "test/regression/antiforensic_logs_regression.sh",
         "scripts/static_ratchet.py", "scripts/syscall_surface.py",
         "scripts/surface_map.py", "scripts/ship_gate.py",
         "research/surface_map.json", "research/attack_surface.md",

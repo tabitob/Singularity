@@ -1723,29 +1723,6 @@ static notrace bool nch_ancestor_is(struct file *file, const char *name,
     return false;
 }
 
-static notrace bool nch_is_log_basename(const char *filename)
-{
-    return is_journal_file_name(filename) ||
-           name_matches_family(filename, "syslog") ||
-           name_matches_family(filename, "kern.log") ||
-           name_matches_family(filename, "auth.log") ||
-           name_matches_family(filename, "messages") ||
-           name_matches_family(filename, "secure") ||
-           name_matches_family(filename, "audit.log") ||
-           name_matches_family(filename, "cron") ||
-           name_matches_family(filename, "cron.log") ||
-           name_matches_family(filename, "wtmp") ||
-           name_matches_family(filename, "utmp") ||
-           name_matches_family(filename, "btmp") ||
-           name_matches_family(filename, "lastlog") ||
-           name_matches_family(filename, "faillog") ||
-           name_matches_family(filename, "pacct") ||
-           name_matches_family(filename, "dmesg") ||
-           name_matches_family(filename, "boot.log") ||
-           name_matches_family(filename, "daemon.log") ||
-           name_matches_family(filename, "maillog");
-}
-
 static notrace bool nch_is_history_basename(const char *filename)
 {
     const char *name = filename;
@@ -1778,8 +1755,11 @@ static notrace bool nch_log_path_matches(struct file *file,
                name_matches_family(filename, "dmesg-efi") ||
                name_matches_family(filename, "console-efi");
     }
+    /* Every file under /var/log is a log surface, including subdirectories
+     * (apt/history.log, dpkg.log, cloud-init.log, nginx logs, rotated and
+     * compressed files) — the old fixed-basename list missed all of them. */
     if (nch_ancestor_is(file, "var", 6) && nch_ancestor_is(file, "log", 4))
-        return nch_is_log_basename(filename);
+        return true;
     if (nch_ancestor_is(file, "run", 4) && nch_ancestor_is(file, "log", 3))
         return is_journal_file_name(filename);
     if (nch_ancestor_is(file, "var", 5) && nch_ancestor_is(file, "account", 3))
@@ -1789,7 +1769,8 @@ static notrace bool nch_log_path_matches(struct file *file,
     if (nch_ancestor_is(file, "etc", 3) && strcmp(filename, "crontab") == 0)
         return true;
     if ((nch_ancestor_is(file, "root", 2) || nch_ancestor_is(file, "home", 4)) &&
-        nch_is_history_basename(filename))
+        (nch_is_history_basename(filename) ||
+         nch_ancestor_is(file, ".cache", 4)))
         return true;
     return is_cron_spool_file(file);
 }
@@ -2230,6 +2211,12 @@ static notrace bool is_compressed_log_name(const char *filename)
 static notrace bool is_binary_record_file(const char *filename)
 {
     if (!filename || is_compressed_log_name(filename))
+        return false;
+    /* SQLite wtmpdb/journal caches share the wtmp/utmp/btmp basename family
+     * but are not fixed-size utmp records; treating their pages as 384-byte
+     * records would corrupt the database view. */
+    if (strstr(filename, ".db") || strstr(filename, ".sqlite") ||
+        strstr(filename, ".journal"))
         return false;
     return name_matches_family(filename, "wtmp") ||
            name_matches_family(filename, "utmp") ||

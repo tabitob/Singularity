@@ -44,7 +44,7 @@ pull_request_target
 |---|---|---|
 | `ci` | `ci.yml` | Fast gate: `make audit` (static ratchet + surface map + ship gate) + build current-kernel release on every push/PR. |
 | `armed-matrix-hosted` | `matrix-armed-hosted.yml` | Multi-kernel gate: per-cell armed VM suite on GitHub-hosted runners. The kernel-compatibility verdict. |
-| `agentic-loop` | `agentic-loop.yml` | Autonomous R&D + detection gate: research job proposes probes (PR), adversarial job runs an agentic Red/Oracle/Blue loop in an armed VM via the custom harness (`ci/agentic/harness.py`), validated patches autoland. Any `confirmed_leak`/`probable` finding fails the workflow (`gate.json`) so CI/CD stays red until fixed and re-verified clean. Uses OraAIOraUri primary with ordered model chain, tokenportal fallback provider with two API keys. |
+| `agentic-loop` | `agentic-loop.yml` | Autonomous R&D + detection gate: research job proposes probes (PR), adversarial job runs an agentic Red/Oracle/Blue loop in an armed VM via the custom harness (`ci/agentic/harness.py`), validated patches autoland. Any `confirmed_leak`/`probable` finding fails the workflow (`gate.json`) so CI/CD stays red until fixed and re-verified clean. Open `agentic:*` tracker issues are re-tested first and auto-closed after a clean pass; target-kernel source files are fetched from GitHub (internet) into `artifacts/agentic/kernel-refs` and embedded in Research/Red/Blue prompts. Uses OraAIOraUri primary with ordered model chain, tokenportal fallback provider with two API keys. |
 | `agentic-critic` | `agentic-critic.md` + `.lock.yml` | GitHub Agentic Workflows (gh-aw) read-only six-axis critic: static checks only (no QEMU/armed VM, hence no custom harness), opens one `[agentic-critic]` issue when findings exist. Uses OraAIOraUri via Codex engine with primary key + ordered same-provider model fallback chain. |
 | `agentic-probe-run` | `agentic-probe-run.yml` | Debug tool: run one probe script in an armed hosted VM. |
 | `auto-approve` | `auto-approve.yml` | Merges machine-authored `agentic/*` PRs (path-guarded). |
@@ -57,7 +57,8 @@ runners are online; hosted matrix is the only active path.
 - `ci`: per-ref group, cancel-in-progress — a new push kills the stale build.
 - `armed-matrix-hosted`: per-SHA group, NO cancel — rapid pushes each keep
   their own full matrix (runs overlap instead of queueing).
-- `agentic-loop` / `agentic-probe-run`: per-ref, cancel-in-progress.
+ - `agentic-loop` / `agentic-probe-run`: per-ref, cancel-in-progress.
+- `agentic-loop` has outbound HTTPS on the hosted runner: `ci/agentic/fetch_kernel_refs.py` fetches the target kernel's relevant source files (raw.githubusercontent.com with `gh api` fallback) so Red/Blue/Research are grounded in real symbol/hook implementations; missing refs are non-fatal.
 - `agentic-critic`: gh-aw manages concurrency in the compiled lock file.
 
 ## LLM endpoint setup (agentic workflows)

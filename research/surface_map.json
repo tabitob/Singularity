@@ -57,11 +57,18 @@
       "blue_leg": {"anchor": "battery:C5b", "mode": "armed", "observable": "armed whole-file secret opens return ENOENT and /proc/iomem remains unchanged"}
     },
     {
-      "id": "kernel.dmesg_syslog",
-      "category": "audit_logs",
-      "status": "proven",
-      "modules": ["clear_taint_dmesg.c"],
-      "anchors": ["battery:C5b", "probe:log_audit_fingerprint_clean"],
+    "id": "kernel.dmesg_syslog",
+    "category": "audit_logs",
+    "status": "proven",
+    "modules": [
+      "clear_taint_dmesg.c",
+      "hooks_write.c"
+    ],
+    "anchors": [
+      "battery:C5b",
+      "probe:log_audit_fingerprint_clean",
+      "regression:antiforensic_logs_regression.sh"
+    ],
       "red_leg": {"anchor": "probe:log_audit_fingerprint_clean", "mode": "clean", "observable": "clean probe verifies the log surface is readable and has no module fingerprint only because the module is absent"},
       "blue_leg": {"anchor": "battery:C5b", "mode": "armed", "observable": "armed dmesg/klogctl/journal output carries no module banner, path, or hooked-symbol lines"}
     },

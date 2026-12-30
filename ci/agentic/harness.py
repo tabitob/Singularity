@@ -876,6 +876,52 @@ def source_digest(max_files: int = 40, max_bytes: int = 300000) -> str:
     return "\n\n".join(chunks)
 
 
+def kernel_refs_digest(max_bytes: int = 60000) -> str:
+    """Bounded digest of fetched target-kernel source references.
+
+    fetch_kernel_refs.py writes them under artifacts/agentic/kernel-refs on
+    the runner (internet-backed). If the fetch failed or no directory exists,
+    return an explicit note so the model knows it has no kernel refs.
+    """
+    roots: List[Path] = []
+    env = os.environ.get("AGENTIC_KERNEL_REFS_DIR", "").strip()
+    if env:
+        roots.append(Path(env))
+    roots.append(REPO_ROOT / "artifacts" / "agentic" / "kernel-refs")
+    seen_roots = set()
+    chunks: List[str] = []
+    total = 0
+    for root in roots:
+        try:
+            key = str(root.resolve())
+        except OSError:
+            key = str(root)
+        if key in seen_roots or not root.is_dir():
+            continue
+        seen_roots.add(key)
+        files = sorted(
+            p for p in root.rglob("*")
+            if p.is_file() and p.suffix in (".c", ".h")
+        )
+        if not files:
+            continue
+        for p in files:
+            try:
+                data = p.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            rel = str(p.relative_to(root))
+            chunk = f"## kernel:{rel}\n{data}"
+            if total + len(chunk) > max_bytes:
+                chunks.append(f"(kernel refs truncated at {rel})")
+                return "\n\n".join(chunks)
+            chunks.append(chunk)
+            total += len(chunk)
+        if chunks:
+            return "\n\n".join(chunks)
+    return "(no kernel source references fetched for this run)"
+
+
 BLUE_SOURCE_MAX_CHARS = max(50000, int(os.environ.get("AGENTIC_BLUE_SOURCE_CHARS", "240000")))
 BLUE_MODULE_PRIORITY = (
     "modules/hooks_write.c",
@@ -1051,7 +1097,10 @@ def red_round(llm: LLM, catalog: Catalog, store: Store, *, round_no: int,
         Prior confirmed/false-positive probes: {', '.join(prior_ids) or 'none'}
         Prior finding outcomes (avoid repeating false-positive strategies):
         {prior_summary}
+        Open issue probe priorities (from gh issue list): {', '.join(load_open_issue_probes(catalog)) or 'none'}
         Catalog ids: {', '.join(sorted(catalog.probes))}
+        Kernel source references (target kernel; use for symbol/hook grounding):
+        {kernel_refs_digest(40000)}
         Source index (exact module paths, line counts, HOOK registrations with line numbers):
         {source_index}
         Existing catalog/proposed probes:
@@ -1245,6 +1294,9 @@ def blue_patch(llm: LLM, finding: Dict[str, Any], *, retries: int,
     user = textwrap.dedent(f"""
         Confirmed finding JSON:
         {json.dumps(finding, indent=2)[:14000]}
+
+        Target-kernel source references (ground symbol/hook claims):
+        {kernel_refs_digest(25000)}
 
         Current source excerpt (full files, suspected file first, headers, related modules):
         {source_context}
@@ -1761,6 +1813,9 @@ def run_research(llm: LLM, store: Store, *, max_proposals: int = 3) -> Dict[str,
         Attack surface notes:
         {(REPO_ROOT / 'research' / 'attack_surface.md').read_text(encoding='utf-8')[-12000:]}
 
+        Kernel source references (target kernel; use for symbol/hook grounding):
+        {kernel_refs_digest(50000)}
+
         Kernel matrix: 3.10, 4.4, 5.4, 5.10, 5.15, 6.1, 6.8, 6.12.
 
         Hook sources:
@@ -2140,6 +2195,40 @@ def select_patches(findings: List[Dict[str, Any]], ledger: List[Dict[str, Any]],
     return out
 
 
+def load_open_issue_probes(catalog: "Catalog") -> List[str]:
+    """Return catalog probe ids named in open agentic:* tracker issues.
+
+    The workflow files these issues for confirmed leaks; prioritizing their
+    probe ids makes every later run re-try the known open leaks instead of
+    leaving them to an LLM's ad-hoc existing_probes selection.
+    """
+    try:
+        proc = subprocess.run(
+            ["gh", "issue", "list", "--state", "open", "--json", "number,title,body"],
+            capture_output=True, text=True, timeout=30,
+            env={**os.environ, "GH_TOKEN": os.environ.get("GH_TOKEN", "")},
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return []
+        issues = json.loads(proc.stdout)
+    except Exception:
+        return []
+    if not isinstance(issues, list):
+        return []
+    out: List[str] = []
+    for issue in issues:
+        if not isinstance(issue, dict):
+            continue
+        if not str(issue.get("title", "")).startswith("agentic:"):
+            continue
+        body = str(issue.get("body", ""))
+        for match in re.finditer(r"\b[a-z0-9][a-z0-9_]{1,63}\b", body):
+            pid = match.group(0)
+            if pid in catalog.probes and pid not in out:
+                out.append(pid)
+    return out
+
+
 def load_patchable_findings(store: Store) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for meta in store.state.get("findings", []):
@@ -2178,6 +2267,9 @@ def loop(args: argparse.Namespace) -> int:
     heldout_probes = load_heldout_probes(args.heldout_dir)
     if heldout_probes:
         log(f"loaded {len(heldout_probes)} held-out probe(s) (hidden from agents)")
+    open_issue_probes = load_open_issue_probes(catalog)
+    if open_issue_probes:
+        log("open tracker issue probe priorities: " + ", ".join(open_issue_probes))
     llm = make_llm(args)
     bridge = make_bridge(args)
     runner = ProbeRunner(bridge, store, REPO_ROOT, store.state.setdefault("probe_cache", {}),
@@ -2209,11 +2301,20 @@ def loop(args: argparse.Namespace) -> int:
             )
             probes: List[Dict[str, Any]] = []
             seen_ids = set()
+            # Open tracker issues are re-tested first, before the LLM's
+            # ad-hoc existing_probes selection can crowd them out.
+            for pid in open_issue_probes:
+                probe = catalog.get(pid)
+                if probe is None or probe["id"] in seen_ids:
+                    continue
+                seen_ids.add(probe["id"])
+                probes.append(probe)
             for probe in existing + proposals:
                 if probe["id"] in seen_ids:
                     continue
                 seen_ids.add(probe["id"])
                 probes.append(probe)
+            probes = probes[:rules["max_probes_per_round"]]
             probes = probes[:remaining_total]
             if not probes:
                 stop_reason = "no_probes"

@@ -98,6 +98,16 @@ jobs:
             echo "push touches agent-relevant code: proceeding"
           fi
           echo "run=${run}" >> "$GITHUB_OUTPUT"
+      - name: Fetch target-kernel source references
+        if: ${{ github.event_name != 'workflow_run' || steps.guard.outputs.run == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.AGENTIC_GH_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 ci/agentic/fetch_kernel_refs.py \
+            --kernel "${{ inputs.target || '6.8' }}" \
+            --out artifacts/agentic/kernel-refs || \
+            echo "kernel source reference fetch failed (continuing with local source)"
       - name: Run Research / R&D agent
         if: ${{ github.event_name != 'workflow_run' || steps.guard.outputs.run == 'true' }}
         env:
@@ -109,6 +119,7 @@ jobs:
           AGENT_LLM_FALLBACK_API_KEY: ${{ secrets.AGENT_LLM_FALLBACK_API_KEY }}
           AGENT_LLM_FALLBACK_API_KEY_2: ${{ secrets.AGENT_LLM_FALLBACK_API_KEY_2 }}
           AGENT_LLM_FALLBACK_PROVIDER_MODELS: ${{ vars.AGENT_LLM_FALLBACK_PROVIDER_MODELS || 'deepseek-v4.1-flash-unli,grok-47-unli,qwen3.8-27b-unli,glm-53-flash-unli,deepseek-v4-flash-unli,mimo-v26-flash-unli,nemotron-3-super-unli,auto-unli' }}
+          GH_TOKEN: ${{ secrets.AGENTIC_GH_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           python3 ci/agentic/harness.py --mode research --artifacts artifacts/agentic
@@ -217,6 +228,19 @@ jobs:
           set -euo pipefail
           if [ -d research-input ]; then
             cp -a research-input/. .
+          fi
+      - name: Ensure target-kernel source references
+        env:
+          GH_TOKEN: ${{ secrets.AGENTIC_GH_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ ! -s artifacts/agentic/kernel-refs/manifest.json ]; then
+            python3 ci/agentic/fetch_kernel_refs.py \
+              --kernel "${{ inputs.target || '6.8' }}" \
+              --out artifacts/agentic/kernel-refs || \
+              echo "kernel source reference fetch failed (continuing with local source)"
+          else
+            echo "reusing fetched kernel source references"
           fi
       - name: Provision hosted VM snapshot
         env:
@@ -332,6 +356,63 @@ jobs:
                   "in this run. They are re-triable; next research job should consider them." % "${{ github.run_id }}") + nl + nl + nl.join(lines)
           title = "agentic: unpatched confirmed leaks (run %s)" % "${{ github.run_id }}"
           subprocess.run(["gh", "issue", "create", "--title", title, "--body", body], check=True)
+          PY
+      - name: Close tracker issues re-verified clean
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.AGENTIC_GH_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, pathlib, re, subprocess, sys
+          root = pathlib.Path("artifacts/agentic")
+          verdicts = {}
+          for path in sorted((root / "probe-results").glob("*.verdict.json")):
+              try:
+                  data = json.loads(path.read_text())
+              except Exception:
+                  continue
+              verdicts[path.name[:-len(".verdict.json")]] = data.get("verdict")
+          confirmed_probes = set()
+          try:
+              state = json.loads((root / "state.json").read_text())
+              for f in state.get("findings", []):
+                  if f.get("verdict") in ("confirmed_leak", "probable"):
+                      confirmed_probes.add(f.get("probe_id"))
+          except Exception:
+              pass
+          try:
+              raw = subprocess.check_output(
+                  ["gh", "issue", "list", "--state", "open", "--json", "number,title,body"],
+                  text=True,
+              )
+              issues = json.loads(raw)
+          except Exception as exc:
+              print("cannot list open issues:", exc, file=sys.stderr)
+              sys.exit(0)
+          closed = 0
+          for issue in issues:
+              title = str(issue.get("title", ""))
+              if not title.startswith("agentic:"):
+                  continue
+              body = str(issue.get("body", ""))
+              ids = []
+              for match in re.finditer(r"\b[a-z0-9][a-z0-9_]{1,63}\b", body):
+                  pid = match.group(0)
+                  if pid in verdicts and pid not in ids:
+                      ids.append(pid)
+              if not ids:
+                  continue
+              if not all(verdicts.get(pid) == "pass" for pid in ids):
+                  continue
+              if any(pid in confirmed_probes for pid in ids):
+                  continue
+              num = str(issue.get("number"))
+              msg = ("Re-verified clean in agentic run %s (probe verdict=pass: %s). "
+                     "Closing this tracker issue." % ("${{ github.run_id }}", ", ".join(ids)))
+              subprocess.run(["gh", "issue", "close", num, "--comment", msg], check=False)
+              closed += 1
+          print("closed %d tracker issue(s)" % closed)
           PY
       - name: Autoland validated patch PRs
         if: always()
