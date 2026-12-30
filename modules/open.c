@@ -1,4 +1,5 @@
 #include "../include/core.h"
+#include <linux/fs_struct.h>
 #include "../ftrace/hook_helper.h"
 #include "../include/hidden_pids.h"
 #include "../include/hiding_stat.h"
@@ -1527,42 +1528,136 @@ static struct ftrace_hook hooks[] = {
  * sys_creat(path, mode)         -> arg1
  */
 #define NCH_OPEN_BUF 512
+#define NCH_K_PATH_BUF 512
 static DEFINE_PER_CPU(char[NCH_OPEN_BUF], nch_open_pcpu_buf);
+static DEFINE_PER_CPU(char[NCH_K_PATH_BUF], nch_k_raw_pcpu_buf);
+static DEFINE_PER_CPU(char[NCH_K_PATH_BUF], nch_k_base_pcpu_buf);
+static DEFINE_PER_CPU(char[NCH_K_PATH_BUF], nch_k_full_pcpu_buf);
 
-static notrace bool nch_open_should_deny(const char __user *upath, int flags)
+/* Append one path component to out ("/a/b"), handling "." and ".."
+ * lexically. Returns false on overflow (caller falls back to the raw
+ * path so an overlong path can never become an allow-by-accident). */
+static notrace bool nch_k_append_component(char *out, size_t *olen,
+                                           size_t outsz, const char *s,
+                                           size_t len)
 {
-    char *buf;
-    long copied;
-    if (!upath)
-        return false;
-    buf = this_cpu_ptr(nch_open_pcpu_buf);
-    pagefault_disable();
-    copied = strncpy_from_user(buf, upath, NCH_OPEN_BUF - 1);
-    pagefault_enable();
-    if (copied < 0 || copied == NCH_OPEN_BUF - 1)
-        return false;           /* fault or truncation: fail-open */
-    buf[copied] = '\0';
-    /* Whole-file proc secrets: deny every open, create included (these
-     * are existing procfs entries; O_CREAT does not make them new). */
-    /* Inline the /proc whole-file-secret check: basenames kcore and
-     * vmallocinfo under /proc/ are denied on every open (the helper
-     * is_blocked_proc_path_kern is kept for callers outside INT3). */
-    {
-        const char *b = strrchr(buf, '/');
-        b = b ? b + 1 : buf;
-        if (strncmp(buf, "/proc/", 6) == 0 && nch_proc_secret_name(b))
-            return true;
+    if (len == 0 || (len == 1 && s[0] == '.'))
+        return true;
+    if (len == 2 && s[0] == '.' && s[1] == '.') {
+        if (*olen > 1) {
+            while (*olen > 1 && out[*olen - 1] != '/')
+                (*olen)--;
+            if (*olen > 1)
+                (*olen)--;
+        }
+        return true;
     }
-    /* Hidden-pattern artifacts: an O_CREAT open must be allowed so the
-     * operator/tests can CREATE a fresh hidden file (battery C1) — the
-     * >=4.17 gate allows a new file and blocks only an existing one,
-     * which needs a sleepable existence check we cannot run in INT3.
-     * Fail-open on create, exact on plain opens (the read/write oracle
-     * the hiding is for always opens an existing file without O_CREAT). */
-    if (flags & O_CREAT)
+    if (*olen > 1) {
+        if (*olen + 1 >= outsz)
+            return false;
+        out[(*olen)++] = '/';
+    }
+    if (*olen + len >= outsz)
         return false;
-    return should_hide_path_kern_atomic(buf);
+    memcpy(out + *olen, s, len);
+    *olen += len;
+    return true;
 }
+
+static notrace bool nch_k_append_path(char *out, size_t *olen, size_t outsz,
+                                      const char *path)
+{
+    const char *p = path;
+
+    while (p && *p) {
+        const char *start;
+        while (*p == '/')
+            p++;
+        if (!*p)
+            break;
+        start = p;
+        while (*p && *p != '/')
+            p++;
+        if (!nch_k_append_component(out, olen, outsz, start,
+                                    (size_t)(p - start)))
+            return false;
+    }
+    return true;
+}
+
+/* INT3-safe path resolver for the <4.17 kprobe tier. user_path_at sleeps,
+ * so resolve a relative path against the dirfd (or cwd for AT_FDCWD) with
+ * fget/get_fs_pwd + d_path into per-CPU buffers, then normalize ./.. and
+ * join. Returns the raw copied path when resolution is unavailable or
+ * overflows, preserving the old raw-string checks. d_path only reads
+ * kernel memory (same discipline as hiding_maps.c's kprobe hook). */
+static notrace const char *nch_k_resolve_path(int dfd,
+                                              const char __user *upath)
+{
+    char *raw = this_cpu_ptr(nch_k_raw_pcpu_buf);
+    char *basebuf = this_cpu_ptr(nch_k_base_pcpu_buf);
+    char *out = this_cpu_ptr(nch_k_full_pcpu_buf);
+    struct path base;
+    struct file *file = NULL;
+    const char *bp;
+    long copied;
+    size_t olen;
+    bool have_base = false;
+
+    if (!upath)
+        return NULL;
+    pagefault_disable();
+    copied = strncpy_from_user(raw, upath, NCH_K_PATH_BUF - 1);
+    pagefault_enable();
+    if (copied < 0 || copied >= NCH_K_PATH_BUF - 1)
+        return NULL;
+    raw[copied] = '\0';
+
+    if (raw[0] == '/') {
+        out[0] = '/';
+        olen = 1;
+        if (!nch_k_append_path(out, &olen, NCH_K_PATH_BUF, raw))
+            return raw;
+        out[olen] = '\0';
+        return out;
+    }
+
+    if (dfd == AT_FDCWD) {
+        if (current->fs) {
+            get_fs_pwd(current->fs, &base);
+            have_base = true;
+        }
+    } else {
+        file = fget((unsigned int)dfd);
+        if (file) {
+            base = file->f_path;
+            have_base = true;
+        }
+    }
+    if (!have_base)
+        return raw;
+
+    bp = d_path(&base, basebuf, NCH_K_PATH_BUF);
+    if (!IS_ERR(bp) && bp && bp[0] == '/') {
+        out[0] = '/';
+        olen = 1;
+        if (nch_k_append_path(out, &olen, NCH_K_PATH_BUF, bp) &&
+            nch_k_append_path(out, &olen, NCH_K_PATH_BUF, raw)) {
+            out[olen] = '\0';
+            if (file)
+                fput(file);
+            else
+                path_put(&base);
+            return out;
+        }
+    }
+    if (file)
+        fput(file);
+    else
+        path_put(&base);
+    return raw;
+}
+
 /* String half extracted for the INT3 callers (kprobe tier): the same
  * whole-file-secret + pattern decisions, on an already-copied buffer. */
 static notrace bool nch_open_should_deny_str(const char *buf)
@@ -1574,6 +1669,29 @@ static notrace bool nch_open_should_deny_str(const char *buf)
     return should_hide_path_kern_atomic(buf);
 }
 
+static notrace bool nch_open_should_deny(int dfd, const char __user *upath,
+                                         int flags)
+{
+    const char *path = nch_k_resolve_path(dfd, upath);
+
+    if (!path)
+        return false;
+    /* Whole-file proc secrets: deny every open, create included (these
+     * are existing procfs entries; O_CREAT does not make them new). */
+    if (flags & O_CREAT) {
+        const char *b = strrchr(path, '/');
+        b = b ? b + 1 : path;
+        return strncmp(path, "/proc/", 6) == 0 && nch_proc_secret_name(b);
+    }
+    /* Hidden-pattern artifacts: an O_CREAT open must be allowed so the
+     * operator/tests can CREATE a fresh hidden file (battery C1) — the
+     * >=4.17 gate allows a new file and blocks only an existing one,
+     * which needs a sleepable existence check we cannot run in INT3.
+     * Fail-open on create, exact on plain opens (the read/write oracle
+     * the hiding is for always opens an existing file without O_CREAT). */
+    return nch_open_should_deny_str(path);
+}
+
 /* <4.17: the ia32 table calls the SAME sys_* wrappers as x64, and the C
  * ABI has already unpacked the args, so the path is rdi/rsi for both.
  * user_64bit_mode(regs) reads regs->cs, which is the kernel CS inside a
@@ -1581,18 +1699,19 @@ static notrace bool nch_open_should_deny_str(const char *buf)
  * truncated pointer) and let every path through (measured on 4.4). */
 static notrace int hook_open_arg1(struct pt_regs *regs)
 {
-    return nch_open_should_deny((const char __user *)regs->di,
+    return nch_open_should_deny(AT_FDCWD, (const char __user *)regs->di,
                                 (int)regs->si) ? -ENOENT : 0;
 }
 static notrace int hook_open_arg2(struct pt_regs *regs)
 {
-    return nch_open_should_deny((const char __user *)regs->si,
+    return nch_open_should_deny((int)regs->di,
+                                (const char __user *)regs->si,
                                 (int)regs->dx) ? -ENOENT : 0;
 }
 static notrace int hook_creat_arg1(struct pt_regs *regs)
 {
-    return nch_open_should_deny((const char __user *)regs->di, O_CREAT)
-        ? -ENOENT : 0;
+    return nch_open_should_deny(AT_FDCWD, (const char __user *)regs->di,
+                                O_CREAT) ? -ENOENT : 0;
 }
 
 /* O_CREAT inode tracking (<4.17): the >=4.17 ftrace wrappers call
@@ -1698,21 +1817,17 @@ static notrace int nch_open_add_ret(struct kretprobe_instance *ri,
  * percpu buffer, then the pure-string decision). should_hide_path_at()
  * sleeps (__getname, user_path_at) and BUGged the kernel when called from a
  * kprobe pre_handler (measured: fs/buffer.c BUG via __find_get_block). */
-static DEFINE_PER_CPU(char[NCH_OPEN_BUF], nch_k_pcpu_buf);
+notrace bool nch_k_path_blocked_at(int dfd, const char __user *upath)
+{
+    const char *path = nch_k_resolve_path(dfd, upath);
+
+    if (!path)
+        return false;
+    return nch_open_should_deny_str(path);
+}
 notrace bool nch_k_path_blocked(const char __user *upath)
 {
-    char *buf;
-    long copied;
-    if (!upath)
-        return false;
-    buf = this_cpu_ptr(nch_k_pcpu_buf);
-    pagefault_disable();
-    copied = strncpy_from_user(buf, upath, NCH_OPEN_BUF - 1);
-    pagefault_enable();
-    if (copied < 0 || copied == NCH_OPEN_BUF - 1)
-        return false;           /* fault or truncation: fail-open */
-    buf[copied] = '\0';
-    return nch_open_should_deny_str(buf);
+    return nch_k_path_blocked_at(AT_FDCWD, upath);
 }
 #define NCH_K_DENY1(nm, reg) \
     static int (*kp_##nm)(struct pt_regs *); \
@@ -1729,8 +1844,10 @@ static notrace int kpf_link(struct pt_regs *regs)
 static int (*kp_linkat)(struct pt_regs *);
 static notrace int kpf_linkat(struct pt_regs *regs)
 {
-    if (nch_k_path_blocked((const char __user *)regs->si) ||
-        nch_k_path_blocked((const char __user *)regs->r10))
+    if (nch_k_path_blocked_at((int)regs->di,
+                              (const char __user *)regs->si) ||
+        nch_k_path_blocked_at((int)regs->dx,
+                              (const char __user *)regs->r10))
         return -ENOENT;
 #if defined(CONFIG_X86_64)
     /* AT_EMPTY_PATH aliases a hidden fd without naming its path. */
@@ -1759,22 +1876,26 @@ NCH_K_DENY1(lremovexattr, di)
 static int (*kp_fchmodat)(struct pt_regs *);
 static notrace int kpf_fchmodat(struct pt_regs *regs)
 {
-    return nch_k_path_blocked((const char __user *)regs->si) ? -ENOENT : 0;
+    return nch_k_path_blocked_at((int)regs->di,
+                                 (const char __user *)regs->si) ? -ENOENT : 0;
 }
 static int (*kp_fchownat)(struct pt_regs *);
 static notrace int kpf_fchownat(struct pt_regs *regs)
 {
-    return nch_k_path_blocked((const char __user *)regs->si) ? -ENOENT : 0;
+    return nch_k_path_blocked_at((int)regs->di,
+                                 (const char __user *)regs->si) ? -ENOENT : 0;
 }
 static int (*kp_utimensat)(struct pt_regs *);
 static notrace int kpf_utimensat(struct pt_regs *regs)
 {
-    return nch_k_path_blocked((const char __user *)regs->si) ? -ENOENT : 0;
+    return nch_k_path_blocked_at((int)regs->di,
+                                 (const char __user *)regs->si) ? -ENOENT : 0;
 }
 static int (*kp_futimesat)(struct pt_regs *);
 static notrace int kpf_futimesat(struct pt_regs *regs)
 {
-    return nch_k_path_blocked((const char __user *)regs->si) ? -ENOENT : 0;
+    return nch_k_path_blocked_at((int)regs->di,
+                                 (const char __user *)regs->si) ? -ENOENT : 0;
 }
 static int (*kp_inotify_add_watch)(struct pt_regs *);
 static notrace int kpf_inotify_add_watch(struct pt_regs *regs)
@@ -1784,13 +1905,16 @@ static notrace int kpf_inotify_add_watch(struct pt_regs *regs)
 static int (*kp_name_to_handle_at)(struct pt_regs *);
 static notrace int kpf_name_to_handle_at(struct pt_regs *regs)
 {
-    return nch_k_path_blocked((const char __user *)regs->si) ? -ENOENT : 0;
+    return nch_k_path_blocked_at((int)regs->di,
+                                 (const char __user *)regs->si) ? -ENOENT : 0;
 }
 static int (*kp_fanotify_mark)(struct pt_regs *);
 static notrace int kpf_fanotify_mark(struct pt_regs *regs)
 {
-    /* fanotify_mark(dfd, flags, mask, fd, path) on 4.4: path is arg5 (r8). */
-    return nch_k_path_blocked((const char __user *)regs->r8) ? -ENOENT : 0;
+    /* fanotify_mark(fanotify_fd, flags, mask, dfd, path): dfd is arg4 (r10),
+     * path is arg5 (r8) on 4.4. */
+    return nch_k_path_blocked_at((int)regs->r10,
+                                 (const char __user *)regs->r8) ? -ENOENT : 0;
 }
 static int (*kp_mount)(struct pt_regs *);
 static notrace int kpf_mount(struct pt_regs *regs)
@@ -1879,34 +2003,42 @@ NCH_K_DENY1(readlink, di)
 static int (*kp_renameat)(struct pt_regs *);
 static notrace int kpf_renameat(struct pt_regs *regs)
 {
-    return (nch_k_path_blocked((const char __user *)regs->si) ||
-            nch_k_path_blocked((const char __user *)regs->r10)) ? -ENOENT : 0;
+    return (nch_k_path_blocked_at((int)regs->di,
+                                  (const char __user *)regs->si) ||
+            nch_k_path_blocked_at((int)regs->dx,
+                                  (const char __user *)regs->r10)) ? -ENOENT : 0;
 }
 static int (*kp_renameat2)(struct pt_regs *);
 static notrace int kpf_renameat2(struct pt_regs *regs)
 {
-    return (nch_k_path_blocked((const char __user *)regs->si) ||
-            nch_k_path_blocked((const char __user *)regs->r10)) ? -ENOENT : 0;
+    return (nch_k_path_blocked_at((int)regs->di,
+                                  (const char __user *)regs->si) ||
+            nch_k_path_blocked_at((int)regs->dx,
+                                  (const char __user *)regs->r10)) ? -ENOENT : 0;
 }
 static int (*kp_symlinkat)(struct pt_regs *);
 static notrace int kpf_symlinkat(struct pt_regs *regs)
 {
-    return nch_k_path_blocked((const char __user *)regs->dx) ? -ENOENT : 0;
+    return nch_k_path_blocked_at((int)regs->si,
+                                 (const char __user *)regs->dx) ? -ENOENT : 0;
 }
 static int (*kp_faccessat)(struct pt_regs *);
 static notrace int kpf_faccessat(struct pt_regs *regs)
 {
-    return nch_k_path_blocked((const char __user *)regs->si) ? -ENOENT : 0;
+    return nch_k_path_blocked_at((int)regs->di,
+                                 (const char __user *)regs->si) ? -ENOENT : 0;
 }
 static int (*kp_readlinkat)(struct pt_regs *);
 static notrace int kpf_readlinkat(struct pt_regs *regs)
 {
-    return nch_k_path_blocked((const char __user *)regs->si) ? -ENOENT : 0;
+    return nch_k_path_blocked_at((int)regs->di,
+                                 (const char __user *)regs->si) ? -ENOENT : 0;
 }
 static int (*kp_execveat)(struct pt_regs *);
 static notrace int kpf_execveat(struct pt_regs *regs)
 {
-    if (nch_k_path_blocked((const char __user *)regs->si))
+    if (nch_k_path_blocked_at((int)regs->di,
+                              (const char __user *)regs->si))
         return -ENOENT;
     if (((int)regs->r8 & AT_EMPTY_PATH) &&
         nch_hidden_ino_fd_hidden((int)regs->di))
@@ -1948,17 +2080,20 @@ NCH_K_CREATE1(symlink, si)
 static int (*kp_mkdirat)(struct pt_regs *);
 static notrace int kpf_mkdirat(struct pt_regs *regs)
 {
-    return nch_k_path_blocked((const char __user *)regs->si) ? -ENOENT : 0;
+    return nch_k_path_blocked_at((int)regs->di,
+                                 (const char __user *)regs->si) ? -ENOENT : 0;
 }
 static int (*kp_mknodat)(struct pt_regs *);
 static notrace int kpf_mknodat(struct pt_regs *regs)
 {
-    return nch_k_path_blocked((const char __user *)regs->si) ? -ENOENT : 0;
+    return nch_k_path_blocked_at((int)regs->di,
+                                 (const char __user *)regs->si) ? -ENOENT : 0;
 }
 static int (*kp_unlinkat)(struct pt_regs *);
 static notrace int kpf_unlinkat(struct pt_regs *regs)
 {
-    return nch_k_path_blocked((const char __user *)regs->si) ? -ENOENT : 0;
+    return nch_k_path_blocked_at((int)regs->di,
+                                 (const char __user *)regs->si) ? -ENOENT : 0;
 }
 /* 4.4 ia32 compat wrappers (see the generated table): same user pointer,
  * same C ABI, different symbol. */

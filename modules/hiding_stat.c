@@ -1638,34 +1638,9 @@ static struct ftrace_hook hooks[] = {
  * Contract: hide -> -ENOENT (trampoline: regs->ip = nch_skip_enoent,
  * regs->ax = -ENOENT, skip); pass -> 0.
  */
-#define NCH_PATH_BUF 512   /* pattern decision needs prefix+basename only;
-                            * percpu allocator on 3.10 TCG could not satisfy
-                            * a PATH_MAX chunk (4100B alloc failure,
-                            * serial-verified) */
-static DEFINE_PER_CPU(char[NCH_PATH_BUF], nch_stat_pcpu_buf);
-
-static notrace bool nch_stat_should_hide(const char __user *upath)
+static notrace bool nch_stat_should_hide(int dfd, const char __user *upath)
 {
-    char *buf;
-    long copied;
-
-    if (!upath)
-        return false;
-
-    /* kprobe core already disabled preemption for the pre_handler —
-     * do NOT touch the preempt count here (double-enable would
-     * underflow it when the trampoline's skip path calls
-     * preempt_enable too). pagefault_disable alone is the correct
-     * pairing: this_cpu_ptr is safe under the kprobe's preempt-off. */
-    buf = this_cpu_ptr(nch_stat_pcpu_buf);
-    pagefault_disable();
-    copied = strncpy_from_user(buf, upath, NCH_PATH_BUF - 1);
-    pagefault_enable();
-    if (copied < 0 || copied == NCH_PATH_BUF - 1)
-        return false;           /* fault or truncation: fail-open */
-    buf[copied] = '\0';
-
-    return should_hide_path_kern_atomic(buf);
+    return nch_k_path_blocked_at(dfd, upath);
 }
 
 /* ia32 (int 0x80) and x64 callers both reach the SAME sys_* function on
@@ -1688,15 +1663,16 @@ static notrace int hook_stat_arg1(struct pt_regs *regs)
     const char __user *upath = nch_ia32_caller(regs)
         ? (const char __user *)regs->bx
         : (const char __user *)regs->di;
-    return nch_stat_should_hide(upath) ? -ENOENT : 0;
+    return nch_stat_should_hide(AT_FDCWD, upath) ? -ENOENT : 0;
 }
 
 static notrace int hook_stat_arg2(struct pt_regs *regs)
 {
+    int dfd = nch_ia32_caller(regs) ? (int)regs->bx : (int)regs->di;
     const char __user *upath = nch_ia32_caller(regs)
         ? (const char __user *)regs->cx
         : (const char __user *)regs->si;
-    return nch_stat_should_hide(upath) ? -ENOENT : 0;
+    return nch_stat_should_hide(dfd, upath) ? -ENOENT : 0;
 }
 
 static struct ftrace_hook hooks[] = {
