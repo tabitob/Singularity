@@ -1675,18 +1675,15 @@ notrace static bool should_filter_file(const char *filename) {
     if (!filename)
         return false;
 
-    /* exact names */
+    /* procfs / tracefs / debugfs files: these names are unambiguous
+     * enough to match by basename.  Regular log paths are handled by
+     * nch_log_path_matches() below so a binary such as /usr/bin/dmesg
+     * or /usr/bin/crontab is never run through the line filter. */
     if (strcmp(filename, "kmsg") == 0 || strcmp(filename, "kallsyms") == 0 ||
         strcmp(filename, "tainted") == 0 ||
         strcmp(filename, "enabled_functions") == 0 ||
         strcmp(filename, "available_filter_functions") == 0 ||
         strcmp(filename, "available_filter_functions_addrs") == 0 ||
-        /* loop20 F-2/F-5 (research_tracing_kprobe_events_footprint):
-         * kprobe_events / dynamic_events (6.x merged file) / kprobe_
-         * profile name the probe sites the kprobe backend registers —
-         * line-filter them like the rest of tracefs, dropping only the
-         * lines that carry a hooked symbol so the file keeps its
-         * natural shape. */
         strcmp(filename, "kprobe_events") == 0 ||
         strcmp(filename, "dynamic_events") == 0 ||
         strcmp(filename, "kprobe_profile") == 0 ||
@@ -1694,37 +1691,9 @@ notrace static bool should_filter_file(const char *filename) {
         strcmp(filename, "vmallocinfo") == 0 ||
         strcmp(filename, "trace_pipe") == 0 ||
         strcmp(filename, "touched_functions") == 0 ||
-        strcmp(filename, "messages") == 0 ||
-        strcmp(filename, "kern.log") == 0 ||
-        strcmp(filename, "syslog") == 0 ||
-        strcmp(filename, "auth.log") == 0 ||
         strcmp(filename, "kcore") == 0 ||
         strcmp(filename, "vmcore") == 0 ||
-        strcmp(filename, "list") == 0 ||
-        strcmp(filename, "audit.log") == 0 ||
-        strcmp(filename, "secure") == 0 ||
-        strcmp(filename, "crontab") == 0 ||
-        strcmp(filename, "cron.d") == 0 ||
-        strcmp(filename, "cron") == 0 ||
-        strcmp(filename, "cron.log") == 0 ||
-        strcmp(filename, "wtmp") == 0 ||
-        strcmp(filename, "utmp") == 0 ||
-        strcmp(filename, "btmp") == 0 ||
-        strcmp(filename, "lastlog") == 0 ||
-        strcmp(filename, "faillog") == 0 ||
-        strcmp(filename, "pacct") == 0 ||
-        strcmp(filename, "dmesg") == 0 ||
-        strcmp(filename, "boot.log") == 0 ||
-        strcmp(filename, "daemon.log") == 0 ||
-        strcmp(filename, "maillog") == 0 ||
-        strcmp(filename, "bash_history") == 0 ||
-        strcmp(filename, "zsh_history") == 0 ||
-        strcmp(filename, "sh_history") == 0 ||
-        strcmp(filename, "python_history") == 0 ||
-        strcmp(filename, "lesshst") == 0 ||
-        strcmp(filename, "viminfo") == 0 ||
-        strcmp(filename, "mysql_history") == 0 ||
-        strcmp(filename, "psql_history") == 0)
+        strcmp(filename, "list") == 0)
         return true;
 
     /* v8.8 (MP-Q4b): System.map-* lets defenders diff it against
@@ -1732,38 +1701,91 @@ notrace static bool should_filter_file(const char *filename) {
     if (strncmp(filename, "System.map", 10) == 0)
         return true;
 
-    /* rotation families: name, name.N, name-N, name_N, compressed forms */
-    if (name_matches_family(filename, "syslog") ||
-        name_matches_family(filename, "kern.log") ||
-        name_matches_family(filename, "auth.log") ||
-        name_matches_family(filename, "messages") ||
-        name_matches_family(filename, "secure") ||
-        name_matches_family(filename, "audit.log") ||
-        name_matches_family(filename, "cron") ||
-        name_matches_family(filename, "cron.log") ||
-        name_matches_family(filename, "wtmp") ||
-        name_matches_family(filename, "utmp") ||
-        name_matches_family(filename, "btmp") ||
-        name_matches_family(filename, "lastlog") ||
-        name_matches_family(filename, "faillog") ||
-        name_matches_family(filename, "pacct") ||
-        name_matches_family(filename, "dmesg") ||
-        name_matches_family(filename, "boot.log") ||
-        name_matches_family(filename, "daemon.log") ||
-        name_matches_family(filename, "maillog") ||
-        name_matches_family(filename, "dmesg-ramoops") ||
-        name_matches_family(filename, "console-ramoops") ||
-        name_matches_family(filename, "pmsg-ramoops") ||
-        name_matches_family(filename, "ftrace-ramoops") ||
-        name_matches_family(filename, "dmesg-efi") ||
-        name_matches_family(filename, "console-efi"))
-        return true;
-
-    /* journald binary files in /run/log/journal and /var/log/journal */
-    if (is_journal_file_name(filename))
-        return true;
-
     return false;
+}
+
+static notrace bool nch_ancestor_is(struct file *file, const char *name,
+                                    int max_depth)
+{
+    struct dentry *d;
+    int i;
+
+    if (!file || !file->f_path.dentry || !name)
+        return false;
+    d = file->f_path.dentry->d_parent;
+    for (i = 0; d && i < max_depth; i++) {
+        if (d->d_name.name && strcmp(d->d_name.name, name) == 0)
+            return true;
+        if (d->d_parent == d)
+            break;
+        d = d->d_parent;
+    }
+    return false;
+}
+
+static notrace bool nch_is_log_basename(const char *filename)
+{
+    return is_journal_file_name(filename) ||
+           name_matches_family(filename, "syslog") ||
+           name_matches_family(filename, "kern.log") ||
+           name_matches_family(filename, "auth.log") ||
+           name_matches_family(filename, "messages") ||
+           name_matches_family(filename, "secure") ||
+           name_matches_family(filename, "audit.log") ||
+           name_matches_family(filename, "cron") ||
+           name_matches_family(filename, "cron.log") ||
+           name_matches_family(filename, "wtmp") ||
+           name_matches_family(filename, "utmp") ||
+           name_matches_family(filename, "btmp") ||
+           name_matches_family(filename, "lastlog") ||
+           name_matches_family(filename, "faillog") ||
+           name_matches_family(filename, "pacct") ||
+           name_matches_family(filename, "dmesg") ||
+           name_matches_family(filename, "boot.log") ||
+           name_matches_family(filename, "daemon.log") ||
+           name_matches_family(filename, "maillog");
+}
+
+static notrace bool nch_is_history_basename(const char *filename)
+{
+    return strcmp(filename, "bash_history") == 0 ||
+           strcmp(filename, "zsh_history") == 0 ||
+           strcmp(filename, "sh_history") == 0 ||
+           strcmp(filename, "python_history") == 0 ||
+           strcmp(filename, "lesshst") == 0 ||
+           strcmp(filename, "viminfo") == 0 ||
+           strcmp(filename, "mysql_history") == 0 ||
+           strcmp(filename, "psql_history") == 0;
+}
+
+static notrace bool nch_log_path_matches(struct file *file,
+                                         const char *filename)
+{
+    if (!file || !filename)
+        return false;
+
+    if (nch_ancestor_is(file, "pstore", 6)) {
+        return name_matches_family(filename, "dmesg-ramoops") ||
+               name_matches_family(filename, "console-ramoops") ||
+               name_matches_family(filename, "pmsg-ramoops") ||
+               name_matches_family(filename, "ftrace-ramoops") ||
+               name_matches_family(filename, "dmesg-efi") ||
+               name_matches_family(filename, "console-efi");
+    }
+    if (nch_ancestor_is(file, "var", 6) && nch_ancestor_is(file, "log", 4))
+        return nch_is_log_basename(filename);
+    if (nch_ancestor_is(file, "run", 4) && nch_ancestor_is(file, "log", 3))
+        return is_journal_file_name(filename);
+    if (nch_ancestor_is(file, "var", 5) && nch_ancestor_is(file, "account", 3))
+        return name_matches_family(filename, "pacct");
+    if (nch_ancestor_is(file, "run", 4) && name_matches_family(filename, "utmp"))
+        return true;
+    if (nch_ancestor_is(file, "etc", 3) && strcmp(filename, "crontab") == 0)
+        return true;
+    if ((nch_ancestor_is(file, "root", 2) || nch_ancestor_is(file, "home", 4)) &&
+        nch_is_history_basename(filename))
+        return true;
+    return is_cron_spool_file(file);
 }
 
 /* Path-aware tracefs/debugfs files whose basename is not unique or is
@@ -1797,8 +1819,9 @@ static notrace bool nch_tracefs_filter_obj(struct file *file,
         return true;
     if (!file)
         return false;
-    return is_cron_spool_file(file) ||
-           is_tracefs_list_file(file, "set_ftrace_filter") ||
+    if (nch_log_path_matches(file, filename))
+        return true;
+    return is_tracefs_list_file(file, "set_ftrace_filter") ||
            is_dynamic_debug_control(file);
 }
 
@@ -2206,6 +2229,7 @@ static notrace bool is_binary_record_file(const char *filename)
            name_matches_family(filename, "utmp") ||
            name_matches_family(filename, "btmp") ||
            name_matches_family(filename, "lastlog") ||
+           name_matches_family(filename, "faillog") ||
            name_matches_family(filename, "pacct");
 }
 
@@ -2231,6 +2255,8 @@ static notrace size_t filter_binary_records(char *buf, size_t len,
             pid_off = 16;               /* acct_v3.ac_pid */
             ppid_off = 20;              /* acct_v3.ac_ppid */
         }
+    } else if (name_matches_family(filename, "faillog")) {
+        return len;                     /* opaque binary; never line-filter */
     } else {
         return len;
     }
@@ -2323,6 +2349,13 @@ notrace static ssize_t filter_buffer_content_gfp(char __user *user_buf,
         kvfree(kernel_buf);
         kvfree(total_buf);
         return (ssize_t)new_len;
+    }
+    /* Binary journal/other files must not go through the newline filter:
+     * NULs would truncate strchr() and cpio/readers would see a short read. */
+    if (memchr(total_buf, '\0', total_len)) {
+        kvfree(kernel_buf);
+        kvfree(total_buf);
+        return bytes_read;
     }
 
     if (gfp == GFP_ATOMIC)
@@ -2420,6 +2453,8 @@ static notrace size_t filter_kernel_lines(char *buf, size_t len)
     char *line_start = buf, *line_end;
     size_t out = 0;
 
+    if (memchr(buf, '\0', len))
+        return len;                     /* binary: preserve bytes */
     while ((line_end = strchr(line_start, '\n'))) {
         size_t line_len = (size_t)(line_end - line_start);
         char saved = *line_end;
