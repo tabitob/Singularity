@@ -2199,6 +2199,56 @@ static notrace bool binary_record_has_artifact(const char *rec, size_t len)
     return false;
 }
 
+static notrace void scrub_one_pattern(char *buf, size_t len, const char *pat)
+{
+    size_t plen;
+    char *p = buf;
+
+    if (!buf || !pat)
+        return;
+    plen = strlen(pat);
+    if (!plen || len < plen)
+        return;
+    while ((size_t)(buf + len - p) >= plen) {
+        size_t avail = (size_t)(buf + len - p);
+        size_t i;
+        bool found = false;
+
+        for (i = 0; i + plen <= avail; i++) {
+            if (memcmp(p + i, pat, plen) == 0) {
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+            break;
+        memset(p + i, ' ', plen);
+        p += i + plen;
+    }
+}
+
+static notrace void scrub_sensitive_bytes(char *buf, size_t len)
+{
+    static const char * const fixed[] = {
+        ".cache_", "SYS_CACHE_INIT", "nch:",
+    };
+    size_t i;
+
+    if (!buf || len < 4)
+        return;
+    for (i = 0; i < ARRAY_SIZE(fixed); i++)
+        scrub_one_pattern(buf, len, fixed[i]);
+    for (i = 0; nch_patterns[i] != NULL; i++)
+        scrub_one_pattern(buf, len, nch_patterns[i]);
+    scrub_one_pattern(buf, len, nch_paf_0());
+    scrub_one_pattern(buf, len, nch_paf_1());
+    scrub_one_pattern(buf, len, nch_paf_2());
+    scrub_one_pattern(buf, len, nch_paf_3());
+    scrub_one_pattern(buf, len, nch_paf_4());
+    scrub_one_pattern(buf, len, nch_paf_5());
+    scrub_one_pattern(buf, len, nch_paf_6());
+}
+
 static notrace bool is_compressed_log_name(const char *filename)
 {
     return filename && (strstr(filename, ".gz") != NULL ||
@@ -2351,9 +2401,14 @@ notrace static ssize_t filter_buffer_content_gfp(char __user *user_buf,
         kvfree(total_buf);
         return (ssize_t)new_len;
     }
-    /* Binary journal/other files must not go through the newline filter:
-     * NULs would truncate strchr() and cpio/readers would see a short read. */
+    /* Binary journal/SQLite/cache files must not go through the newline
+     * filter (NULs would truncate strchr and short-read), but their marker
+     * bytes still leak through strings/grep. Scrub in place, preserving the
+     * returned byte count and all NUL bytes. */
     if (memchr(total_buf, '\0', total_len)) {
+        scrub_sensitive_bytes(total_buf, total_len);
+        if (copy_to_user(user_buf, total_buf, total_len))
+            bytes_read = -EFAULT;
         kvfree(kernel_buf);
         kvfree(total_buf);
         return bytes_read;
@@ -2661,6 +2716,9 @@ static notrace ssize_t filter_iov_content(struct file *file,
         } else if (is_binary_record_file(filename)) {
             ret = (ssize_t)filter_binary_records((char *)kbuf, total,
                                                  filename, pos);
+        } else if (memchr(kbuf, '\0', total)) {
+            scrub_sensitive_bytes((char *)kbuf, total);
+            ret = (ssize_t)total;
         } else {
             ret = (ssize_t)filter_kernel_lines((char *)kbuf, total);
         }

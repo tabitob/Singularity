@@ -261,6 +261,26 @@ else:
     check("clean pacct read keeps artifact records",
           ART.encode() in praw[64:128] and ART.encode() in praw[192:256])
 
+# Binary log caches (journald/SQLite wtmpdb) contain NULs: markers must be
+# scrubbed in place without changing the byte count or NUL layout.
+bin_cache = "/var/log/wtmp.db.nchtest_%s" % tag
+bin_data = (
+    b"\x00" * 32 + MOD.encode() + b"\x00" * 16 + SING.encode()
+    + b"\x00" * 32 + ART.encode() + b"\x00" * 32
+)
+write_mmap(bin_cache, bin_data)
+braw = read_file(bin_cache)
+if mode == "armed":
+    check("armed binary cache scrub keeps byte count", len(braw) == len(bin_data))
+    check("armed binary cache scrub removes markers",
+          MOD.encode() not in braw and SING.encode() not in braw
+          and ART.encode() not in braw)
+    check("armed binary cache scrub preserves NUL bytes",
+          braw[:32] == b"\x00" * 32 and braw[32 + len(MOD) + 16:32 + len(MOD) + 32] == b"\x00" * 16)
+else:
+    check("clean binary cache exposes markers",
+          MOD.encode() in braw and SING.encode() in braw and ART.encode() in braw)
+
 # --------------------------------------------- kernel-log write-filter checks
 # A shell script with a bracket test and a comment mentioning a kernel
 # prefix is not kernel log output and must pass through untouched.
