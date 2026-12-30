@@ -1151,6 +1151,72 @@ if ctl == 0:
     time.sleep(8)
     os._exit(0)
 time.sleep(1)
+# /proc/<hiddenpid>/stat must be indistinguishable from a dead PID across
+# absolute, dirfd-relative, cwd-relative, dotdot and symlink-alias paths;
+# the visible control must stay accessible through the same paths.
+def _proc_open_stat(target, dir_fd=None, path=None):
+    p = path if path is not None else "%d/stat" % target
+    try:
+        if dir_fd is None:
+            fd = os.open(p, os.O_RDONLY)
+        else:
+            fd = os.open(p, os.O_RDONLY, dir_fd=dir_fd)
+        try:
+            os.read(fd, 64)
+        finally:
+            os.close(fd)
+        return True
+    except OSError:
+        return False
+def _proc_stat(target, dir_fd=None, path=None):
+    p = path if path is not None else "%d/stat" % target
+    try:
+        if dir_fd is None:
+            os.stat(p)
+        else:
+            os.stat(p, dir_fd=dir_fd)
+        return True
+    except OSError:
+        return False
+_procfd = os.open("/proc", os.O_RDONLY | os.O_DIRECTORY)
+_oldcwd = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+try:
+    _hidden_ok = (not _proc_open_stat(pid) and not _proc_stat(pid) and
+                  not _proc_open_stat(pid, dir_fd=_procfd) and
+                  not _proc_stat(pid, dir_fd=_procfd))
+    _ctl_ok = (_proc_open_stat(ctl) and _proc_stat(ctl) and
+               _proc_open_stat(ctl, dir_fd=_procfd) and
+               _proc_stat(ctl, dir_fd=_procfd))
+    os.chdir("/proc")
+    _cwd_ok = (not _proc_open_stat(pid) and not _proc_stat(pid))
+    os.fchdir(_oldcwd)
+    _dotdot_path = "/proc/1/../%d/stat" % pid
+    _dotdot_ok = (not _proc_open_stat(pid, path=_dotdot_path) and
+                  not _proc_stat(pid, path=_dotdot_path))
+    _link = "/tmp/nch_c42_pidlink_%d" % os.getpid()
+    try:
+        os.unlink(_link)
+    except OSError:
+        pass
+    try:
+        os.symlink("/proc/%d/stat" % pid, _link)
+        _link_ok = (not _proc_open_stat(pid, path=_link) and
+                    not _proc_stat(pid, path=_link))
+    except OSError:
+        _link_ok = False
+    try:
+        os.unlink(_link)
+    except OSError:
+        pass
+finally:
+    os.fchdir(_oldcwd)
+    os.close(_oldcwd)
+    os.close(_procfd)
+emit("proc-hidden-stat", _hidden_ok, True)
+emit("proc-control-stat", _ctl_ok, True)
+emit("proc-cwd-relative", _cwd_ok, True)
+emit("proc-dotdot", _dotdot_ok, True)
+emit("proc-symlink-alias", _link_ok, True)
 for name, fn in (
     ("kill0", lambda: sc(62, pid, 0)),
     ("kill-SIGCONT", lambda: sc(62, pid, signal.SIGCONT)),
@@ -1348,11 +1414,12 @@ PYPROBE
     if [ "$_pidrc" -ne 0 ]; then
         bad "C42 PID probe runner exited rc=$_pidrc (timeout or Python failure)"
     fi
-    # 38 on every kernel (35 + ioprio_set + ia32 ioprio_set32 + ia32
-    # ioprio_set); <4.17 prints one "OK taskstats n/a" line instead of
-    # running the probe, so the result count is unchanged.
-    if [ "$_pidn" -ne 38 ]; then
-        bad "C42 expected 38 PID probe results, got $_pidn: $(printf '%s' "$_pidout" | head -c 200)"
+    # 43 on every kernel (35 + ioprio_set + ia32 ioprio_set32 + ia32
+    # ioprio_set + 5 proc hidden-PID path checks); <4.17 prints one
+    # "OK taskstats n/a" line instead of running the probe, so the result
+    # count is unchanged.
+    if [ "$_pidn" -ne 43 ]; then
+        bad "C42 expected 43 PID probe results, got $_pidn: $(printf '%s' "$_pidout" | head -c 200)"
     fi
     if [ "$_piddesc" -ne 1 ]; then
         bad "C42 descendant-kill result missing; descendant exemption not exercised"
