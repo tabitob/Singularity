@@ -327,7 +327,7 @@ def main():
     check(
         "vector hook coverage",
         all(
-            f"filtered = filter_iov_content(file, iov, regs->dx, orig_res, is_kmsg,\n                                  {compat}, false)"
+            f"filtered = filter_iov_content(file, iov, regs->dx, orig_res, is_kmsg,\n                                  {compat}, false,"
             in ct
             for compat in ("false", "true")
         )
