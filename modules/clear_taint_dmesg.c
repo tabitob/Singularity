@@ -2701,6 +2701,11 @@ static notrace ssize_t filter_iov_content(struct file *file,
     total = (size_t)orig_res;
     if (total > MAX_CAP)
         total = MAX_CAP;
+    /* Kretprobe context cannot allocate/sleep for a multi-megabyte iovec
+     * buffer. Process a bounded, record-aligned prefix and return only that
+     * filtered prefix; the caller never sees the unfiltered remainder. */
+    if (atomic && total > 28032)
+        total = 28032;
     esz = compat ? 8 : sizeof(struct iovec);
     special = file && is_special_proc_filter_file(file);
     filename = (file && file->f_path.dentry) ?
@@ -2720,13 +2725,13 @@ static notrace ssize_t filter_iov_content(struct file *file,
         kvfree(iovbuf);
         kvfree(kbuf);
         kvfree(tmp);
-        return orig_res;
+        return atomic ? 0 : orig_res;
     }
     if (copy_from_user(iovbuf, uiov, iovcnt * esz)) {
         kvfree(iovbuf);
         kvfree(kbuf);
         kvfree(tmp);
-        return orig_res;
+        return atomic ? 0 : orig_res;
     }
 
     for (i = 0; i < iovcnt && off < total; i++) {
@@ -2756,7 +2761,7 @@ static notrace ssize_t filter_iov_content(struct file *file,
             kvfree(iovbuf);
             kvfree(kbuf);
             kvfree(tmp);
-            return orig_res;
+            return atomic ? 0 : orig_res;
         }
         off += n;
     }
@@ -2764,7 +2769,7 @@ static notrace ssize_t filter_iov_content(struct file *file,
         kvfree(iovbuf);
         kvfree(kbuf);
         kvfree(tmp);
-        return orig_res;
+        return atomic ? 0 : orig_res;
     }
     ((char *)kbuf)[total] = '\0';
 

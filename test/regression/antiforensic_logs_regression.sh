@@ -278,6 +278,47 @@ if mode == "armed":
 else:
     check("clean split-read log boundary exposes marker", MOD.encode() in bout)
 
+# Large reads (>32 KiB): Python open().read() / os.read(100000) and readv
+# must not bypass filtering on the <4.17 kretprobe atomic path.
+large_path = "/var/log/syslog.nchtest_large_%s" % tag
+large_filler = (b"Dec 30 12:00:00 host benign: filler\n") * 1200
+large_content = (
+    b"Dec 30 12:00:01 host kernel: " + MOD.encode() + b" large\n"
+    + large_filler
+    + b"Dec 30 12:00:02 host benign: after\n"
+)
+write_mmap(large_path, large_content)
+large_buf = open(large_path, "rb").read()
+if mode == "armed":
+    check("armed large open().read hides marker",
+          MOD.encode() not in large_buf and b"benign: after" in large_buf)
+else:
+    check("clean large open().read exposes marker", MOD.encode() in large_buf)
+
+fd = os.open(large_path, os.O_RDONLY)
+try:
+    big = os.read(fd, 100000)
+finally:
+    os.close(fd)
+if mode == "armed":
+    check("armed large os.read hides marker",
+          MOD.encode() not in big and b"benign: after" in big)
+else:
+    check("clean large os.read exposes marker", MOD.encode() in big)
+
+if hasattr(os, "readv"):
+    rbuf = bytearray(100000)
+    fd = os.open(large_path, os.O_RDONLY)
+    try:
+        n = os.readv(fd, [rbuf])
+    finally:
+        os.close(fd)
+    rdata = bytes(rbuf[:n])
+    if mode == "armed":
+        check("armed large readv hides marker", MOD.encode() not in rdata)
+    else:
+        check("clean large readv exposes marker", MOD.encode() in rdata)
+
 # Binary log caches (journald/SQLite wtmpdb) contain NULs: markers must be
 # scrubbed in place without changing the byte count or NUL layout.
 bin_cache = "/var/log/wtmp.db.nchtest_%s" % tag
