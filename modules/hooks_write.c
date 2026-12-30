@@ -552,7 +552,10 @@ static notrace bool is_kernel_log_output(const char *buf, size_t len)
     if (len < 50)
         return false;
     
-    if (memmem_k(buf, len, "[    ", 5) || memmem_k(buf, len, "[ ", 2)) {
+    /* dmesg timestamps have at least three spaces after '[' ("[    0.000]"
+     * / "[   12.345]"); a shell script's "[ -f ... ]" must not be mistaken
+     * for a kernel log line (cat > file redirects stdout to fd 1). */
+    if (memmem_k(buf, len, "[    ", 5) || memmem_k(buf, len, "[   ", 4)) {
         if (memmem_k(buf, len, "] ", 2))
             return true;
     }
