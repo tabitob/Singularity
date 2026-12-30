@@ -1750,7 +1750,7 @@ static notrace bool nch_log_path_matches(struct file *file,
      * compressed files) — the old fixed-basename list missed all of them. */
     if (nch_ancestor_is(file, "var", 6) && nch_ancestor_is(file, "log", 4))
         return true;
-    if (nch_ancestor_is(file, "run", 4) && nch_ancestor_is(file, "log", 3))
+    if (nch_ancestor_is(file, "log", 3))
         return true;
     /* Log-like cache stores outside /var/log: volatile journal dir and the
      * wtmpdb login database. */

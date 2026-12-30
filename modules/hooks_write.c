@@ -157,8 +157,7 @@ static notrace bool is_antiforensic_path(struct file *file)
     if (nch_w_ancestor_is(file, "var", 6) &&
         nch_w_ancestor_is(file, "log", 4))
         return true;
-    if (nch_w_ancestor_is(file, "run", 4) &&
-        nch_w_ancestor_is(file, "log", 3))
+    if (nch_w_ancestor_is(file, "log", 3))
         return true;
     if (nch_w_ancestor_is(file, "var", 5) &&
         nch_w_ancestor_is(file, "wtmpdb", 2))
