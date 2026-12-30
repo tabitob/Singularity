@@ -862,7 +862,7 @@ static int notrace nch_nl_dump_ret(struct kretprobe_instance *ri,
 
     if (nch_nl_dump_rp.kp.nmissed != nch_nl_dump_missed) {
         nch_nl_dump_missed = nch_nl_dump_rp.kp.nmissed;
-        pr_warn_ratelimited("[net] netlink_dump kretprobe missed %u\n",
+        pr_warn_ratelimited("net: netlink_dump kretprobe missed %u\n",
                             nch_nl_dump_missed);
     }
 
@@ -1143,7 +1143,7 @@ notrace void nch_hidden_sock_acquire(struct sock *sk, u8 proto)
         nch_tracked_sock_nr++;
         nch_net_count_add_locked(sock_net(sk), sk->sk_family, proto, 1);
     } else {
-        pr_warn_ratelimited("[net] hidden socket tracker full (%d); sockstat count degraded\n",
+        pr_warn_ratelimited("net: hidden socket tracker full (%d); sockstat count degraded\n",
                             NCH_TRACKED_SOCK_MAX);
     }
     spin_unlock_irqrestore(&nch_net_count_lock, flags);
@@ -2537,7 +2537,7 @@ notrace void hiding_tcp_exit(void)
     if (nch_nl_dump_rp_on) {
         unregister_kretprobe(&nch_nl_dump_rp);
         if (nch_nl_dump_rp.nmissed)
-            pr_warn("[net] netlink_dump kretprobe missed %u\n",
+            pr_warn("net: netlink_dump kretprobe missed %u\n",
                     nch_nl_dump_rp.nmissed);
         nch_nl_dump_rp_on = false;
     }

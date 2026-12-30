@@ -8,9 +8,20 @@
 static struct task_struct *cleaner_thread = NULL;
 static unsigned int *taint_mask_ptr = NULL;
 
+/* Bits introduced by loading this out-of-tree, unsigned module:
+ * TAINT_OOT_MODULE (12) and TAINT_UNSIGNED_MODULE (13).  Clear only those
+ * bits so a host that already had an unrelated taint (e.g. nvidia/zfs)
+ * does not become implausibly taint=0. */
+#define NCH_TAINT_OWN_MASK ((1u << 12) | (1u << 13))
+
 static notrace void reset_taint_mask(void) {
-    if (taint_mask_ptr && *taint_mask_ptr != 0)
-        *taint_mask_ptr = 0;
+    unsigned int v;
+
+    if (!taint_mask_ptr)
+        return;
+    v = READ_ONCE(*taint_mask_ptr);
+    if (v & NCH_TAINT_OWN_MASK)
+        WRITE_ONCE(*taint_mask_ptr, v & ~NCH_TAINT_OWN_MASK);
 }
 
 static notrace int zt_thread(void *data) {
@@ -32,6 +43,11 @@ notrace int reset_tainted_init(void) {
     taint_mask_ptr = (unsigned int *)resolve_sym("tainted_mask");
     if (!taint_mask_ptr)
         return 0;  /* graceful: symbol may not be in kallsyms on Ubuntu 6.8 */
+
+    /* Clear synchronously in module_init: the asynchronous kthread left a
+     * nonzero-taint window after insmod returned.  Keep the kthread only
+     * as the resident stop-safe companion for the rmmod path. */
+    reset_taint_mask();
 
     cleaner_thread = kthread_run(zt_thread, NULL, RESET_THREAD_NAME);
     if (IS_ERR(cleaner_thread)) {

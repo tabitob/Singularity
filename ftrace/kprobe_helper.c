@@ -433,7 +433,7 @@ int fh_install_hooks(struct ftrace_hook *hooks, size_t count)
              * same diagnosis aid as the ftrace backend's wrapper. */
             hooks[i].address = 0;
             hooks[i].installed = false;
-            pr_err("nch: hook %s skipped (err %d)\n", hooks[i].name, err);
+            pr_err("net: hook %s skipped (err %d)\n", hooks[i].name, err);
             if (err != -ENOENT)
                 rc = err;
         }
@@ -477,7 +477,7 @@ int fh_install_hooks_optional(struct ftrace_hook *hooks, size_t count)
             if (dup) {
                 hooks[i].address = 0;
                 hooks[i].installed = false;
-                pr_err("nch: hook %s skipped (dup addr)\n", hooks[i].name);
+                pr_err("net: hook %s skipped (dup addr)\n", hooks[i].name);
                 continue;
             }
         }
@@ -490,7 +490,7 @@ int fh_install_hooks_optional(struct ftrace_hook *hooks, size_t count)
              * same diagnosis aid as the ftrace backend's wrapper. */
             hooks[i].address = 0;
             hooks[i].installed = false;
-            pr_err("nch: hook %s skipped (err %d)\n", hooks[i].name, err);
+            pr_err("net: hook %s skipped (err %d)\n", hooks[i].name, err);
             if (err != -ENOENT)
                 rc = err;
         }

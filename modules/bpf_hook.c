@@ -1283,7 +1283,7 @@ notrace int bpf_hook_init(void)
     bpf_map_fops_p = (const struct file_operations *)resolve_sym("bpf_map_fops");
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5,6,0)
     if (!bpf_map_fops_p)
-        pr_err("nch: bpf_map_fops unresolved; batch map filtering unavailable\n");
+        pr_err("net: bpf_map_fops unresolved; batch map filtering unavailable\n");
 #endif
 
     find_config_map_va();
@@ -1301,7 +1301,7 @@ notrace int bpf_hook_init(void)
              * the syscall filter never fired, with nothing in the log. */
             hooks[i].address = 0;
             hooks[i].installed = false;
-            pr_err("nch: bpf hook %s skipped (err %d)\n", hooks[i].name, ret);
+            pr_err("net: bpf hook %s skipped (err %d)\n", hooks[i].name, ret);
         }
     }
 

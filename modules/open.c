@@ -537,7 +537,7 @@ static notrace void bc_fix_fstat_user(void __user *ubuf, bool compat)
             bc_stat_hit(st->st_ino, st->st_dev)) {
             bc_stat_fix(st);
             if (copy_to_user(ubuf, st, sizeof(*st)) != 0)
-                pr_debug_ratelimited("[net] fstat copy_to_user failed\n");
+                pr_debug_ratelimited("net: fstat copy_to_user failed\n");
         }
         kfree(st);
     } else {
@@ -548,7 +548,7 @@ static notrace void bc_fix_fstat_user(void __user *ubuf, bool compat)
             bc_stat_hit(cs->st_ino, cs->st_dev)) {
             bc_stat_fix_compat(cs);
             if (copy_to_user(ubuf, cs, sizeof(*cs)) != 0)
-                pr_debug_ratelimited("[net] fstat32 copy_to_user failed\n");
+                pr_debug_ratelimited("net: fstat32 copy_to_user failed\n");
         }
         kfree(cs);
     }

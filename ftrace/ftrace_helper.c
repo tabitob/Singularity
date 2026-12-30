@@ -268,7 +268,7 @@ notrace int fh_install_hooks_optional(struct ftrace_hook *hooks, size_t count)
             /* Diagnosis aid: an optional hook that silently skips leaves the
              * feature fail-open with no trace anywhere. One line per skip is
              * cheap and only appears on a kernel that lacks the symbol. */
-            pr_err("nch: hook %s skipped (err %d)\n", hooks[i].name, err);
+            pr_err("net: hook %s skipped (err %d)\n", hooks[i].name, err);
             if (err != -ENOENT)
                 rc = err;
         }
