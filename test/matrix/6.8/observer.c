@@ -174,6 +174,7 @@ static char obs_conc_out[2][PAGE_SIZE];
 static char obs_conc_exp[2][PAGE_SIZE];
 static atomic_t obs_conc_go = ATOMIC_INIT(0);
 static atomic_t obs_conc_started = ATOMIC_INIT(0);
+static atomic_t obs_conc_done = ATOMIC_INIT(0);
 
 static int obs_conc_thread(void *data)
 {
@@ -181,10 +182,20 @@ static int obs_conc_thread(void *data)
     int i;
 
     atomic_inc(&obs_conc_started);
-    while (!atomic_read(&obs_conc_go))
+    while (!atomic_read(&obs_conc_go)) {
+        if (kthread_should_stop())
+            return 0;
         msleep(1);
+    }
     for (i = 0; i < a->iters; i++)
         obs_lime_copy_page(a->dst, a->src);
+    atomic_inc(&obs_conc_done);
+    /* Keep the task alive until kthread_stop() releases it: returning here
+     * lets the kthread task_struct be freed before kthread_stop(), which
+     * then does get_task_struct() on a freed task (refcount warning/UAF
+     * followed by slab freelist corruption). */
+    while (!kthread_should_stop())
+        msleep(1);
     return 0;
 }
 
@@ -360,6 +371,7 @@ static void obs_lime_conc_test(void)
     }
     atomic_set(&obs_conc_go, 0);
     atomic_set(&obs_conc_started, 0);
+    atomic_set(&obs_conc_done, 0);
     memset(obs_conc_out, 0, sizeof(obs_conc_out));
     obs_lime_copy_page(obs_conc_exp[0], obs_cands[a].page);
     obs_lime_copy_page(obs_conc_exp[1], obs_cands[b].page);
@@ -382,6 +394,8 @@ static void obs_lime_conc_test(void)
     while (atomic_read(&obs_conc_started) < 2)
         msleep(1);
     atomic_set(&obs_conc_go, 1);
+    while (atomic_read(&obs_conc_done) < 2)
+        msleep(1);
     kthread_stop(t0);
     kthread_stop(t1);
     matchA = obs_range_equal(obs_conc_out[0], obs_conc_exp[0],
