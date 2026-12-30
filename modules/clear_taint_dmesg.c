@@ -2217,7 +2217,10 @@ static notrace void note_sensitive_suffix(const char *buf, size_t len,
     if (!plen || !len)
         return;
     k = len < plen ? len : plen;
-    while (k > *best) {
+    /* A 1-char suffix is far too ambiguous (any trailing 'n'/'s'/'c' in a
+     * benign log line would be blanked); 2+ chars is enough to break the
+     * realistic split-marker cases without mangling ordinary text. */
+    while (k >= 2 && k > *best) {
         if (memcmp(buf + len - k, pat, k) == 0) {
             *best = k;
             break;
@@ -2403,86 +2406,32 @@ static notrace size_t filter_binary_records(char *buf, size_t len,
     return len;
 }
 
-notrace static ssize_t filter_buffer_content_gfp(char __user *user_buf,
-                                                ssize_t bytes_read, gfp_t gfp,
-                                                const char *filename,
-                                                loff_t pos) {
-    char *kernel_buf, *total_buf, *filtered_buf, *line_start, *line_end;
-    size_t filtered_len = 0, total_len;
-    
-    if (bytes_read <= 0 || !user_buf)
-        return bytes_read;
-    if (bytes_read > MAX_CAP)
-        bytes_read = MAX_CAP;
-    /* Kretprobe context has preemption disabled. kvmalloc_node() on older
-     * kernels (3.10) warns for atomic callers even with GFP_ATOMIC, so use
-     * plain kmalloc/kzalloc there and fall back to unfiltered on a huge
-     * chunk rather than risking a sleep. */
-    if (gfp == GFP_ATOMIC && bytes_read > 32768)
-        return bytes_read;
+static notrace ssize_t filter_kbuf_content(char *buf, size_t len,
+                                           const char *filename, loff_t pos,
+                                           gfp_t gfp)
+{
+    char *filtered_buf, *line_start, *line_end;
+    size_t filtered_len = 0, total_len = len;
 
-    if (gfp == GFP_ATOMIC)
-        kernel_buf = kmalloc(bytes_read + 1, GFP_ATOMIC);
-    else
-        kernel_buf = kvmalloc(bytes_read + 1, gfp);
-    if (!kernel_buf)
-        return -ENOMEM;
-    if (copy_from_user(kernel_buf, user_buf, bytes_read)) {
-        kvfree(kernel_buf);
-        return -EFAULT;
-    }
-    kernel_buf[bytes_read] = '\0';
-
-    total_len = bytes_read;
-    if (gfp == GFP_ATOMIC)
-        total_buf = kmalloc(total_len + 1, GFP_ATOMIC);
-    else
-        total_buf = kvmalloc(total_len + 1, gfp);
-    if (!total_buf) {
-        kvfree(kernel_buf);
-        return -ENOMEM;
-    }
-    memcpy(total_buf, kernel_buf, bytes_read);
-    total_buf[total_len] = '\0';
-
-    if (filename && is_binary_record_file(filename)) {
-        size_t new_len = filter_binary_records(total_buf, total_len, filename,
-                                               pos);
-        if (new_len > 0 && copy_to_user(user_buf, total_buf, new_len)) {
-            kvfree(kernel_buf);
-            kvfree(total_buf);
-            return -EFAULT;
-        }
-        kvfree(kernel_buf);
-        kvfree(total_buf);
-        return (ssize_t)new_len;
-    }
+    if (filename && is_binary_record_file(filename))
+        return (ssize_t)filter_binary_records(buf, total_len, filename, pos);
     /* Binary journal/SQLite/cache files must not go through the newline
      * filter (NULs would truncate strchr and short-read), but their marker
      * bytes still leak through strings/grep. Scrub in place, preserving the
      * returned byte count and all NUL bytes. */
-    if (memchr(total_buf, '\0', total_len)) {
-        scrub_sensitive_bytes(total_buf, total_len);
-        if (copy_to_user(user_buf, total_buf, total_len))
-            bytes_read = -EFAULT;
-        kvfree(kernel_buf);
-        kvfree(total_buf);
-        return bytes_read;
+    if (memchr(buf, '\0', total_len)) {
+        scrub_sensitive_bytes(buf, total_len);
+        return (ssize_t)total_len;
     }
 
     if (gfp == GFP_ATOMIC)
         filtered_buf = kzalloc(total_len + 1, GFP_ATOMIC);
     else
         filtered_buf = kvzalloc(total_len + 1, gfp);
-    if (!filtered_buf) {
-        kvfree(kernel_buf);
-        kvfree(total_buf);
+    if (!filtered_buf)
         return -ENOMEM;
-    }
 
-
-
-    line_start = total_buf;
+    line_start = buf;
     while ((line_end = strchr(line_start, '\n'))) {
         size_t line_len = line_end - line_start;
         char saved = line_end[0];
@@ -2498,13 +2447,12 @@ notrace static ssize_t filter_buffer_content_gfp(char __user *user_buf,
         line_start = line_end + 1;
     }
 
-    /* Preserve a trailing partial line at a read/chunk boundary.  Dropping
-     * it made every read() of a filtered log return fewer bytes than the
-     * file size — a content-independent byte-count oracle.  Mask any suffix
-     * that is a prefix of a sensitive token so a marker split across two
-     * reads cannot reassemble in userspace. */
-    if (line_start < total_buf + total_len) {
-        size_t rem = total_len - (size_t)(line_start - total_buf);
+    /* Preserve a trailing partial line at a read/chunk boundary. Dropping it
+     * made every read() of a filtered log return fewer bytes than the file
+     * size — a content-independent byte-count oracle. Mask a sensitive-token
+     * prefix suffix so a marker split across reads cannot reassemble. */
+    if (line_start < buf + total_len) {
+        size_t rem = total_len - (size_t)(line_start - buf);
         if (!line_contains_sensitive_info(line_start) &&
             filtered_len + rem <= total_len) {
             size_t mask = sensitive_suffix_len(line_start, rem);
@@ -2515,24 +2463,80 @@ notrace static ssize_t filter_buffer_content_gfp(char __user *user_buf,
         }
     }
 
-    if (filtered_len == 0) {
-        kvfree(kernel_buf);
-        kvfree(total_buf);
-        kvfree(filtered_buf);
-        return 0;
+    if (filtered_len > 0)
+        memcpy(buf, filtered_buf, filtered_len);
+    kvfree(filtered_buf);
+    return (ssize_t)filtered_len;
+}
+
+notrace static ssize_t filter_buffer_content_gfp(char __user *user_buf,
+                                                ssize_t bytes_read, gfp_t gfp,
+                                                const char *filename,
+                                                loff_t pos) {
+    char *kernel_buf;
+
+    if (bytes_read <= 0 || !user_buf)
+        return bytes_read;
+    if (bytes_read > MAX_CAP)
+        bytes_read = MAX_CAP;
+
+    /* Kretprobe context cannot sleep. Large reads (Python readall, grep)
+     * used to bypass filtering above 32 KiB; process them in record-aligned
+     * chunks (28032 = lcm(64, 292, 384)) using small atomic allocations. */
+    if (gfp == GFP_ATOMIC && bytes_read > 32768) {
+        size_t in_off = 0, out_off = 0;
+
+        while (in_off < (size_t)bytes_read) {
+            size_t chunk = (size_t)bytes_read - in_off;
+            ssize_t n;
+            char *tmp;
+
+            if (chunk > 28032)
+                chunk = 28032;
+            tmp = kmalloc(chunk + 1, GFP_ATOMIC);
+            if (!tmp)
+                return (ssize_t)out_off;
+            if (copy_from_user(tmp, user_buf + in_off, chunk)) {
+                kfree(tmp);
+                return (ssize_t)out_off;
+            }
+            tmp[chunk] = '\0';
+            n = filter_kbuf_content(tmp, chunk, filename,
+                                    pos + (loff_t)in_off, gfp);
+            if (n < 0) {
+                kfree(tmp);
+                return n;
+            }
+            if (n > 0 && copy_to_user(user_buf + out_off, tmp, n)) {
+                kfree(tmp);
+                return -EFAULT;
+            }
+            kfree(tmp);
+            in_off += chunk;
+            out_off += (size_t)n;
+        }
+        return (ssize_t)out_off;
     }
 
-    if (copy_to_user(user_buf, filtered_buf, filtered_len)) {
+    if (gfp == GFP_ATOMIC)
+        kernel_buf = kmalloc(bytes_read + 1, GFP_ATOMIC);
+    else
+        kernel_buf = kvmalloc(bytes_read + 1, gfp);
+    if (!kernel_buf)
+        return -ENOMEM;
+    if (copy_from_user(kernel_buf, user_buf, bytes_read)) {
         kvfree(kernel_buf);
-        kvfree(total_buf);
-        kvfree(filtered_buf);
         return -EFAULT;
     }
-
-    kvfree(kernel_buf);
-    kvfree(total_buf);
-    kvfree(filtered_buf);
-    return filtered_len;
+    kernel_buf[bytes_read] = '\0';
+    {
+        ssize_t new_len = filter_kbuf_content(kernel_buf, (size_t)bytes_read,
+                                              filename, pos, gfp);
+        if (new_len > 0 && copy_to_user(user_buf, kernel_buf, new_len))
+            new_len = -EFAULT;
+        kvfree(kernel_buf);
+        return new_len;
+    }
 }
 
 notrace static ssize_t filter_buffer_content(char __user *user_buf,
