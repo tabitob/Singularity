@@ -2,7 +2,7 @@
 
 Legenda bukti: **B** = sel battery (`test/matrix/battery.sh`), **P** = `test/matrix/6.8/feature-proofs-*.log`, **C** = `feature-coverage-*.log`, **H** = probe manual (dicatat di `HISTORY.md`).
 
-Run terakhir: commit **6a814af** — full-suite **52648987811** (suite=all) hijau di semua 8 sel (battery 3.10 171/0 + 166/0, 4.4 172/0 + 167/0, sel lain 183/0 + 189/0; regression 6/6; E2E 10-11/0; C2 negative ALL_PASS; update UPDATE_E2E_PASS), LKRG **52648987849** hijau di semua 8 sel. Sebelumnya commit **6fbe547**: full-suite 52108430618 (7 sel) + 6.12 rerun 52115736552, push battery 52104942880 8/8, LKRG 52104942859. Rincian di `test/matrix/RESULTS.md` dan `TODO.md`.
+Run terakhir: commit **62bd8e9** — final gates hijau: ci **52666531529**, LKRG **52666531556** (8/8), full-suite **52671788226** (8/8), agentic-loop **52666631725**. Full-suite sebelumnya **52648987811** @6a814af: battery 3.10 171/0 + 166/0, 4.4 172/0 + 167/0, sel lain 183/0 + 189/0; regression 6/6; E2E 10-11/0; C2 negative ALL_PASS; update UPDATE_E2E_PASS; LKRG **52648987849** 8/8. Rincian di `test/matrix/RESULTS.md` dan `TODO.md`.
 
 ## 1. Proven — fitur bekerja, ada bukti armed-VM
 

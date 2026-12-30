@@ -39,12 +39,14 @@ old-signature fsnotify C43, UDP/UDPLITE/RAW sockstat counters C51, kprobe
 pwrite64/current_tracer/numa_maps, cross-page write-sink 32 KiB C22);
  2c191a7 pre-existing hidden UDP socket seed (so sockstat UDP inuse matches
  filtered rows) and 6a814af 3.10 CentOS hlist_head UDP traversal fix
- (sk_for_each_rcu; avoids init oops). Final gates at 2f75fd1 (agentic
- negative-errno oracle fix): ci 52661940467, lkrg 52661940396, full-suite
- 52661940529, agentic-loop 52662051065 all green. Later fix: upstream 4.7
+ (sk_for_each_rcu; avoids init oops). Later fix 62bd8e9: upstream 4.7
  changed udp_hslot.head from hlist_nulls_head to hlist_head (NULL-terminated),
  so seed uses sk_for_each_rcu for 3.10 RH_KABI hlist and >=4.7, and
  sk_nulls_for_each_rcu only for 4.0-4.6 (upstream 3.x) hlist_nulls.
+ Final gates at 62bd8e9: ci 52666531529, lkrg 52666531556, full-suite
+ 52671788226 (8/8), agentic-loop 52666631725 all green. The push matrix
+ 52666531543 hit a transient C22 observer GPF on 5.15; isolated rerun
+ 52670109160 and full dispatch 52671788226 both passed 8/8.
 Prior Proxmox verification (2026-12-28, no local QEMU): 6.12 test VM
 (6.12.121, ftrace tier) battery 179/0; 4.4 test VM (4.4.0-210, kprobe tier)
 battery 167/1 (C24 only: auditctl not installed on EOL Ubuntu image; raw
