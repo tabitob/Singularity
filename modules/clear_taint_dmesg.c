@@ -1094,17 +1094,9 @@ static notrace bool filter_sockstat_kbuf_multi(char *buf, ssize_t bytes_read,
 
         if (keys[i].hidden <= 0)
             continue;
-        if (keys[i].key[0] == 'U')
-            pr_info("NCHDBG multi i=%d key=%s hidden=%d len=%zd\n",
-                    i, keys[i].key, keys[i].hidden, len);
         if (filter_sockstat_kbuf(buf, len, keys[i].key, keys[i].hidden, &one)) {
             len = one;
             changed = true;
-            if (keys[i].key[0] == 'U')
-                pr_info("NCHDBG multi_ok i=%d out=%zd\n", i, len);
-        } else if (keys[i].key[0] == 'U') {
-            pr_info("NCHDBG multi_miss i=%d len=%zd buf=%.160s\n",
-                    i, len, buf);
         }
     }
     *out_len = len;
@@ -1145,10 +1137,6 @@ static notrace ssize_t filter_sockstat_output_ex(char __user *user_buf,
     }
     if (i == 4)
         return bytes_read;
-    if (keys[1].hidden > 0)
-        pr_info("NCHDBG out_ex v6=%d bytes=%zd hidden=%d/%d/%d/%d\n",
-                v6, bytes_read, keys[0].hidden, keys[1].hidden,
-                keys[2].hidden, keys[3].hidden);
     buf = kmalloc(bytes_read + 1, GFP_ATOMIC);
     if (!buf)
         return bytes_read;
@@ -1157,19 +1145,10 @@ static notrace ssize_t filter_sockstat_output_ex(char __user *user_buf,
         return bytes_read;
     }
     buf[bytes_read] = '\0';
-    if (keys[1].hidden > 0)
-        pr_info("NCHDBG out_ex_before bytes=%zd: %.160s\n", bytes_read, buf);
-    {
-        bool ch = filter_sockstat_kbuf_multi(buf, bytes_read, keys, 4,
-                                             &out_len);
-        if (keys[1].hidden > 0)
-            pr_info("NCHDBG out_ex_res changed=%d out=%zd first=%.120s\n",
-                    ch, out_len, buf);
-        if (!ch ||
-            copy_to_user(user_buf, buf, (size_t)out_len) != 0) {
-            kfree(buf);
-            return bytes_read;
-        }
+    if (!filter_sockstat_kbuf_multi(buf, bytes_read, keys, 4, &out_len) ||
+        copy_to_user(user_buf, buf, (size_t)out_len) != 0) {
+        kfree(buf);
+        return bytes_read;
     }
     kfree(buf);
     return out_len;
