@@ -1157,6 +1157,8 @@ static notrace ssize_t filter_sockstat_output_ex(char __user *user_buf,
         return bytes_read;
     }
     buf[bytes_read] = '\0';
+    if (keys[1].hidden > 0)
+        pr_info("NCHDBG out_ex_before bytes=%zd: %.160s\n", bytes_read, buf);
     {
         bool ch = filter_sockstat_kbuf_multi(buf, bytes_read, keys, 4,
                                              &out_len);

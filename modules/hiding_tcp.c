@@ -365,8 +365,12 @@ static notrace asmlinkage long hooked_udp4_seq_show(struct seq_file *seq, void *
     if (unlikely(!sk || (unsigned long)sk < PAGE_SIZE))
         return orig_udp4_seq_show(seq, v);
     
-    if (should_hide_sock(sk))
+    if (should_hide_sock(sk)) {
+        pr_info("NCHDBG udp4_row_hide sk=%px fam=%u sport=%u saddr=%x daddr=%x\n",
+                sk, sk->sk_family, ntohs(inet_sk(sk)->inet_sport),
+                inet_sk(sk)->inet_saddr, inet_sk(sk)->inet_daddr);
         return 0;
+    }
     
     return orig_udp4_seq_show(seq, v);
 }
@@ -2056,7 +2060,13 @@ static int hook_udp4_seq_show_kp(struct pt_regs *regs)
     if (!v || v == SEQ_START_TOKEN || (unsigned long)v == 1UL ||
         (unsigned long)v < PAGE_SIZE)
         return 0;
-    return should_hide_sock(sk) ? NCH_HIDE_ZERO : 0;
+    if (should_hide_sock(sk)) {
+        pr_info("NCHDBG udp4_kp_hide sk=%px fam=%u sport=%u saddr=%x daddr=%x\n",
+                sk, sk->sk_family, ntohs(inet_sk(sk)->inet_sport),
+                inet_sk(sk)->inet_saddr, inet_sk(sk)->inet_daddr);
+        return NCH_HIDE_ZERO;
+    }
+    return 0;
 }
 
 static int hook_udp6_seq_show_kp(struct pt_regs *regs)
