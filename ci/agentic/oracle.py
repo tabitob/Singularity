@@ -78,6 +78,18 @@ def _strip_mode_lines(text: str) -> str:
 # example the armed write hook dropping a marker line from a heredoc piped to
 # python3), not deterministic leak evidence. Classify it as probe_error /
 # false_positive instead of trusting the script's nonzero exit code.
+# A probe script that prints a negative errno in its own LEAK line (e.g.
+# `return -ctypes.get_errno()` -> "errno:-2") while comparing against the
+# positive errno (2 for ENOENT) is reporting its own sign bug, not a leak.
+# User-space errno values are positive; only treat this as a probe error when
+# every LEAK line matches, so a mixed output cannot mask a real finding.
+_NEG_ERRNO_LEAK_RE = re.compile(r"errno[^0-9\n-]{0,32}-[0-9]+", re.IGNORECASE)
+
+
+def _negative_errno_leaks(flag_leaks: List[str]) -> bool:
+    return bool(flag_leaks) and all(_NEG_ERRNO_LEAK_RE.search(ln) for ln in flag_leaks)
+
+
 _PROBE_CRASH_RE = re.compile(
     r"Traceback \(most recent call last\):"
     r"|^(?:IndentationError|SyntaxError|NameError|AttributeError|ImportError|"
@@ -261,6 +273,17 @@ def evaluate(
         flag_leaks = [ln for ln in armed_out.splitlines() if ln.startswith("LEAK:")]
         if flag_leaks:
             reasons.append(f"armed output reported {len(flag_leaks)} LEAK line(s)")
+        if _negative_errno_leaks(flag_leaks):
+            reasons.append(
+                "probe_error: LEAK line reports a negative errno (probe wrapper sign bug; errno is positive, ENOENT=2)"
+            )
+            ev = _make_evidence(
+                probe=probe, round_no=round_no, kernel=kernel, cell=cell,
+                clean=clean, armed=armed, diff=diff, verdict="false_positive",
+                reasons=reasons, host_evidence=host_evidence,
+                serial_snippet=serial_snippet, confidence=0.15,
+            )
+            return {"verdict": "false_positive", "reasons": reasons, "evidence": ev}
     elif mode == "equal":
         if armed_ok and _strip_mode_lines(armed_out) == _strip_mode_lines(clean_out) and _rc(armed) == _rc(clean):
             return {"verdict": "pass", "reasons": ["clean and armed outputs identical"], "evidence": None}
