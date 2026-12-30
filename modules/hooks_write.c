@@ -547,11 +547,69 @@ static notrace bool is_fs_tool_output(const char *buf, size_t len)
     return false;
 }
 
+static notrace bool line_has_kernel_prefix(const char *line, size_t len)
+{
+    if (!line || len == 0)
+        return false;
+
+    /* Raw kernel-log line ("kernel: ..."). */
+    if (len >= 7 && memcmp(line, "kernel:", 7) == 0)
+        return true;
+
+    /* journalctl default short format: "Mon DD HH:MM:SS host kernel: ...".
+     * Requiring the timestamp keeps source/comment text such as
+     * "# to this kernel: ..." from being mistaken for a kernel log. */
+    if (len >= 15 &&
+        ((line[0] >= 'A' && line[0] <= 'Z') ||
+         (line[0] >= 'a' && line[0] <= 'z')) &&
+        ((line[1] >= 'A' && line[1] <= 'Z') ||
+         (line[1] >= 'a' && line[1] <= 'z')) &&
+        ((line[2] >= 'A' && line[2] <= 'Z') ||
+         (line[2] >= 'a' && line[2] <= 'z')) &&
+        line[3] == ' ' &&
+        (line[4] == ' ' || (line[4] >= '0' && line[4] <= '9')) &&
+        line[5] >= '0' && line[5] <= '9' && line[6] == ' ' &&
+        line[7] >= '0' && line[7] <= '9' &&
+        line[8] >= '0' && line[8] <= '9' && line[9] == ':' &&
+        line[10] >= '0' && line[10] <= '9' &&
+        line[11] >= '0' && line[11] <= '9' && line[12] == ':' &&
+        line[13] >= '0' && line[13] <= '9' &&
+        line[14] >= '0' && line[14] <= '9') {
+        if (memmem_k(line, len, " kernel:", 8))
+            return true;
+    }
+
+    /* journalctl short-iso: "YYYY-MM-DDTHH:MM:SS... host kernel: ...". */
+    if (len >= 19 &&
+        line[0] >= '0' && line[0] <= '9' &&
+        line[1] >= '0' && line[1] <= '9' &&
+        line[2] >= '0' && line[2] <= '9' &&
+        line[3] >= '0' && line[3] <= '9' && line[4] == '-' &&
+        line[5] >= '0' && line[5] <= '9' &&
+        line[6] >= '0' && line[6] <= '9' && line[7] == '-' &&
+        line[8] >= '0' && line[8] <= '9' &&
+        line[9] >= '0' && line[9] <= '9' &&
+        (line[10] == 'T' || line[10] == ' ') &&
+        line[11] >= '0' && line[11] <= '9' &&
+        line[12] >= '0' && line[12] <= '9' && line[13] == ':' &&
+        line[14] >= '0' && line[14] <= '9' &&
+        line[15] >= '0' && line[15] <= '9' && line[16] == ':' &&
+        line[17] >= '0' && line[17] <= '9' &&
+        line[18] >= '0' && line[18] <= '9') {
+        if (memmem_k(line, len, " kernel:", 8))
+            return true;
+    }
+
+    return false;
+}
+
 static notrace bool is_kernel_log_output(const char *buf, size_t len)
 {
+    const char *p, *end;
+
     if (len < 50)
         return false;
-    
+
     /* dmesg timestamps have at least three spaces after '[' ("[    0.000]"
      * / "[   12.345]"); a shell script's "[ -f ... ]" must not be mistaken
      * for a kernel log line (cat > file redirects stdout to fd 1). */
@@ -559,13 +617,19 @@ static notrace bool is_kernel_log_output(const char *buf, size_t len)
         if (memmem_k(buf, len, "] ", 2))
             return true;
     }
-    
-    if (memmem_k(buf, len, "kernel:", 7))
-        return true;
-    
-    if (memmem_k(buf, len, " kernel:", 8))
-        return true;
-    
+
+    p = buf;
+    end = buf + len;
+    while (p < end) {
+        const char *nl = memchr(p, '\n', (size_t)(end - p));
+        size_t line_len = nl ? (size_t)(nl - p) : (size_t)(end - p);
+        if (line_has_kernel_prefix(p, line_len))
+            return true;
+        if (!nl)
+            break;
+        p = nl + 1;
+    }
+
     return false;
 }
 
