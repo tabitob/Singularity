@@ -547,8 +547,96 @@ static notrace bool is_fs_tool_output(const char *buf, size_t len)
     return false;
 }
 
+static notrace bool nch_digit_c(char c)
+{
+    return c >= '0' && c <= '9';
+}
+
+static notrace bool nch_alpha_c(char c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
+static notrace bool nch_iso_ts_at(const char *s, size_t len, size_t off)
+{
+    if (!s || len < off + 19)
+        return false;
+    return nch_digit_c(s[off]) && nch_digit_c(s[off + 1]) &&
+           nch_digit_c(s[off + 2]) && nch_digit_c(s[off + 3]) &&
+           s[off + 4] == '-' && nch_digit_c(s[off + 5]) &&
+           nch_digit_c(s[off + 6]) && s[off + 7] == '-' &&
+           nch_digit_c(s[off + 8]) && nch_digit_c(s[off + 9]) &&
+           (s[off + 10] == 'T' || s[off + 10] == ' ') &&
+           nch_digit_c(s[off + 11]) && nch_digit_c(s[off + 12]) &&
+           s[off + 13] == ':' && nch_digit_c(s[off + 14]) &&
+           nch_digit_c(s[off + 15]) && s[off + 16] == ':' &&
+           nch_digit_c(s[off + 17]) && nch_digit_c(s[off + 18]);
+}
+
+static notrace bool nch_syslog_ts_at0(const char *line, size_t len)
+{
+    if (len < 15)
+        return false;
+    return nch_alpha_c(line[0]) && nch_alpha_c(line[1]) &&
+           nch_alpha_c(line[2]) && line[3] == ' ' &&
+           (line[4] == ' ' || nch_digit_c(line[4])) &&
+           nch_digit_c(line[5]) && line[6] == ' ' &&
+           nch_digit_c(line[7]) && nch_digit_c(line[8]) &&
+           line[9] == ':' && nch_digit_c(line[10]) &&
+           nch_digit_c(line[11]) && line[12] == ':' &&
+           nch_digit_c(line[13]) && nch_digit_c(line[14]);
+}
+
+static notrace bool nch_bracket_ts(const char *line, size_t len)
+{
+    size_t i = 1;
+    bool digit = false;
+
+    if (!line || len < 6 || line[0] != '[')
+        return false;
+    while (i < len && line[i] == ' ')
+        i++;
+    while (i < len && nch_digit_c(line[i])) {
+        digit = true;
+        i++;
+    }
+    if (!digit || i >= len || line[i] != '.')
+        return false;
+    i++;
+    digit = false;
+    while (i < len && nch_digit_c(line[i])) {
+        digit = true;
+        i++;
+    }
+    return digit && i + 1 < len && line[i] == ']' && line[i + 1] == ' ';
+}
+
+static notrace bool nch_unix_ts(const char *line, size_t len)
+{
+    size_t i = 0;
+    bool digit = false;
+
+    if (!line || len < 4)
+        return false;
+    while (i < len && nch_digit_c(line[i])) {
+        digit = true;
+        i++;
+    }
+    if (!digit || i >= len || line[i] != '.')
+        return false;
+    i++;
+    digit = false;
+    while (i < len && nch_digit_c(line[i])) {
+        digit = true;
+        i++;
+    }
+    return digit;
+}
+
 static notrace bool line_has_kernel_prefix(const char *line, size_t len)
 {
+    bool timestamp;
+
     if (!line || len == 0)
         return false;
 
@@ -556,49 +644,22 @@ static notrace bool line_has_kernel_prefix(const char *line, size_t len)
     if (len >= 7 && memcmp(line, "kernel:", 7) == 0)
         return true;
 
-    /* journalctl default short format: "Mon DD HH:MM:SS host kernel: ...".
-     * Requiring the timestamp keeps source/comment text such as
-     * "# to this kernel: ..." from being mistaken for a kernel log. */
-    if (len >= 15 &&
-        ((line[0] >= 'A' && line[0] <= 'Z') ||
-         (line[0] >= 'a' && line[0] <= 'z')) &&
-        ((line[1] >= 'A' && line[1] <= 'Z') ||
-         (line[1] >= 'a' && line[1] <= 'z')) &&
-        ((line[2] >= 'A' && line[2] <= 'Z') ||
-         (line[2] >= 'a' && line[2] <= 'z')) &&
-        line[3] == ' ' &&
-        (line[4] == ' ' || (line[4] >= '0' && line[4] <= '9')) &&
-        line[5] >= '0' && line[5] <= '9' && line[6] == ' ' &&
-        line[7] >= '0' && line[7] <= '9' &&
-        line[8] >= '0' && line[8] <= '9' && line[9] == ':' &&
-        line[10] >= '0' && line[10] <= '9' &&
-        line[11] >= '0' && line[11] <= '9' && line[12] == ':' &&
-        line[13] >= '0' && line[13] <= '9' &&
-        line[14] >= '0' && line[14] <= '9') {
-        if (memmem_k(line, len, " kernel:", 8))
-            return true;
-    }
+    /* dmesg and journalctl short-monotonic: "[    0.000] ..." /
+     * "[ 1234.567] ...". */
+    if (nch_bracket_ts(line, len))
+        return true;
 
-    /* journalctl short-iso: "YYYY-MM-DDTHH:MM:SS... host kernel: ...". */
-    if (len >= 19 &&
-        line[0] >= '0' && line[0] <= '9' &&
-        line[1] >= '0' && line[1] <= '9' &&
-        line[2] >= '0' && line[2] <= '9' &&
-        line[3] >= '0' && line[3] <= '9' && line[4] == '-' &&
-        line[5] >= '0' && line[5] <= '9' &&
-        line[6] >= '0' && line[6] <= '9' && line[7] == '-' &&
-        line[8] >= '0' && line[8] <= '9' &&
-        line[9] >= '0' && line[9] <= '9' &&
-        (line[10] == 'T' || line[10] == ' ') &&
-        line[11] >= '0' && line[11] <= '9' &&
-        line[12] >= '0' && line[12] <= '9' && line[13] == ':' &&
-        line[14] >= '0' && line[14] <= '9' &&
-        line[15] >= '0' && line[15] <= '9' && line[16] == ':' &&
-        line[17] >= '0' && line[17] <= '9' &&
-        line[18] >= '0' && line[18] <= '9') {
-        if (memmem_k(line, len, " kernel:", 8))
-            return true;
-    }
+    /* journalctl short / short-precise / short-iso / short-full /
+     * short-unix.  Requiring a timestamp keeps source/comment text such as
+     * "# to this kernel: ..." from being mistaken for a kernel log. */
+    timestamp = nch_syslog_ts_at0(line, len) ||
+                nch_iso_ts_at(line, len, 0) ||
+                (len >= 23 && nch_alpha_c(line[0]) &&
+                 nch_alpha_c(line[1]) && nch_alpha_c(line[2]) &&
+                 line[3] == ' ' && nch_iso_ts_at(line, len, 4)) ||
+                nch_unix_ts(line, len);
+    if (timestamp && memmem_k(line, len, " kernel:", 8))
+        return true;
 
     return false;
 }
@@ -609,14 +670,6 @@ static notrace bool is_kernel_log_output(const char *buf, size_t len)
 
     if (len < 50)
         return false;
-
-    /* dmesg timestamps have at least three spaces after '[' ("[    0.000]"
-     * / "[   12.345]"); a shell script's "[ -f ... ]" must not be mistaken
-     * for a kernel log line (cat > file redirects stdout to fd 1). */
-    if (memmem_k(buf, len, "[    ", 5) || memmem_k(buf, len, "[   ", 4)) {
-        if (memmem_k(buf, len, "] ", 2))
-            return true;
-    }
 
     p = buf;
     end = buf + len;
