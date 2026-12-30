@@ -926,7 +926,8 @@ next:
 
 /* Resolve a read source page: full module page -> sd_zero_page; registered
  * partial range -> redacted pool page (slot stored for kretprobe release). */
-static notrace const void *sd_redact_read_page(const void *src, int *slot)
+static notrace const void *sd_redact_read_page(const void *src, size_t len,
+                                               int *slot)
 {
     unsigned long off = (unsigned long)src & ~PAGE_MASK;
     unsigned long n = PAGE_SIZE - off;
@@ -936,6 +937,8 @@ static notrace const void *sd_redact_read_page(const void *src, int *slot)
     char *scratch = NULL;
 
     *slot = -1;
+    if (!len || len > n)
+        return NULL; /* cannot represent a multi-page copy in one scratch page */
     if (!sd_mod_phys_count && !sd_partial_count)
         return NULL;
     if (!src)
@@ -963,6 +966,9 @@ static notrace const void *sd_redact_read_page(const void *src, int *slot)
             memset(scratch, 0, off);
             memcpy(scratch + off, src, n);
         }
+        if (sd_partial[i].off >= PAGE_SIZE ||
+            sd_partial[i].len > PAGE_SIZE - sd_partial[i].off)
+            continue;
         memset(scratch + sd_partial[i].off, 0, sd_partial[i].len);
     }
     if (scratch)
@@ -1095,6 +1101,9 @@ static notrace const void *sd_redact_src(const void *buf, size_t count, int *slo
             memset(scratch, 0, off);
             memcpy(scratch + off, buf, PAGE_SIZE - off);
         }
+        if (sd_partial[i].off >= PAGE_SIZE ||
+            sd_partial[i].len > PAGE_SIZE - sd_partial[i].off)
+            continue;
         memset(scratch + sd_partial[i].off, 0, sd_partial[i].len);
     }
     if (scratch)
@@ -1115,7 +1124,12 @@ static int notrace sd_read_rp_entry(struct kretprobe_instance *ri,
                                     struct pt_regs *regs)
 {
     int slot = -1;
-    const void *out = sd_redact_read_page((const void *)regs->si, &slot);
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+    size_t len = (unsigned int)regs->dx; /* copy_mc_to_kernel(dst, src, len) */
+#else
+    size_t len = PAGE_SIZE;              /* copy_page(to, from) */
+#endif
+    const void *out = sd_redact_read_page((const void *)regs->si, len, &slot);
 
     if (out)
         regs->si = (unsigned long)out;
