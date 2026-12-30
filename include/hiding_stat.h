@@ -14,6 +14,10 @@ bool should_hide_path(const char __user *pathname);
 bool should_hide_path_at(int dfd, const char __user *pathname);
 notrace bool should_hide_path_kern(const char *kpath);
 notrace bool should_hide_path_kern_atomic(const char *kpath);
+/* Resolved-dentry check for the kprobe VFS backstop: true when the
+ * procfs dentry chain names a hidden PID (and is not the caller's own
+ * tgid). Catches dirfd/symlink aliases after lookup. */
+notrace bool nch_dentry_hidden_proc_pid(const struct dentry *dentry);
 notrace void nch_unlink_bypass_enter(void);
 notrace void nch_unlink_bypass_leave(void);
 bool nch_canon_path(int dfd, const char __user *upath, char *buf, size_t bufsz);
