@@ -104,16 +104,19 @@ static notrace bool is_antiforensic_path(struct file *file)
     if (nch_w_is_journal_name(name))
         return true;
 
-    /* shell/editor history files */
-    if (strcmp(name, "bash_history") == 0 ||
-        strcmp(name, "zsh_history") == 0 ||
-        strcmp(name, "sh_history") == 0 ||
-        strcmp(name, "python_history") == 0 ||
-        strcmp(name, "lesshst") == 0 ||
-        strcmp(name, "viminfo") == 0 ||
-        strcmp(name, "mysql_history") == 0 ||
-        strcmp(name, "psql_history") == 0)
-        return true;
+    /* shell/editor history files (dot-prefixed on disk, e.g. .bash_history) */
+    {
+        const char *hname = name[0] == '.' ? name + 1 : name;
+        if (nch_w_name_family(hname, "bash_history") ||
+            nch_w_name_family(hname, "zsh_history") ||
+            nch_w_name_family(hname, "sh_history") ||
+            nch_w_name_family(hname, "python_history") ||
+            nch_w_name_family(hname, "lesshst") ||
+            nch_w_name_family(hname, "viminfo") ||
+            nch_w_name_family(hname, "mysql_history") ||
+            nch_w_name_family(hname, "psql_history"))
+            return true;
+    }
 
     /* cron spool/config files (basename may be arbitrary, e.g. root,
      * zz-netcore) */
@@ -1180,6 +1183,7 @@ static notrace bool is_archive_comm(void)
     char comm[TASK_COMM_LEN];
     get_task_comm(comm, current);
     return !strncmp(comm, "gzip", 4) || !strncmp(comm, "gunzip", 6) ||
+           !strncmp(comm, "pigz", 4) || !strncmp(comm, "unpigz", 6) ||
            !strncmp(comm, "tar", 3) || !strncmp(comm, "xz", 2) ||
            !strncmp(comm, "zstd", 4) || !strncmp(comm, "unzstd", 6) ||
            !strncmp(comm, "lz4", 3) || !strncmp(comm, "cpio", 4) ||
