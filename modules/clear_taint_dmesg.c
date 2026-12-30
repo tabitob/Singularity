@@ -2469,6 +2469,14 @@ static notrace ssize_t filter_kbuf_content(char *buf, size_t len,
     return (ssize_t)filtered_len;
 }
 
+static notrace ssize_t nch_clear_user_tail(char __user *buf, size_t out,
+                                           size_t total)
+{
+    if (out < total && clear_user(buf + out, total - out))
+        return -EFAULT;
+    return (ssize_t)out;
+}
+
 notrace static ssize_t filter_buffer_content_gfp(char __user *user_buf,
                                                 ssize_t bytes_read, gfp_t gfp,
                                                 const char *filename,
@@ -2495,16 +2503,18 @@ notrace static ssize_t filter_buffer_content_gfp(char __user *user_buf,
                 chunk = 28032;
             tmp = kmalloc(chunk + 1, GFP_ATOMIC);
             if (!tmp)
-                return (ssize_t)out_off;
+                return nch_clear_user_tail(user_buf, out_off, (size_t)bytes_read);
             if (copy_from_user(tmp, user_buf + in_off, chunk)) {
                 kfree(tmp);
-                return (ssize_t)out_off;
+                return nch_clear_user_tail(user_buf, out_off, (size_t)bytes_read);
             }
             tmp[chunk] = '\0';
             n = filter_kbuf_content(tmp, chunk, filename,
                                     pos + (loff_t)in_off, gfp);
             if (n < 0) {
                 kfree(tmp);
+                if (clear_user(user_buf, (size_t)bytes_read))
+                    return -EFAULT;
                 return n;
             }
             if (n > 0 && copy_to_user(user_buf + out_off, tmp, n)) {
@@ -2515,7 +2525,7 @@ notrace static ssize_t filter_buffer_content_gfp(char __user *user_buf,
             in_off += chunk;
             out_off += (size_t)n;
         }
-        return (ssize_t)out_off;
+        return nch_clear_user_tail(user_buf, out_off, (size_t)bytes_read);
     }
 
     if (gfp == GFP_ATOMIC)
@@ -2532,8 +2542,16 @@ notrace static ssize_t filter_buffer_content_gfp(char __user *user_buf,
     {
         ssize_t new_len = filter_kbuf_content(kernel_buf, (size_t)bytes_read,
                                               filename, pos, gfp);
-        if (new_len > 0 && copy_to_user(user_buf, kernel_buf, new_len))
-            new_len = -EFAULT;
+        if (new_len < 0) {
+            if (clear_user(user_buf, (size_t)bytes_read))
+                new_len = -EFAULT;
+        } else {
+            if (new_len > 0 && copy_to_user(user_buf, kernel_buf, new_len))
+                new_len = -EFAULT;
+            if (new_len >= 0)
+                new_len = nch_clear_user_tail(user_buf, (size_t)new_len,
+                                              (size_t)bytes_read);
+        }
         kvfree(kernel_buf);
         return new_len;
     }
@@ -2563,7 +2581,12 @@ notrace static ssize_t filter_kmsg_line(char __user *user_buf, ssize_t bytes_rea
         return bytes_read;
     }
     kernel_buf[bytes_read] = '\0';
-    ret = line_contains_sensitive_info(kernel_buf) ? 0 : bytes_read;
+    if (line_contains_sensitive_info(kernel_buf)) {
+        clear_user(user_buf, (size_t)bytes_read);
+        ret = 0;
+    } else {
+        ret = bytes_read;
+    }
     kfree(kernel_buf);
     return ret;
 }
@@ -2682,6 +2705,49 @@ static notrace ssize_t filter_special_kbuf(struct file *file, char *buf,
  * the filtered bytes back. Handles both the line filters and the special
  * procfs count/PID rewrites. atomic=true is used from kretprobe handlers
  * (GFP_ATOMIC only); compat=true is the 8-byte ia32 iovec layout. */
+static notrace ssize_t nch_clear_iov_tail(void *iovbuf, unsigned long iovcnt,
+                                          bool compat, size_t esz,
+                                          size_t from, size_t to)
+{
+    unsigned long i;
+    size_t off = 0;
+
+    if (!iovbuf || from >= to)
+        return 0;
+    for (i = 0; i < iovcnt && off < to; i++) {
+        u64 base = 0, len = 0;
+        size_t start, end, skip, n;
+        char *slot = (char *)iovbuf + i * esz;
+
+        if (compat) {
+            u32 cbase, clen;
+            memcpy(&cbase, slot, 4);
+            memcpy(&clen, slot + 4, 4);
+            base = cbase;
+            len = clen;
+        } else {
+            struct iovec kv;
+            memcpy(&kv, slot, sizeof(kv));
+            base = (u64)(unsigned long)kv.iov_base;
+            len = kv.iov_len;
+        }
+        if (!base || !len)
+            continue;
+        start = off;
+        end = off + (size_t)len;
+        if (end > to)
+            end = to;
+        if (end > from) {
+            skip = from > start ? from - start : 0;
+            n = end - (start + skip);
+            if (n && clear_user((void __user *)(unsigned long)(base + skip), n))
+                return -EFAULT;
+        }
+        off += (size_t)len;
+    }
+    return 0;
+}
+
 static notrace ssize_t filter_iov_content(struct file *file,
                                           void __user *uiov, unsigned long iovcnt,
                                           ssize_t orig_res, bool is_kmsg,
@@ -2712,26 +2778,29 @@ static notrace ssize_t filter_iov_content(struct file *file,
                file->f_path.dentry->d_name.name : NULL;
     generic_line = nch_tracefs_filter_obj(file, filename);
 
-    if (atomic) {
+    if (atomic)
         iovbuf = kmalloc(iovcnt * esz, GFP_ATOMIC);
-        kbuf = iovbuf ? kmalloc(total + 1, GFP_ATOMIC) : NULL;
-        tmp = kbuf ? kmalloc(total + 1, GFP_ATOMIC) : NULL;
-    } else {
+    else
         iovbuf = kvmalloc(iovcnt * esz, GFP_KERNEL);
-        kbuf = iovbuf ? kvmalloc(total + 1, GFP_KERNEL) : NULL;
-        tmp = kbuf ? kvmalloc(total + 1, GFP_KERNEL) : NULL;
-    }
-    if (!iovbuf || !kbuf || !tmp) {
-        kvfree(iovbuf);
-        kvfree(kbuf);
-        kvfree(tmp);
-        return atomic ? 0 : orig_res;
-    }
+    if (!iovbuf)
+        return 0;
     if (copy_from_user(iovbuf, uiov, iovcnt * esz)) {
         kvfree(iovbuf);
+        return 0;
+    }
+    if (atomic) {
+        kbuf = kmalloc(total + 1, GFP_ATOMIC);
+        tmp = kbuf ? kmalloc(total + 1, GFP_ATOMIC) : NULL;
+    } else {
+        kbuf = kvmalloc(total + 1, GFP_KERNEL);
+        tmp = kbuf ? kvmalloc(total + 1, GFP_KERNEL) : NULL;
+    }
+    if (!kbuf || !tmp) {
+        nch_clear_iov_tail(iovbuf, iovcnt, compat, esz, 0, (size_t)orig_res);
+        kvfree(iovbuf);
         kvfree(kbuf);
         kvfree(tmp);
-        return atomic ? 0 : orig_res;
+        return 0;
     }
 
     for (i = 0; i < iovcnt && off < total; i++) {
@@ -2758,18 +2827,20 @@ static notrace ssize_t filter_iov_content(struct file *file,
             n = total - off;
         if (copy_from_user((char *)kbuf + off,
                            (void __user *)(unsigned long)base, n)) {
+            nch_clear_iov_tail(iovbuf, iovcnt, compat, esz, 0, (size_t)orig_res);
             kvfree(iovbuf);
             kvfree(kbuf);
             kvfree(tmp);
-            return atomic ? 0 : orig_res;
+            return 0;
         }
         off += n;
     }
     if (off < total) {
+        nch_clear_iov_tail(iovbuf, iovcnt, compat, esz, 0, (size_t)orig_res);
         kvfree(iovbuf);
         kvfree(kbuf);
         kvfree(tmp);
-        return atomic ? 0 : orig_res;
+        return 0;
     }
     ((char *)kbuf)[total] = '\0';
 
@@ -2833,6 +2904,12 @@ static notrace ssize_t filter_iov_content(struct file *file,
             remain -= n;
         }
         if (ret > 0 && remain)
+            ret = -EFAULT;
+    }
+    {
+        size_t clear_from = ret > 0 ? (size_t)ret : 0;
+        if (nch_clear_iov_tail(iovbuf, iovcnt, compat, esz, clear_from,
+                               (size_t)orig_res) < 0 && ret >= 0)
             ret = -EFAULT;
     }
     kvfree(iovbuf);

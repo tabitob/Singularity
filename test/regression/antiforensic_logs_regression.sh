@@ -15,6 +15,7 @@ set -u
 MODE="${PROBE_MODE:-clean}"
 
 python3 - "$MODE" <<'PY'
+import ctypes
 import mmap
 import os
 import subprocess
@@ -286,6 +287,7 @@ large_content = (
     b"Dec 30 12:00:01 host kernel: " + MOD.encode() + b" large\n"
     + large_filler
     + b"Dec 30 12:00:02 host benign: after\n"
+    + b"Dec 30 12:00:03 host kernel: " + MOD.encode() + b" end\n"
 )
 write_mmap(large_path, large_content)
 large_buf = open(large_path, "rb").read()
@@ -307,17 +309,35 @@ else:
     check("clean large os.read exposes marker", MOD.encode() in big)
 
 if hasattr(os, "readv"):
-    rbuf = bytearray(100000)
+    rbuf = bytearray(b"Q" * 100000)
     fd = os.open(large_path, os.O_RDONLY)
     try:
         n = os.readv(fd, [rbuf])
     finally:
         os.close(fd)
-    rdata = bytes(rbuf[:n])
+    full = bytes(rbuf)
     if mode == "armed":
-        check("armed large readv hides marker", MOD.encode() not in rdata)
+        check("armed large readv hides marker",
+              n > 0 and MOD.encode() not in full and SING.encode() not in full)
     else:
-        check("clean large readv exposes marker", MOD.encode() in rdata)
+        check("clean large readv exposes marker", MOD.encode() in full)
+
+# Raw tail beyond the returned read length must also be cleared/scrubbed.
+libc = ctypes.CDLL(None, use_errno=True)
+libc.read.restype = ctypes.c_ssize_t
+cbuf = ctypes.create_string_buffer(100000)
+ctypes.memset(cbuf, ord("Q"), 100000)
+fd = os.open(large_path, os.O_RDONLY)
+try:
+    cn = libc.read(fd, cbuf, 100000)
+finally:
+    os.close(fd)
+call = cbuf.raw
+if mode == "armed":
+    check("armed large read clears raw tail",
+          cn > 0 and MOD.encode() not in call and SING.encode() not in call)
+else:
+    check("clean large read exposes markers", MOD.encode() in call)
 
 # Binary log caches (journald/SQLite wtmpdb) contain NULs: markers must be
 # scrubbed in place without changing the byte count or NUL layout.
