@@ -37,9 +37,14 @@ all 8 cells (red/armed/after). Fixes verified: c940c12 audit residual batch
 (BPF batch/next-key/delete keys C29, perf_event_open 4.17-5.15 C42,
 old-signature fsnotify C43, UDP/UDPLITE/RAW sockstat counters C51, kprobe
 pwrite64/current_tracer/numa_maps, cross-page write-sink 32 KiB C22);
-2c191a7 pre-existing hidden UDP socket seed (so sockstat UDP inuse matches
-filtered rows) and 6a814af 3.10 CentOS hlist_head UDP traversal fix
-(sk_for_each_rcu; avoids init oops).
+ 2c191a7 pre-existing hidden UDP socket seed (so sockstat UDP inuse matches
+ filtered rows) and 6a814af 3.10 CentOS hlist_head UDP traversal fix
+ (sk_for_each_rcu; avoids init oops). Final gates at 2f75fd1 (agentic
+ negative-errno oracle fix): ci 52661940467, lkrg 52661940396, full-suite
+ 52661940529, agentic-loop 52662051065 all green. Later fix: upstream 4.7
+ changed udp_hslot.head from hlist_nulls_head to hlist_head (NULL-terminated),
+ so seed uses sk_for_each_rcu for 3.10 RH_KABI hlist and >=4.7, and
+ sk_nulls_for_each_rcu only for 4.0-4.6 (upstream 3.x) hlist_nulls.
 Prior Proxmox verification (2026-12-28, no local QEMU): 6.12 test VM
 (6.12.121, ftrace tier) battery 179/0; 4.4 test VM (4.4.0-210, kprobe tier)
 battery 167/1 (C24 only: auditctl not installed on EOL Ubuntu image; raw
@@ -132,10 +137,11 @@ test, not deleting the gate.
   udp_table once to seed pre-existing hidden UDP/UDPLITE sockets (e.g.
   chronyd 127.0.0.1:323) so the inuse subtraction matches the rows filtered
   from /proc/net/udp. On CentOS 7 3.10 udp_hslot.head is the kABI hlist_head
-  variant (NULL-terminated): seed uses sk_for_each_rcu for 3.10 and >=5.0,
-  and sk_nulls_for_each_rcu for 4.x hlist_nulls tables (6a814af fixes the
-  init oops from treating NULL as a sock). C51 asserts strict UDP/UDP6
-  inuse == visible rows on every cell and phase.
+  variant (NULL-terminated): seed uses sk_for_each_rcu for 3.10 RH_KABI
+  hlist and for >=4.7 hlist_head tables, and sk_nulls_for_each_rcu for
+  4.0-4.6 (and upstream 3.x) hlist_nulls tables (6a814af fixes the init
+  oops from treating NULL as a sock; 4.7 changed upstream to hlist_head).
+  C51 asserts strict UDP/UDP6 inuse == visible rows on every cell and phase.
 - PID oracle ioprio_set: **closed (2026-12-26; 2dd7061, matrix 51889592298).**
   ioprio_set(IOPRIO_WHO_PROCESS, hidden_pid, ...) returned 0 for a same-uid
   hidden task (C42 red: hidden got=0 want=-3). Hooked __x64_sys_ioprio_set,

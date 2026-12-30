@@ -1,11 +1,12 @@
 {
   "version": 1,
   "evidence": {
-    "full_suite": "52108430618",
-    "full_suite_6_12_rerun": "52115736552",
-    "push_battery": "52104942880",
-    "lkrg": "52104942859",
-    "fast_gate": "52104942916"
+    "full_suite": "52648987811",
+    "lkrg": "52648987849",
+    "final_full_suite": "52661940529",
+    "final_lkrg": "52661940396",
+    "final_fast_gate": "52661940467",
+    "agentic_loop": "52662051065"
   },
   "axes": {
     "kernel": {"score": 9, "note": "hooks/ABI/ia32 parity/oracles; no open P0-P2"},

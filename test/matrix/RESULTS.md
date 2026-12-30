@@ -30,9 +30,14 @@ Key changes verified by this run:
   exported `udp_table` at init (e.g. chronyd on 127.0.0.1:323), so sockstat
   UDP inuse subtraction equals the rows filtered from `/proc/net/udp`.
 - `6a814af`: CentOS 7 3.10 `udp_hslot.head` is the kABI `hlist_head` variant
-  (NULL-terminated); use `sk_for_each_rcu` for 3.10 and >=5.0 and
-  `sk_nulls_for_each_rcu` for 4.x hlist_nulls tables. Fixes the 3.10
-  module-init oops from the first seed attempt.
+  (NULL-terminated); use `sk_for_each_rcu` for 3.10 RH_KABI hlist and for
+  >=4.7 hlist_head tables, and `sk_nulls_for_each_rcu` for 4.0-4.6 (and
+  upstream 3.x) hlist_nulls tables. Fixes the 3.10 module-init oops from the
+  first seed attempt. Upstream 4.7 changed `udp_hslot.head` from
+  `hlist_nulls_head` to `hlist_head` (verified in v4.7/v4.9/v4.19 headers).
+- Final gates at 2f75fd1 (agentic oracle negative-errno fix): ci 52661940467,
+  LKRG 52661940396 (8/8), full-suite 52661940529 (8/8), agentic-loop
+  52662051065 green.
 - C51 is strict on every cell and phase: UDP/UDP6 sockstat inuse equals the
   visible `/proc/net/udp{,6}` rows while armed (including the pre-arm
   system-socket fixture and post-arm hidden fixture).
