@@ -98,6 +98,27 @@ def get_at_rest_key():
         except FileNotFoundError:
             pass
 
+def loader_is_stale(path):
+    """Refuse to serve a loader older than config.mk or its sources."""
+    deps = [
+        os.path.join(SRC_REPO, "config.mk"),
+        os.path.join(SRC_REPO, "loader", "loader.c"),
+        os.path.join(SRC_REPO, "loader", "hmac_sha256.c"),
+        os.path.join(SRC_REPO, "loader", "chacha20.c"),
+    ]
+    try:
+        built = os.path.getmtime(path)
+    except OSError:
+        return True
+    for dep in deps:
+        try:
+            if os.path.getmtime(dep) > built:
+                return True
+        except OSError:
+            pass
+    return False
+
+
 def cache_dir(kver):
     # Path-traversal guard: only real kernel-version strings may name a
     # cache dir (compile_service.py enforces the same shape for /build).
@@ -360,6 +381,8 @@ class Handler(BaseHTTPRequestHandler):
             p = os.path.join(os.path.dirname(ROOT), "dist", "loader")
             if not os.path.exists(p):
                 return self._send(404, {"err": "loader not built"})
+            if loader_is_stale(p):
+                return self._send(500, {"err": "loader stale — rebuild with make loader"})
             with open(p, "rb") as f:
                 return self._send(200, f.read(), ctype="application/octet-stream")
         if path == "/drop.sh":
