@@ -3959,6 +3959,24 @@ if fdn >= 0:
     n_hv = ctypes.create_string_buffer(b'\x08' * 8, 8)
     bpf(UPDATE, struct.pack('<I4xQQQ', fdn, ctypes.addressof(n_hk), ctypes.addressof(n_hv), 0))
 
+# Composite 8-byte keys: hidden parent PID in the SECOND u32 (first word
+# is a visible control field). Pre-populate before hiding to exercise
+# batch and get-next-key filtering of a composite hidden key.
+cbattr = struct.pack('<IIIIIII16s', 1, 8, 8, 16, 0, 0, 0, b'c29compb')
+fd_cb, err_cb = bpf(MAP_CREATE, cbattr)
+if fd_cb >= 0:
+    cb_hk = ctypes.create_string_buffer(struct.pack('<II', 1, os.getpid()), 8)
+    cb_ck = ctypes.create_string_buffer(struct.pack('<II', 1, 1), 8)
+    cb_v = ctypes.create_string_buffer(b'\x0a' * 8, 8)
+    bpf(UPDATE, struct.pack('<I4xQQQ', fd_cb, ctypes.addressof(cb_hk), ctypes.addressof(cb_v), 0))
+    bpf(UPDATE, struct.pack('<I4xQQQ', fd_cb, ctypes.addressof(cb_ck), ctypes.addressof(cb_v), 0))
+cnattr = struct.pack('<IIIIIII16s', 1, 8, 8, 16, 0, 0, 0, b'c29compn')
+fd_cn, err_cn = bpf(MAP_CREATE, cnattr)
+if fd_cn >= 0:
+    cn_hk = ctypes.create_string_buffer(struct.pack('<II', 1, os.getpid()), 8)
+    cn_v = ctypes.create_string_buffer(b'\x0b' * 8, 8)
+    bpf(UPDATE, struct.pack('<I4xQQQ', fd_cn, ctypes.addressof(cn_hk), ctypes.addressof(cn_v), 0))
+
 # The PARENT hides itself (comm matches the hidden pattern list) BEFORE
 # forking: the bpf key under test is the parent pid. Renaming the child
 # instead recorded the child — the parent stayed visible and the lookup
@@ -4017,6 +4035,56 @@ if pid == 0:
         os.close(fd8)
     else:
         print("U64_MAPFAIL", err8)
+    # Composite key map: hidden PID is in word 1, not word 0.
+    cattr = struct.pack('<IIIIIII16s', 1, 8, 8, 16, 0, 0, 0, b'c29comp')
+    fdc, errc = bpf(MAP_CREATE, cattr)
+    if fdc >= 0:
+        ch = ctypes.create_string_buffer(struct.pack('<II', 1, parent), 8)
+        cc = ctypes.create_string_buffer(struct.pack('<II', 1, ctlkey), 8)
+        vc = ctypes.create_string_buffer(b'\x0c' * 8, 8)
+        lc = ctypes.create_string_buffer(8)
+        r, e = bpf(UPDATE, struct.pack('<I4xQQQ', fdc, ctypes.addressof(ch), ctypes.addressof(vc), 0))
+        r2, e2 = bpf(LOOKUP, struct.pack('<I4xQQ', fdc, ctypes.addressof(ch), ctypes.addressof(lc)))
+        print("COMP_HIDDEN_UPD", r, e)
+        print("COMP_HIDDEN_LKP", r2, e2)
+        r3, e3 = bpf(UPDATE, struct.pack('<I4xQQQ', fdc, ctypes.addressof(cc), ctypes.addressof(vc), 0))
+        r4, e4 = bpf(LOOKUP, struct.pack('<I4xQQ', fdc, ctypes.addressof(cc), ctypes.addressof(lc)))
+        print("COMP_CTL_UPD", r3, e3)
+        print("COMP_CTL_LKP", r4, e4)
+        os.close(fdc)
+    else:
+        print("COMP_MAPFAIL", errc)
+    if fd_cb >= 0:
+        cbkeys = ctypes.create_string_buffer(16)
+        cbvals = ctypes.create_string_buffer(16)
+        cboutb = ctypes.create_string_buffer(8)
+        cba = struct.pack('<QQQQIIQQ', 0, ctypes.addressof(cboutb),
+                          ctypes.addressof(cbkeys),
+                          ctypes.addressof(cbvals), 2, fd_cb, 0, 0)
+        cbr, cbe, cbout = bpf_buf(24, cba)
+        if cbe in (22, 38, 95) or cbr in (-22, -38, -95):
+            print("COMP_BATCH_NA", cbe)
+        else:
+            cbcnt = struct.unpack_from('<I', cbout, 32)[0] if len(cbout) >= 36 else 0
+            cbk = struct.unpack_from('<II', cbkeys, 0) if cbcnt else (0, 0)
+            ok_rc = (cbr == 0) or (cbr == -1 and cbe == 2)
+            if ok_rc and cbcnt == 1 and cbk == (1, 1):
+                print("COMP_BATCH_OK")
+            else:
+                print("COMP_BATCH_BAD", cbr, cbe, cbcnt, cbk)
+    else:
+        print("COMP_BATCH_NA", err_cb)
+    if fd_cn >= 0:
+        cnk = ctypes.create_string_buffer(8)
+        cna = struct.pack('<I4xQQQ', fd_cn, 0, ctypes.addressof(cnk), 0)
+        cnr, cne, _ = bpf_buf(4, cna)
+        cnval = struct.unpack_from('<II', cnk, 0) if cnr == 0 else (0, 0)
+        if cnr < 0 and cne == 2 and cnval == (0, 0):
+            print("COMP_NEXT_KEY_OK", cnr, cne)
+        else:
+            print("COMP_NEXT_KEY_BAD", cnr, cne, cnval)
+    else:
+        print("COMP_NEXT_KEY_BAD", err_cn)
     # ia32 bpf() entry point via sysprobe (int 0x80 nr 357).
     sp = os.environ.get("SYSPROBE", "")
     if sp and os.path.exists(sp):
@@ -4102,6 +4170,10 @@ if pid == 0:
         os.close(fdn)
     if fdb >= 0:
         os.close(fdb)
+    if fd_cb >= 0:
+        os.close(fd_cb)
+    if fd_cn >= 0:
+        os.close(fd_cn)
     sys.stdout.flush(); os._exit(0)
 os.waitpid(pid, 0)
 PYBPF
@@ -4111,20 +4183,22 @@ PYBPF
             ok "bpf map: MAP_CREATE unsupported on $(uname -r) — vacuous";;
         *"BATCH_LOOKUP_BAD"*|*"BATCH_UPDATE_BAD"*|*"NEXT_KEY_BAD"*)
             bad "bpf map: batch/next-key hidden pid key LEAKS ($_c29out)";;
+        *"COMP_HIDDEN_LKP 0 0"*|*"COMP_BATCH_BAD"*|*"COMP_NEXT_KEY_BAD"*)
+            bad "bpf map: composite hidden pid key LEAKS ($_c29out)";;
         *"HIDDEN_LKP 0 0"*)
             bad "bpf map: hidden pid key LEAKS (lookup succeeded) ($_c29out)";;
         *"U64_HIDDEN_LKP 0 0"*)
             bad "bpf map: hidden u64 pid key LEAKS ($_c29out)";;
         *"IA32_HIDDEN_UPD 0 LKP 0"*)
             bad "bpf map: hidden ia32 pid key LEAKS ($_c29out)";;
-        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"IA32_CTL_UPD 0 LKP 0"*"NEXT_KEY_OK"*"BATCH_LOOKUP_OK"*"BATCH_UPDATE_OK"*)
-            ok "bpf map: x64/u64/ia32 keys + batch + next-key filtered, controls round-trip";;
-        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"IA32_CTL_UPD 0 LKP 0"*"NEXT_KEY_OK"*"BATCH_NA"*)
-            ok "bpf map: x64/u64/ia32 keys + next-key filtered (batch n/a)";;
-        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"IA32_MISSING"*"NEXT_KEY_OK"*"BATCH_LOOKUP_OK"*"BATCH_UPDATE_OK"*)
-            ok "bpf map: x64/u64 keys + batch + next-key filtered (ia32 sysprobe missing)";;
-        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"IA32_MISSING"*"NEXT_KEY_OK"*"BATCH_NA"*)
-            ok "bpf map: x64/u64 keys + next-key filtered (ia32 sysprobe missing, batch n/a)";;
+        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"IA32_CTL_UPD 0 LKP 0"*"NEXT_KEY_OK"*"BATCH_LOOKUP_OK"*"BATCH_UPDATE_OK"*"COMP_CTL_LKP 0 0"*"COMP_BATCH_OK"*"COMP_NEXT_KEY_OK"*)
+            ok "bpf map: x64/u64/ia32/composite keys + batch + next-key filtered, controls round-trip";;
+        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"IA32_CTL_UPD 0 LKP 0"*"NEXT_KEY_OK"*"BATCH_NA"*"COMP_CTL_LKP 0 0"*"COMP_BATCH_NA"*"COMP_NEXT_KEY_OK"*)
+            ok "bpf map: x64/u64/ia32/composite keys + next-key filtered (batch n/a)";;
+        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"IA32_MISSING"*"NEXT_KEY_OK"*"BATCH_LOOKUP_OK"*"BATCH_UPDATE_OK"*"COMP_CTL_LKP 0 0"*"COMP_BATCH_OK"*"COMP_NEXT_KEY_OK"*)
+            ok "bpf map: x64/u64/composite keys + batch + next-key filtered (ia32 sysprobe missing)";;
+        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"IA32_MISSING"*"NEXT_KEY_OK"*"BATCH_NA"*"COMP_CTL_LKP 0 0"*"COMP_BATCH_NA"*"COMP_NEXT_KEY_OK"*)
+            ok "bpf map: x64/u64/composite keys + next-key filtered (ia32 sysprobe missing, batch n/a)";;
         *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"IA32_MISSING"*)
             bad "bpf map: batch/next-key subtest missing ($_c29out)";;
         *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"NEXT_KEY_OK"*"BATCH_NA"*)
