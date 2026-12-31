@@ -578,7 +578,9 @@ def main():
         "i < 16" not in bh
         and "NCH_BPF_SEQ_SCAN_MAX" in bh
         and "nch_bpf_seq_hidden_u32" in bh
-        and "nch_bpf_seq_hidden_ascii" in bh,
+        and "nch_bpf_seq_hidden_ascii" in bh
+        and "len < sizeof(u32)) goto passthrough" not in bh
+        and "data_len < sizeof(u32)) goto passthrough" not in bh,
     )
 
     # 26. Source obfuscator must rewrite MODULE_NAME, not a dead obj-m literal.
