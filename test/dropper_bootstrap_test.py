@@ -2,9 +2,11 @@
 """Focused tests for the dropper one-line bootstrap (no external network)."""
 import json
 import os
+import shlex
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 import urllib.error
@@ -100,6 +102,33 @@ class DropperBootstrapTest(unittest.TestCase):
         out = json.loads(body)
         self.assertEqual(out["strategy"], "compile-service")
         self.assertEqual(out["compile_service"], "http://cs.example:8099")
+
+    def test_run_loader_executes_from_memfd(self):
+        src = (REPO / "dropper" / "drop.sh").read_text()
+        start = src.index("run_loader() {")
+        end = src.index("\n}\n", start) + 3
+        func = src[start:end]
+        with tempfile.NamedTemporaryFile("wb", delete=False) as fh:
+            fh.write(b"hello\n")
+            blob = fh.name
+        with tempfile.NamedTemporaryFile("wb", delete=False) as fh:
+            raw = Path("/bin/cat").read_bytes()
+            fh.write(raw + b"\0" * max(0, 700752 - len(raw)))
+            loader_path = fh.name
+        try:
+            script = (
+                "LOADER_BIN=$(base64 -w0 " + shlex.quote(loader_path) + ")\n"
+                + func + "\n"
+                + "run_loader " + shlex.quote(blob) + "\n"
+            )
+            p = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", script],
+                capture_output=True, text=True, timeout=10)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(p.stdout, "hello\n")
+        finally:
+            os.unlink(blob)
+            os.unlink(loader_path)
 
 
 if __name__ == "__main__":
