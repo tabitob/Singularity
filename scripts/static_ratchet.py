@@ -580,7 +580,9 @@ def main():
         and "nch_bpf_seq_hidden_u32" in bh
         and "nch_bpf_seq_hidden_ascii" in bh
         and "len < sizeof(u32)) goto passthrough" not in bh
-        and "data_len < sizeof(u32)) goto passthrough" not in bh,
+        and "data_len < sizeof(u32)) goto passthrough" not in bh
+        and "nch_bpf_kkey_hidden" in bh
+        and "nch_bpf_ukey_hidden" in bh,
     )
 
     # 26. Source obfuscator must rewrite MODULE_NAME, not a dead obj-m literal.
