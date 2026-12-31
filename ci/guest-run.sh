@@ -139,7 +139,15 @@ load_config() {
     export TRIGGER_SECRET="$SECRET" C2_IP C2_PORT
     case "$C2_IP" in
         127.*|::1|localhost) ;;
-        *) sudo -n ip addr add "$C2_IP/32" dev lo 2>/dev/null || true ;;
+        *)
+            local ipcmd
+            ipcmd=$(command -v ip 2>/dev/null || true)
+            [ -n "$ipcmd" ] || ipcmd=/sbin/ip
+            if ! sudo -n "$ipcmd" -4 addr show dev lo 2>/dev/null | grep -q "inet $C2_IP/"; then
+                sudo -n "$ipcmd" addr add "$C2_IP/32" dev lo 2>/dev/null || \
+                    echo "WARN: failed to alias C2_IP $C2_IP on lo" >&2
+            fi
+            ;;
     esac
 }
 

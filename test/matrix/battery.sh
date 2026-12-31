@@ -983,7 +983,7 @@ if [ -n "$C2S" ]; then
     if tr -d '\r' < /tmp/result.txt | grep -qx '0'; then
         ok "SHELL_ROOT_OK (encrypted relay)"
     else
-        bad "relay: $(head -c 200 /tmp/result.txt 2>/dev/null | tr '\n' ' ')"
+        bad "relay: $(head -c 200 /tmp/result.txt 2>/dev/null | tr '\n' ' ') err=$(head -c 160 /tmp/c2.err 2>/dev/null | tr '\n' '|')"
     fi
 else
     bad "c2_session.py missing from bundle"
@@ -3716,7 +3716,7 @@ if n>0:
             [ -n "$_c26_oldlvl" ] && \
                 echo "$_c26_oldlvl" > /proc/sys/kernel/printk 2>/dev/null || true
         else
-            bad "sysrq: hidden loader did not connect (/tmp/c26_ready absent)"
+            bad "sysrq: hidden loader did not connect (/tmp/c26_ready absent) err=$(head -c 160 /tmp/sysrq_c2.err 2>/dev/null | tr '\n' '|')"
             _dump=""
         fi
         sudo -n kill "$C26SRV" 2>/dev/null || true; wait "$C26SRV" 2>/dev/null || true
