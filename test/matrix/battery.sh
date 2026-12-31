@@ -4191,13 +4191,13 @@ PYBPF
             bad "bpf map: hidden u64 pid key LEAKS ($_c29out)";;
         *"IA32_HIDDEN_UPD 0 LKP 0"*)
             bad "bpf map: hidden ia32 pid key LEAKS ($_c29out)";;
-        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"IA32_CTL_UPD 0 LKP 0"*"NEXT_KEY_OK"*"BATCH_LOOKUP_OK"*"BATCH_UPDATE_OK"*"COMP_CTL_LKP 0 0"*"COMP_BATCH_OK"*"COMP_NEXT_KEY_OK"*)
+        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"COMP_CTL_LKP 0 0"*"COMP_BATCH_OK"*"COMP_NEXT_KEY_OK"*"IA32_CTL_UPD 0 LKP 0"*"NEXT_KEY_OK"*"BATCH_LOOKUP_OK"*"BATCH_UPDATE_OK"*)
             ok "bpf map: x64/u64/ia32/composite keys + batch + next-key filtered, controls round-trip";;
-        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"IA32_CTL_UPD 0 LKP 0"*"NEXT_KEY_OK"*"BATCH_NA"*"COMP_CTL_LKP 0 0"*"COMP_BATCH_NA"*"COMP_NEXT_KEY_OK"*)
+        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"COMP_CTL_LKP 0 0"*"COMP_BATCH_NA"*"COMP_NEXT_KEY_OK"*"IA32_CTL_UPD 0 LKP 0"*"NEXT_KEY_OK"*"BATCH_NA"*)
             ok "bpf map: x64/u64/ia32/composite keys + next-key filtered (batch n/a)";;
-        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"IA32_MISSING"*"NEXT_KEY_OK"*"BATCH_LOOKUP_OK"*"BATCH_UPDATE_OK"*"COMP_CTL_LKP 0 0"*"COMP_BATCH_OK"*"COMP_NEXT_KEY_OK"*)
+        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"COMP_CTL_LKP 0 0"*"COMP_BATCH_OK"*"COMP_NEXT_KEY_OK"*"IA32_MISSING"*"NEXT_KEY_OK"*"BATCH_LOOKUP_OK"*"BATCH_UPDATE_OK"*)
             ok "bpf map: x64/u64/composite keys + batch + next-key filtered (ia32 sysprobe missing)";;
-        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"IA32_MISSING"*"NEXT_KEY_OK"*"BATCH_NA"*"COMP_CTL_LKP 0 0"*"COMP_BATCH_NA"*"COMP_NEXT_KEY_OK"*)
+        *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"COMP_CTL_LKP 0 0"*"COMP_BATCH_NA"*"COMP_NEXT_KEY_OK"*"IA32_MISSING"*"NEXT_KEY_OK"*"BATCH_NA"*)
             ok "bpf map: x64/u64/composite keys + next-key filtered (ia32 sysprobe missing, batch n/a)";;
         *"CTL_LKP 0 0"*"U64_CTL_LKP 0 0"*"IA32_MISSING"*)
             bad "bpf map: batch/next-key subtest missing ($_c29out)";;
