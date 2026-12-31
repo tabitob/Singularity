@@ -1155,7 +1155,10 @@ time.sleep(1)
 # absolute, dirfd-relative, cwd-relative, dotdot and symlink-alias paths;
 # the visible control must stay accessible through the same paths.
 def _proc_open_stat(target, dir_fd=None, path=None):
-    p = path if path is not None else "%d/stat" % target
+    if path is None:
+        p = ("%d/stat" % target) if dir_fd is not None else ("/proc/%d/stat" % target)
+    else:
+        p = path
     try:
         if dir_fd is None:
             fd = os.open(p, os.O_RDONLY)
@@ -1169,7 +1172,10 @@ def _proc_open_stat(target, dir_fd=None, path=None):
     except OSError:
         return False
 def _proc_stat(target, dir_fd=None, path=None):
-    p = path if path is not None else "%d/stat" % target
+    if path is None:
+        p = ("%d/stat" % target) if dir_fd is not None else ("/proc/%d/stat" % target)
+    else:
+        p = path
     try:
         if dir_fd is None:
             os.stat(p)
@@ -1188,7 +1194,9 @@ try:
                _proc_open_stat(ctl, dir_fd=_procfd) and
                _proc_stat(ctl, dir_fd=_procfd))
     os.chdir("/proc")
-    _cwd_ok = (not _proc_open_stat(pid) and not _proc_stat(pid))
+    _cwd_path = "%d/stat" % pid
+    _cwd_ok = (not _proc_open_stat(pid, path=_cwd_path) and
+               not _proc_stat(pid, path=_cwd_path))
     os.fchdir(_oldcwd)
     _dotdot_path = "/proc/1/../%d/stat" % pid
     _dotdot_ok = (not _proc_open_stat(pid, path=_dotdot_path) and
