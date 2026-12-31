@@ -99,18 +99,17 @@ if [ -f "$SCRIPT_DIR/config.mk" ]; then
 fi
 C2_PORT=${C2_PORT:-8443}
 C2_IP_CFG=$(awk '$1=="C2_IP"{print $3}' "$SCRIPT_DIR/config.mk" 2>/dev/null | head -1)
+C2_IP="${C2_IP:-${C2_IP_CFG:-127.0.0.1}}"
 export TRIGGER_SECRET ICMP_MAGIC_SEQ
 
-if [ -n "$C2_IP_CFG" ] && [ "$C2_IP_CFG" != "127.0.0.1" ] && [ "$C2_IP_CFG" != "localhost" ]; then
-    bad "C2_IP=$C2_IP_CFG is remote — relay check not exercised (rebuild with C2_IP=127.0.0.1)"
-elif [ ! -f "$C2SRV" ]; then
+if [ ! -f "$C2SRV" ]; then
     bad "server/c2_session.py missing — cannot speak the encrypted relay"
 else
     nohup env TRIGGER_SECRET="$TRIGGER_SECRET" python3 -u "$C2SRV" --listen "$C2_PORT" \
         --auto-cmd 'id -u' > /tmp/e2e_result.txt 2>/tmp/e2e_c2.err &
     LPID=$!
     sleep 1
-    python3 "$SCRIPT_DIR/scripts/trigger.py" 127.0.0.1 >/dev/null 2>&1
+    python3 "$SCRIPT_DIR/scripts/trigger.py" "$C2_IP" >/dev/null 2>&1
     sleep 30
     kill $LPID 2>/dev/null
     if tr -d '\r' < /tmp/e2e_result.txt | grep -qx '0'; then
