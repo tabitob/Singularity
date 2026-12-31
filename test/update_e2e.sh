@@ -63,7 +63,7 @@ echo "systemd_mode=$SYSTEMD_MODE"
 
 pre_snap=$(snap_initrds)
 if command -v update-initramfs >/dev/null 2>&1; then
-    update-initramfs -u >/tmp/upd_tool.log 2>&1
+    update-initramfs -u -k "$K" >/tmp/upd_tool.log 2>&1
 elif command -v kernel-install >/dev/null 2>&1 && [ -d /etc/kernel/install.d ]; then
     KIMG="/boot/vmlinuz-$K"
     [ -f "$KIMG" ] || KIMG="/usr/lib/modules/$K/vmlinuz"
