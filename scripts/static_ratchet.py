@@ -59,6 +59,7 @@ REQUIRED_CHECKS = (
     "battery C19 BLS initrd rescan",
     "uninstall BLS initrd residue scan",
     "trigger config parser",
+    "bpf seq filter scans bounded full buffer",
     "obfuscator rewrites MODULE_NAME",
     "module test anchor coverage",
     "lkrg CI suite wired",
@@ -567,6 +568,17 @@ def main():
         "ICMP_MAGIC_PAYLOAD" in trig
         and r"(?:\?=|:=|=)" in trig
         and r"\s*(\S+)" in trig,
+    )
+
+    # 25b. BPF seq_write/seq_printf hidden-PID filtering must cover the full
+    #      bounded buffer and ASCII decimal form, not only the first 16 words.
+    bh = text("modules/bpf_hook.c")
+    check(
+        "bpf seq filter scans bounded full buffer",
+        "i < 16" not in bh
+        and "NCH_BPF_SEQ_SCAN_MAX" in bh
+        and "nch_bpf_seq_hidden_u32" in bh
+        and "nch_bpf_seq_hidden_ascii" in bh,
     )
 
     # 26. Source obfuscator must rewrite MODULE_NAME, not a dead obj-m literal.
