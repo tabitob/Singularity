@@ -499,9 +499,11 @@ notrace bool should_hide_path_kern_atomic(const char *kpath)
 notrace bool nch_dentry_hidden_proc_pid(const struct dentry *dentry)
 {
     const struct dentry *cur = dentry;
+    const struct dentry *top_child = NULL;
+    const char *name;
     struct super_block *sb;
-    int pid = 0, depth = 0;
-    bool found = false;
+    char buf[16];
+    int pid = 0, j = 0, depth = 0;
 
     if (!dentry)
         return false;
@@ -510,29 +512,33 @@ notrace bool nch_dentry_hidden_proc_pid(const struct dentry *dentry)
         strcmp(sb->s_type->name, "proc") != 0)
         return false;
 
-    while (cur && depth++ < 32) {
-        const char *name = cur->d_name.name;
-        if (name && name[0] >= '0' && name[0] <= '9') {
-            char buf[16];
-            int j = 0, p;
+    /* Only a numeric dentry directly under the procfs root is a PID
+     * directory. Numeric components deeper in procfs (e.g. /proc/irq/3
+     * or /proc/sys/net/.../0) must never be mistaken for a hidden PID. */
+    while (cur && depth++ < 64) {
+        const struct dentry *parent = cur->d_parent;
 
-            while (j < (int)sizeof(buf) - 1 &&
-                   name[j] >= '0' && name[j] <= '9') {
-                buf[j] = name[j];
-                j++;
-            }
-            buf[j] = '\0';
-            if (j > 0 && name[j] == '\0' &&
-                kstrtoint(buf, 10, &p) == 0) {
-                pid = p;
-                found = true;
-            }
-        }
-        if (cur->d_parent == cur)
+        if (!parent || parent == cur)
             break;
-        cur = cur->d_parent;
+        if (parent->d_parent == parent) {
+            top_child = cur;
+            break;
+        }
+        cur = parent;
     }
-    if (!found)
+    if (!top_child)
+        return false;
+    name = top_child->d_name.name;
+    if (!name || name[0] < '0' || name[0] > '9')
+        return false;
+    while (j < (int)sizeof(buf) - 1 &&
+           name[j] >= '0' && name[j] <= '9') {
+        buf[j] = name[j];
+        j++;
+    }
+    buf[j] = '\0';
+    if (j == 0 || name[j] != '\0' ||
+        kstrtoint(buf, 10, &pid) != 0)
         return false;
     if (pid == (int)task_tgid_vnr(current))
         return false;
