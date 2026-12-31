@@ -26,9 +26,9 @@ Env:
   CS_PORT     listen port (default 8099)
   CS_BIND     bind address (default 0.0.0.0)
   CS_CI_REQUIRED  fail-closed CI gate (default 1; 0 = local-only build)
-   GH_REPO / GH_TOKEN / GH_WORKFLOW / GH_REF / CS_CI_SUITE / CS_CI_TIMEOUT
-   CS_CI_TOKEN shared token used by the GitHub workflow for bundle/callback
-   CS_PUBLIC_URL compile-service base URL passed to workflow (fallback vars.CS_URL)
+  GH_REPO / GH_TOKEN / GH_WORKFLOW / GH_REF / CS_CI_SUITE / CS_CI_TIMEOUT
+  CS_CI_TOKEN shared token used by the GitHub workflow for bundle/callback
+  CS_PUBLIC_URL compile-service base URL passed to workflow (fallback vars.CS_URL)
 """
 import hashlib
 import hmac
@@ -67,6 +67,11 @@ KERNEL_BUNDLE_ROOT = os.path.join(WORK, "kernel_bundles")
 # GitHub Actions full-suite gate reports every check as passed.  Local/dev
 # builds can set CS_CI_REQUIRED=0 (the response then has no test result).
 CS_PUBLIC_URL = os.environ.get("CS_PUBLIC_URL", "").rstrip("/")
+if CS_PUBLIC_URL:
+    _pub = urllib.parse.urlsplit(CS_PUBLIC_URL)
+    if (_pub.scheme not in ("http", "https") or not _pub.netloc
+            or _pub.query or _pub.fragment):
+        raise SystemExit("CS_PUBLIC_URL must be http(s)://host[:port][/path]")
 GH_REPO = re.sub(r"^https?://github\.com/", "", os.environ.get("GH_REPO", "")).strip("/")
 GH_TOKEN = os.environ.get("GH_TOKEN", os.environ.get("GITHUB_TOKEN", ""))
 GH_WORKFLOW = os.environ.get("GH_WORKFLOW", "kernel-gate.yml")

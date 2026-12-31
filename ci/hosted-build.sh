@@ -16,6 +16,9 @@ mapfile -t py_files < <(find scripts persist server ci obfuscator dropper deploy
     -path 'server/cs_work' -prune -o -name '*.py' -type f -print | sort)
 for f in "${shell_files[@]}"; do bash -n "$f"; done
 python3 -m py_compile "${py_files[@]}"
+python3 server/compile_gate_test.py -q
+python3 test/ci_report_test.py -q
+python3 test/dropper_bootstrap_test.py -q
 make audit KDIR="$kdir"
 bash test/polymorphism_test.sh
 python3 ci/agentic/harness.py --mode dry-run --artifacts /tmp/agentic-dryrun >/dev/null
