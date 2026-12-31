@@ -139,6 +139,17 @@ finally:
 
 # ---- Part 2: hidden-port UDP fdinfo, cross-process ----
 def nonloopback_ip():
+    hidden = os.environ.get("C2_IP", "")
+    if not hidden:
+        try:
+            cfg = os.path.join(os.environ.get("NCH_DIR", ""), "config.mk")
+            for line in open(cfg, errors="replace"):
+                parts = line.split()
+                if len(parts) >= 3 and parts[0] == "C2_IP":
+                    hidden = parts[2]
+                    break
+        except OSError:
+            pass
     try:
         out = subprocess.check_output(
             ["ip", "-4", "-o", "addr", "show", "scope", "global"],
@@ -147,7 +158,11 @@ def nonloopback_ip():
         for line in out.splitlines():
             parts = line.split()
             if len(parts) >= 4 and "/" in parts[3]:
+                if parts[1] == "lo":
+                    continue
                 addr = parts[3].split("/")[0]
+                if addr == hidden:
+                    continue
                 if not addr.startswith("127.") and addr != "0.0.0.0":
                     return addr
     except Exception:
@@ -157,11 +172,15 @@ def nonloopback_ip():
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             for _idx, name in socket.if_nameindex():
+                if name == "lo":
+                    continue
                 try:
                     req = struct.pack("256s", name.encode()[:15])
                     res = fcntl.ioctl(s.fileno(), 0x8915, req)  # SIOCGIFADDR
                     addr = socket.inet_ntoa(res[20:24])
                 except OSError:
+                    continue
+                if addr == hidden:
                     continue
                 if not addr.startswith("127.") and addr != "0.0.0.0":
                     return addr
