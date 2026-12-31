@@ -36,6 +36,11 @@ name: kernel-gate
         description: "Git ref to test; empty uses the dispatched ref"
         type: string
         default: ""
+      cs_url:
+        description: "Compile-service public base URL (falls back to vars.CS_URL)"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -64,14 +69,19 @@ jobs:
 
       - name: Fetch exact candidate and descriptor
         env:
-          CS_URL: ${{ vars.CS_URL }}
+          CS_URL: ${{ inputs.cs_url || vars.CS_URL }}
           CS_CI_TOKEN: ${{ secrets.CS_CI_TOKEN }}
           KERNEL: ${{ inputs.kernel }}
           JOB_ID: ${{ inputs.job_id }}
           MODULE_SHA: ${{ inputs.module_sha256 }}
         run: |
           set -euo pipefail
-          [ -n "${CS_URL:-}" ] || { echo "CS_URL repo variable is not set" >&2; exit 1; }
+          [ -n "${CS_URL:-}" ] || { echo "CS_URL is not set (inputs.cs_url / vars.CS_URL)" >&2; exit 1; }
+          case "$CS_URL" in
+            http://*|https://*) ;;
+            *) echo "CS_URL must start with http:// or https://" >&2; exit 1 ;;
+          esac
+          CS_URL="${CS_URL%/}"
           [ -n "${CS_CI_TOKEN:-}" ] || { echo "CS_CI_TOKEN secret is not set" >&2; exit 1; }
           mkdir -p /tmp/kg
           curl -fsS "$CS_URL/kernels/$KERNEL" -H "X-CS-Token: $CS_CI_TOKEN" -o /tmp/kg/descriptor.json
@@ -87,13 +97,14 @@ jobs:
 
       - name: Provision cell and run full suite
         env:
-          CS_URL: ${{ vars.CS_URL }}
+          CS_URL: ${{ inputs.cs_url || vars.CS_URL }}
           CS_CI_TOKEN: ${{ secrets.CS_CI_TOKEN }}
           KERNEL: ${{ inputs.kernel }}
           JOB_ID: ${{ inputs.job_id }}
           SUITE: ${{ inputs.suite || 'all' }}
         run: |
           set -euo pipefail
+          CS_URL="${CS_URL%/}"
           export LABROOT=/var/lib/vm-lab
           sudo mkdir -p "$LABROOT"
           sudo chown -R "$(id -u):$(id -g)" "$LABROOT"
@@ -135,11 +146,17 @@ jobs:
       - name: Post result to compile service
         if: always()
         env:
-          CS_URL: ${{ vars.CS_URL }}
+          CS_URL: ${{ inputs.cs_url || vars.CS_URL }}
           CS_CI_TOKEN: ${{ secrets.CS_CI_TOKEN }}
           JOB_ID: ${{ inputs.job_id }}
         run: |
           set -euo pipefail
+          [ -n "${CS_URL:-}" ] || { echo "CS_URL is not set (inputs.cs_url / vars.CS_URL)" >&2; exit 1; }
+          case "$CS_URL" in
+            http://*|https://*) ;;
+            *) echo "CS_URL must start with http:// or https://" >&2; exit 1 ;;
+          esac
+          CS_URL="${CS_URL%/}"
           [ -s result.json ] || exit 1
           curl -fsS -X POST "$CS_URL/ci/callback/$JOB_ID" \
             -H "X-CS-Token: $CS_CI_TOKEN" \

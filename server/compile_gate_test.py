@@ -283,6 +283,23 @@ class CompileGateTest(unittest.TestCase):
         self.assertEqual(meta["kernel"], j.kver)
         self.assertNotIn("TRIGGER_SECRET", json.dumps(meta))
 
+    def test_dispatch_ci_passes_public_url(self):
+        j = self.job()
+        seen = {}
+        orig = (cs._github_request, cs.CS_PUBLIC_URL)
+        cs._github_request = lambda method, path, payload=None: (
+            seen.update(method=method, path=path, payload=payload) or (204, {}))
+        cs.CS_PUBLIC_URL = "https://cs.example:8099"
+        try:
+            cs.dispatch_ci(j)
+        finally:
+            cs._github_request, cs.CS_PUBLIC_URL = orig
+        self.assertEqual(seen["method"], "POST")
+        self.assertIn("/actions/workflows/", seen["path"])
+        self.assertEqual(seen["payload"]["inputs"]["cs_url"],
+                         "https://cs.example:8099")
+        self.assertEqual(seen["payload"]["inputs"]["kernel"], j.kver)
+
 
 if __name__ == "__main__":
     unittest.main()

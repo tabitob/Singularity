@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Focused tests for the dropper one-line bootstrap (no external network)."""
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+class DropperBootstrapTest(unittest.TestCase):
+    def setUp(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        self.token = "testtoken"
+        env = os.environ.copy()
+        env.update({
+            "TOKEN": self.token,
+            "CS_URL": "http://cs.example:8099",
+            "CS_TOKEN": "cs-token",
+            "PUBLIC_URL": "https://drop.example:8443",
+            "PORT": str(self.port),
+            "BIND": "127.0.0.1",
+        })
+        self.proc = subprocess.Popen(
+            [sys.executable, str(REPO / "server" / "dropper_server.py")],
+            cwd=str(REPO), env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        self.base = f"http://127.0.0.1:{self.port}"
+        self.addCleanup(self._stop)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if self.proc.poll() is not None:
+                self.fail(f"dropper_server exited early: {self.proc.stdout.read()}")
+            try:
+                st, _ = self._request("GET", "/drop.sh")
+                if st == 403:
+                    return
+            except (urllib.error.URLError, TimeoutError):
+                time.sleep(0.05)
+        self.fail("dropper_server did not become ready")
+
+    def _stop(self):
+        if self.proc.poll() is None:
+            self.proc.terminate()
+        try:
+            self.proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.communicate(timeout=5)
+
+    def _request(self, method, path, headers=None, data=None):
+        req = urllib.request.Request(
+            self.base + path, data=data, headers=headers or {}, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=3) as r:
+                return r.status, r.read().decode()
+        except urllib.error.HTTPError as e:
+            body = e.read().decode()
+            e.close()
+            return e.code, body
+
+    def test_bootstrap_injects_config_and_keeps_auth(self):
+        st, _ = self._request("GET", "/drop.sh")
+        self.assertEqual(st, 403)
+        st, _ = self._request("GET", "/drop.sh/wrong")
+        self.assertEqual(st, 403)
+
+        st, body = self._request("GET", f"/drop.sh/{self.token}")
+        self.assertEqual(st, 200)
+        lines = body.splitlines()
+        self.assertEqual(lines[0], "#!/bin/bash")
+        head = lines[:6]
+        self.assertIn("C2=https://drop.example:8443", head)
+        self.assertIn(f"TOKEN={self.token}", head)
+        self.assertIn("CS_TOKEN=cs-token", head)
+        self.assertIn("CS_URL=http://cs.example:8099", head)
+        subprocess.run(["bash", "-n"], input=body, text=True, check=True, timeout=5)
+
+        st, plain = self._request("GET", "/drop.sh", {"X-Token": self.token})
+        self.assertEqual(st, 200)
+        self.assertNotIn(f"TOKEN={self.token}", plain)
+
+        hello = b'{"kernel":"6.8.0-test"}'
+        st, _ = self._request("POST", "/hello",
+                              {"Content-Type": "application/json"}, hello)
+        self.assertEqual(st, 403)
+        st, body = self._request(
+            "POST", "/hello",
+            {"Content-Type": "application/json", "X-Token": self.token}, hello)
+        self.assertEqual(st, 200)
+        out = json.loads(body)
+        self.assertEqual(out["strategy"], "compile-service")
+        self.assertEqual(out["compile_service"], "http://cs.example:8099")
+
+
+if __name__ == "__main__":
+    unittest.main()

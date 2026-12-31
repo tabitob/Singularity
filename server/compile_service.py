@@ -26,8 +26,9 @@ Env:
   CS_PORT     listen port (default 8099)
   CS_BIND     bind address (default 0.0.0.0)
   CS_CI_REQUIRED  fail-closed CI gate (default 1; 0 = local-only build)
-  GH_REPO / GH_TOKEN / GH_WORKFLOW / GH_REF / CS_CI_SUITE / CS_CI_TIMEOUT
-  CS_CI_TOKEN shared token used by the GitHub workflow for bundle/callback
+   GH_REPO / GH_TOKEN / GH_WORKFLOW / GH_REF / CS_CI_SUITE / CS_CI_TIMEOUT
+   CS_CI_TOKEN shared token used by the GitHub workflow for bundle/callback
+   CS_PUBLIC_URL compile-service base URL passed to workflow (fallback vars.CS_URL)
 """
 import hashlib
 import hmac
@@ -391,6 +392,8 @@ def dispatch_ci(job):
         "module_sha256": job.sha or "",
         "suite": CI_SUITE,
     }
+    if CS_PUBLIC_URL:
+        inputs["cs_url"] = CS_PUBLIC_URL
     wf = urllib.parse.quote(GH_WORKFLOW, safe="")
     _github_request("POST", f"/actions/workflows/{wf}/dispatches",
                     {"ref": GH_REF, "inputs": inputs})

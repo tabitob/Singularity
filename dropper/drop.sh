@@ -22,7 +22,7 @@
 
  req() { # req METHOD PATH [DATA] [CT]
      local m=$1 p=$2 d=${3:-} ct=${4:-application/json}
-     local args=(-s -k -X "$m" "$C2$p" -H "Content-Type: $ct" --max-time 30)
+     local args=(-fsS -k -X "$m" "$C2$p" -H "Content-Type: $ct" --max-time 30)
      [ -n "$TOKEN" ] && args+=(-H "X-Token: $TOKEN")
      if [ "$d" = "-" ]; then
          args+=(--data-binary @-)

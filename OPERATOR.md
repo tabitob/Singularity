@@ -123,6 +123,8 @@ GH_TOKEN=<fine-grained token: actions:write/read, contents:read>
 GH_WORKFLOW=kernel-gate.yml
 CS_CI_SUITE=all
 CS_CI_TIMEOUT=7200
+# optional: public base URL passed as workflow_dispatch input (fallback vars.CS_URL)
+CS_PUBLIC_URL=https://compile-service.example:8099
 # local-only builds without the gate (not production):
 # CS_CI_REQUIRED=0
 ```
@@ -159,7 +161,10 @@ curl -sk https://<dropper>:8443/drop.sh/<token-client> | sudo bash
 The server validates the URL token, injects `C2`, `TOKEN`, `CS_TOKEN`, and
 `CS_URL` into the script, then the client runs `/hello` → compile service →
 GitHub Actions gate → fileless memory load. The URL token is a secret; use
-HTTPS and rotate it if leaked.
+HTTPS and rotate it if leaked. The injected assignments deliberately override
+any client environment for `C2`/`TOKEN`/`CS_TOKEN`/`CS_URL` so a client env
+cannot redirect the bootstrap token to another host; the one-liner needs no
+client env.
 
 ## Deploy (kernel-level persistence)
 
