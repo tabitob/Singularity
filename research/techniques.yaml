@@ -311,6 +311,58 @@ techniques:
   references:
   - modules/boot_camouflage.c bc_stat_hit
   probe_id: research_boot_camo_stat_fd_bypass
+- id: sock_diag_fd_inode_consistency
+  name: Hidden socket fd leaks through sock_diag/pidfd_getfd and /proc/pid/fdinfo
+  surface: process_visibility
+  description: 'audit.c registers hidden socket inodes by walking hidden/child task
+    fd tables at hide time and throttles rescans to HZ/10. A hidden-lineage process
+    that opens a socket AFTER the last scan may get a row filtered from /proc/net
+    (via port/pid) while its inode is still absent from hidden_socket_inodes. A visible
+    helper receiving the fd via fork or pidfd_getfd then sees socket:[inode] in /proc/<visible>/fd/N
+    and can correlate it with /proc/net/sockstat and a NETLINK_SOCK_DIAG dump. Deterministic
+    invariant: an inode visible in /proc/<visible>/fd/N must not simultaneously be
+    suppressed from /proc/net/unix|tcp with no visible owner, and sock_diag must return
+    the same owner set as procfs.'
+  priority: high
+  references:
+  - proc(5) /proc/pid/fdinfo
+  - NETLINK_SOCK_DIAG / sock_diag(7)
+  probe_id: research_process_visibility_sock_diag_fd_inode
+- id: bpf_iter_seq_hidden_pid_formats
+  name: BPF iter/seq_printf hidden-PID suppression beyond first 16 words
+  surface: bpf.ringbuf_perf
+  description: 'hook_bpf_seq_write and hook_bpf_seq_printf scan only the first 16
+    u32 words of the seq buffer/data for hidden PIDs and return 0 (drop). A BPF iterator
+    program writing pid after byte offset 64, or writing a pid as ASCII text, bypasses
+    suppression. Deterministic: a BPF_ITER task iterator or raw bpf_seq_write with
+    the hidden PID placed past word 16 must still emit; if the value is present in
+    the seq output while the pid is hidden in /proc, the filter is positional and
+    leaks. Also probe perf_trace_run_bpf_submit with a mon_event whose net.dport is
+    the hidden port placed beyond the initial structure validation. Requires CAP_BPF/CAP_SYS_ADMIN;
+    return 3 when absent.'
+  priority: medium
+  references:
+  - modules/bpf_hook.c hook_bpf_seq_write
+  - Documentation/bpf/bpf_iterators.rst
+  probe_id: research_bpf_ringbuf_perf_seq_offset_pid
+- id: boot_camo_stat_ino_reuse_spoof
+  name: Initrd camo stat spoof keyed on ino/dev can be defeated or misdirected
+  surface: fs_metadata
+  description: 'boot_camouflage.c applies bc_stat_fix when (ino, dev) equals the stored
+    baseline tuple and bc_orig_size != 0. The tuple is not namespaced by mount or
+    path. A non-initrd file that happens to reuse the tuple after inode recycling,
+    or an overlay/bind of the initrd at a visible path, can receive a spoofed size/ctime
+    while the real initrd is read through a path the hook does not canonicalize (e.g.
+    name_to_handle_at + open_by_handle_at, or a bind mount under /tmp with a non-matching
+    name). Deterministic invariant: the stat tuple (size, blocks, ctime) reported
+    by stat/statx for the hidden initrd path must be consistent across /proc/self/fd/N
+    alias, name_to_handle_at handle, and the direct path; any discrepancy is a camo
+    leak.'
+  priority: medium
+  references:
+  - modules/boot_camouflage.c bc_stat_hit/bc_statx_hit
+  - name_to_handle_at(2)
+  probe_id: research_fs_metadata_boot_camo_stat_alias
 backlog:
 - id: open_by_handle_at_bypass
   priority: high
@@ -378,3 +430,14 @@ backlog:
   note: Stat the initrd via /proc/self/fd/N and name_to_handle_at/open_by_handle_at;
     compare st_size/st_ctime against .cache_hash baseline to test bc_stat_hit ino/dev
     matching bypass.
+- id: pidfd_getfd_hidden_socket_path
+  priority: high
+  note: 'Extend the sock_diag probe to pass a hidden-lineage socket via pidfd_getfd
+    to a visible helper and compare these two sources: (a) /proc/helper/fdinfo and
+    (b) NETLINK_SOCK_DIAG dumps. The current probe only compares procfs and fd symlinks,
+    and it uses fork inheritance rather than pidfd_getfd.'
+- id: sock_diag_inode_orphan_hunt
+  priority: medium
+  note: Enumerate NETLINK_SOCK_DIAG and verify no socket inode is present in the diag
+    dump that is absent from all /proc/net tables with no visible owner process; orphan
+    inodes from a throttled hidden-inode scan are the primary leak candidate.

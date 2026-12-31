@@ -135,3 +135,13 @@ canonical ids. Status is one of:
   `name_to_handle_at` stat spoof bypass remain backlog (`boot_camo_stat_fd_bypass`).
 - Compat/ia32 libc probes remain untestable without a 32-bit static binary;
   raw int-0x80 sysprobe coverage is tracked by the canonical map above.
+
+
+## Research notes — 2026-12-31T01:33:52Z
+
+## Newly identified surfaces (research round)
+
+- **socket inode fd inheritance (process_visibility).** audit.c registers hidden socket inodes from task fd tables at hide time and rescans only on HZ/10 throttle or PID-table generation change. A socket opened after the last scan, or passed to a visible helper via fork/pidfd_getfd, can leave `socket:[inode]` visible in `/proc/<visible>/fd/N` and `/proc/<visible>/fdinfo/N` while the `/proc/net/*` row is suppressed. The inode is a stable identifier. Correlate fd symlink inode with /proc/net and NETLINK_SOCK_DIAG ownership; a split (fd visible, proc row hidden, no visible owner) is a leak.
+- **BPF seq_printf/seq_write positional filter (bpf).** hook_bpf_seq_write and hook_bpf_seq_printf scan only the first 16 u32 words for hidden PIDs and return 0. A BPF iterator / seq_printf program emitting a pid after offset 64, or as ASCII text, bypasses the filter. Probe via a minimal BPF_ITER program or by checking output of a synthetic iterator when CAP_BPF is present.
+- **Initrd camo stat spoof is inode-keyed (fs_metadata).** boot_camouflage.c applies bc_stat_fix on `(ino,dev)` equality with no mount/path namespacing. Bind mounts, `name_to_handle_at`+`open_by_handle_at`, or inode reuse can make the tuple match a non-initrd file or can be bypassed by a path the aliasing hook does not canonicalize. Assert stat/statx/fstat consistency across path, fd alias, and handle.
+- **Residual:** ia32 int-0x80 compat stat/openat2 still needs a static 32-bit binary; report exits 3 with `capability=absent` until one exists.
