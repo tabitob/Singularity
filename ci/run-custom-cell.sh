@@ -26,15 +26,15 @@ export LABROOT
 die() { echo "ERROR: $*" >&2; exit 1; }
 [ -f "$DESC" ] || die "descriptor missing: $DESC"
 
-# Descriptor fields (tab-separated; python keeps the shell parsing trivial).
-IFS=$'\t' read -r KIND BASE_IMAGE DISTRO KERNEL_PKG HEADERS_PKG ARCH BUNDLE_SHA PACKAGE_VERSION HEADERS_COMMON_PKG MODULES_PKG < <(
+# Descriptor fields (unit-separated; python keeps the shell parsing trivial).
+IFS=$'\x1f' read -r KIND BASE_IMAGE DISTRO KERNEL_PKG HEADERS_PKG ARCH BUNDLE_SHA PACKAGE_VERSION HEADERS_COMMON_PKG MODULES_PKG < <(
 python3 - "$DESC" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 def s(k):
     v = d.get(k, "")
-    return str(v).replace("\t", " ").replace("\n", " ")
-print("\t".join(s(k) for k in (
+    return str(v).replace("\x1f", " ").replace("\n", " ")
+print("\x1f".join(s(k) for k in (
     "kind", "base_image", "distro", "kernel_pkg", "headers_pkg", "arch",
     "bundle_sha256", "package_version", "headers_common_pkg", "modules_pkg")))
 PY
