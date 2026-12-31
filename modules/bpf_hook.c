@@ -857,7 +857,7 @@ static notrace bool nch_bpf_seq_hidden_u32(const void *data, u32 len)
 {
     const u32 *pd = (const u32 *)data;
     int snap[MAX_HIDDEN_PIDS];
-    int cbuf[64];
+    int cbuf[32];
     u32 words, j;
     int n, i, start;
 
@@ -875,7 +875,7 @@ static notrace bool nch_bpf_seq_hidden_u32(const void *data, u32 len)
         if (p <= 1 || p >= PID_MAX_VALUE)
             continue;
         for (j = 0; j < words; j++)
-            if (pd[j] == p)
+            if (pd[j] == p && should_hide_pid_by_int((int)p))
                 return true;
     }
     start = 0;
@@ -886,12 +886,19 @@ static notrace bool nch_bpf_seq_hidden_u32(const void *data, u32 len)
             if (p <= 1 || p >= PID_MAX_VALUE)
                 continue;
             for (j = 0; j < words; j++)
-                if (pd[j] == p)
+                if (pd[j] == p && should_hide_child_pid_by_int((int)p))
                     return true;
         }
         start += n;
         if (start >= MAX_CHILD_PIDS)
             break;
+    }
+    /* Thread TIDs are not in hidden_pids/child_pids; pid_is_thread()
+     * checks whether the TID's tgid is hidden. */
+    for (j = 0; j < words; j++) {
+        u32 v = pd[j];
+        if (v > 1 && v < PID_MAX_VALUE && pid_is_thread((int)v))
+            return true;
     }
     return false;
 }
