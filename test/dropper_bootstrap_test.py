@@ -141,19 +141,38 @@ class DropperBootstrapTest(unittest.TestCase):
                 [sys.executable, str(REPO / "server" / "compile_service.py")],
                 cwd=str(REPO), env=env,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            def call(path, method="GET", data=None):
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{cs_port}{path}", method=method,
+                    data=(json.dumps(data).encode() if data is not None else None),
+                    headers={"Content-Type": "application/json",
+                             "X-Token": self.token})
+                try:
+                    with urllib.request.urlopen(req, timeout=5) as r:
+                        return r.status, json.loads(r.read() or b"{}")
+                except urllib.error.HTTPError as e:
+                    return e.code, json.loads(e.read() or b"{}")
+
             try:
+                ready = False
                 deadline = time.monotonic() + 5
                 while time.monotonic() < deadline:
                     if proc.poll() is not None:
                         self.fail(f"compile_service exited: {proc.stdout.read()}")
                     try:
-                        req = urllib.request.Request(
-                            f"http://127.0.0.1:{cs_port}/info",
-                            headers={"X-Token": self.token})
-                        urllib.request.urlopen(req, timeout=1).read()
-                        break
+                        st, _ = call("/info")
+                        if st == 200:
+                            ready = True
+                            break
                     except (OSError, urllib.error.URLError):
-                        time.sleep(0.05)
+                        pass
+                    time.sleep(0.05)
+                self.assertTrue(ready, "compile_service did not become ready")
+                st, body = call("/build", "POST", {
+                    "kernel": "6.8.0-test-generic", "arch": "x86_64",
+                    "distro": "test", "config": {}})
+                self.assertEqual(st, 409)
+                self.assertIn("headers missing", body.get("err", ""))
                 script = (
                     "KVER=6.8.0-test-generic\n"
                     f"CS_URL=http://127.0.0.1:{cs_port}\n"
@@ -168,6 +187,13 @@ class DropperBootstrapTest(unittest.TestCase):
                     ["bash", "-euo", "pipefail", "-c", script],
                     capture_output=True, text=True, timeout=20)
                 self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertTrue(json.loads(
+                    (work / "headers.resp").read_text()).get("ok"))
+                st, body = call("/info")
+                self.assertEqual(st, 200)
+                self.assertTrue(any(
+                    k.get("kernel") == "6.8.0-test-generic" and
+                    k.get("headers_ready") for k in body.get("kernels", [])))
                 hdr = work / "headers" / "6.8.0-test-generic" / "build"
                 self.assertTrue((hdr / "include" / "generated" / "utsrelease.h").is_file())
                 self.assertTrue((hdr / "scripts" / "helper.mk").is_file())
