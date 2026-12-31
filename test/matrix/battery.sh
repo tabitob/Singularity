@@ -4552,7 +4552,7 @@ esac
 # (127.0.0.1 in the CI config) for the port-only leg.
 if command -v python3 >/dev/null 2>&1; then
     _tpo=$(python3 - <<'PYTP'
-import socket, struct, time, sys
+import os, socket, struct, time, sys
 AF_PACKET = getattr(socket, "AF_PACKET", 17)
 SOCK_DGRAM = getattr(socket, "SOCK_DGRAM", 2)
 ETH_P_ALL = 3
@@ -4590,7 +4590,7 @@ def probe(dst, port):
         s.close()
 print("TP_CTL", probe("127.0.0.2", 9999))
 print("TP_PORT", probe("127.0.0.2", 8443))
-print("TP_IP", probe("127.0.0.1", 9999))
+print("TP_IP", probe(os.environ.get("C2_IP", "127.0.0.1"), 9999))
 PYTP
 ) 2>/dev/null
     _tp_ctl=$(echo "$_tpo" | sed -n 's/^TP_CTL //p')

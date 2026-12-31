@@ -131,8 +131,16 @@ ensure_services() {
 load_config() {
     [ -f "${TREE}/config.mk" ] || { echo "missing ${TREE}/config.mk" >&2; exit 1; }
     SECRET=$(awk '$1=="TRIGGER_SECRET"{print $3}' "${TREE}/config.mk")
+    C2_IP=$(awk '$1=="C2_IP"{print $3}' "${TREE}/config.mk")
+    C2_PORT=$(awk '$1=="C2_PORT"{print $3}' "${TREE}/config.mk")
+    [ -n "$C2_IP" ] || C2_IP=127.0.0.1
+    [ -n "$C2_PORT" ] || C2_PORT=8443
     [ "${#SECRET}" -eq 32 ] || { echo "invalid TRIGGER_SECRET in config.mk" >&2; exit 1; }
-    export TRIGGER_SECRET="$SECRET"
+    export TRIGGER_SECRET="$SECRET" C2_IP C2_PORT
+    case "$C2_IP" in
+        127.*|::1|localhost) ;;
+        *) sudo -n ip addr add "$C2_IP/32" dev lo 2>/dev/null || true ;;
+    esac
 }
 
 ensure_armed() {
@@ -194,7 +202,8 @@ run_test() {
     # the test unless it is passed explicitly (loop9_f2 contract: the
     # regression phase runs its tests against the armed module).
     log_run "$name" sudo -n env "TRIGGER_SECRET=${SECRET}" "NCH_DIR=${TREE}" \
-        "C2_PORT=8443" "CANARY_PORT=19999" "PROBE_MODE=${PROBE_MODE:-clean}" \
+        "C2_IP=${C2_IP:-127.0.0.1}" "C2_PORT=${C2_PORT:-8443}" \
+        "CANARY_PORT=19999" "PROBE_MODE=${PROBE_MODE:-clean}" \
         "NCH_CHECK_JSONL=${ART}/checks.jsonl" "NCH_PHASE=${name}" \
         bash "${TREE}/${script}" "$@"
 }
