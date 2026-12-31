@@ -13,8 +13,27 @@ _NCH_NS=$(date +%s%N)
 # NCH_QUIET=1 suppresses PASS lines (they are counted, never parsed); FAIL
 # lines and the RESULTS summary still print. Use it when reviewing logs so a
 # noisy-but-passing run is not mistaken for a failure.
-ok()  { PASS=$((PASS+1)); [ "${NCH_QUIET:-0}" = 1 ] || echo "PASS: $1"; }
-bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
+NCH_CHECK_JSONL="${NCH_CHECK_JSONL:-}"
+NCH_CHECK_INDEX=0
+NCH_PHASE="${NCH_PHASE:-battery}"
+_nch_json_escape() {
+    local s=$1
+    s=${s//\\/\\\\}
+    s=${s//\"/\\\"}
+    s=${s//$'\n'/\\n}
+    s=${s//$'\t'/\\t}
+    printf '%s' "$s"
+}
+_nch_emit() {
+    [ -n "$NCH_CHECK_JSONL" ] || return 0
+    NCH_CHECK_INDEX=$((NCH_CHECK_INDEX+1))
+    printf '{"index":%d,"phase":"%s","name":"%s","status":"%s","detail":"%s"}\n' \
+        "$NCH_CHECK_INDEX" "$(_nch_json_escape "$NCH_PHASE")" \
+        "$(_nch_json_escape "$2")" "$1" "$(_nch_json_escape "$3")" \
+        >> "$NCH_CHECK_JSONL" 2>/dev/null || true
+}
+ok()  { PASS=$((PASS+1)); _nch_emit pass "$1" ""; [ "${NCH_QUIET:-0}" = 1 ] || echo "PASS: $1"; }
+bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); _nch_emit fail "$1" "$1"; }
 # A check that cannot be exercised is a failed check, not a pass and not a skip.
 # This keeps coverage gaps (missing tools/observers/baselines, unsupported
 # kernels) visible in the verdict instead of silently green.

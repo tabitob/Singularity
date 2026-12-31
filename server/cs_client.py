@@ -93,6 +93,28 @@ def api(server, path, method="GET", data=None, token=None, raw=False):
         return e.code, parsed, dict(e.headers)
 
 
+def print_failure(body):
+    err = body.get("error")
+    checks = body.get("checks") or []
+    if isinstance(err, dict):
+        print(f"[x] {err.get('code', 'FAILED')}: {err.get('message', '')}")
+        run_url = err.get("run_url") or (body.get("test") or {}).get("run_url")
+        if run_url:
+            print(f"[i] CI run: {run_url}")
+    else:
+        print(f"[x] build failed: {err}")
+    if checks:
+        for c in checks:
+            idx = c.get("index", "?")
+            cid = c.get("id", "?")
+            name = c.get("name", "?")
+            if c.get("status") == "fail":
+                detail = c.get("detail", "")
+                print(f"  [FAIL] #{idx} {cid}: {name}" + (f" — {detail}" if detail else ""))
+            else:
+                print(f"  [pass] #{idx} {cid}: {name}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--server", required=True)
@@ -130,8 +152,9 @@ def main():
     if a.trigger_secret:
         cfg["TRIGGER_SECRET"] = a.trigger_secret
 
-    st, body, _ = api(a.server, "/build", "POST",
-                      {"kernel": info["kernel"], "config": cfg}, a.token)
+    build_req = {"kernel": info["kernel"], "arch": info["machine"],
+                 "distro": info["distro"], "config": cfg}
+    st, body, _ = api(a.server, "/build", "POST", build_req, a.token)
     if st == 409 or (a.upload_headers and st != 202):
         print("[!] service has no headers for this kernel — uploading")
         tar = collect_headers(info["kernel"])
@@ -140,8 +163,7 @@ def main():
             print(f"[x] header upload failed: {body}")
             return 4
         print(f"[+] headers accepted (vermagic {body.get('vermagic')})")
-        st, body, _ = api(a.server, "/build", "POST",
-                          {"kernel": info["kernel"], "config": cfg}, a.token)
+        st, body, _ = api(a.server, "/build", "POST", build_req, a.token)
     if st != 202:
         print(f"[x] build request rejected: {body}")
         return 2
@@ -158,7 +180,7 @@ def main():
         if body["state"] == "done":
             break
         if body["state"] == "failed":
-            print(f"[x] build failed: {body.get('error')}")
+            print_failure(body)
             print(body.get("log_tail", "")[-1500:])
             return 2
     else:

@@ -104,6 +104,41 @@ scp -r singularity/ target:/tmp/
 ssh target "cd /tmp/singularity && make release"
 ```
 
+### Compile service + GitHub Actions gate
+
+`server/compile_service.py` builds for the client kernel, packages the exact
+candidate (`module.ko`, `dist/`, `config.mk`) and dispatches
+`.github/workflows/kernel-gate.yml`. The workflow runs the full suite on the
+exact kernel and posts `result.json` back. Until every check passes, `/ko/<job>`
+is not released; failures return `error.code`, `error.check` (index/id/name/
+detail), and the ordered `checks` list.
+
+Required environment on the compile-service host:
+
+```bash
+CS_TOKEN=<client X-Token>
+CS_CI_TOKEN=<GitHub workflow X-CS-Token>
+GH_REPO=tabitob/Singularity
+GH_TOKEN=<fine-grained token: actions:write/read, contents:read>
+GH_WORKFLOW=kernel-gate.yml
+CS_CI_SUITE=all
+CS_CI_TIMEOUT=7200
+# local-only builds without the gate (not production):
+# CS_CI_REQUIRED=0
+```
+
+GitHub repo configuration:
+- variable `CS_URL` = public base URL of `compile_service.py`
+- secret `CS_CI_TOKEN` = same value as `CS_CI_TOKEN` on the service
+
+Workflow dispatch is fail-closed: missing GitHub credentials, workflow
+failure, timeout, malformed callback, wrong kernel or module SHA-256, or an
+empty check list all fail the job and never return a module. Custom kernels
+are registered in the service registry (`/kernels`); the next rootkit push
+matrix includes `ci/cells-hosted.txt` (8 base cells) plus those custom cells.
+Kernel distro packages are provisioned automatically; custom-built kernels
+must supply an uploaded boot bundle (`vmlinuz`, `initrd`, `headers.tar.gz`).
+
 ## Deploy (kernel-level persistence)
 
 ```bash

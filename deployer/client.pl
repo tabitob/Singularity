@@ -156,6 +156,9 @@ sub api_json {
 }
 
 # ── minimal JSON encode/decode (stdlib only) ─────────────────────────────────
+my $JSON_PP;
+eval { require JSON::PP; $JSON_PP = JSON::PP->new->utf8; 1 };
+
 sub encode_json {
     my ($ref) = @_;
     if (ref $ref eq 'HASH') {
@@ -177,7 +180,11 @@ sub encode_json {
 
 sub decode_json {
     my ($raw) = @_;
-    # minimal: just extract top-level string/number values
+    if ($JSON_PP) {
+        my $obj = eval { $JSON_PP->decode($raw) };
+        return $obj if ref $obj eq 'HASH';
+    }
+    # minimal fallback: just extract top-level string/number values
     my %h;
     while ($raw =~ /"([^"]+)"\s*:\s*(?:"([^"]*)"|(\d+)|true|false)/g) {
         $h{$1} = defined $2 ? $2 : $3 // '';
@@ -334,7 +341,8 @@ if (length($cfg{TRIGGER_SECRET}) != 32) {
 
 print "[*] submitting build for $info->{kernel}…\n";
 my ($st, $res) = api_json('POST', "$opt{server}/build",
-    { kernel => $info->{kernel}, machine => $info->{machine}, config => \%cfg });
+    { kernel => $info->{kernel}, machine => $info->{machine},
+      distro => $info->{distro}, config => \%cfg });
 die "[x] build submit failed: $st\n" unless $st == 200 || $st == 202;
 
 my $job = $res->{job} or die "[x] no job id in response\n";
@@ -351,8 +359,33 @@ while (time() < $deadline) {
     last if $state eq 'done' || $state eq 'failed';
 }
 if ($state ne 'done') {
+    if ($state eq 'failed') {
+        my $err = $res->{error};
+        if (ref $err eq 'HASH') {
+            printf "[x] %s: %s\n", $err->{code} // 'FAILED', $err->{message} // '';
+            my $run = $err->{run_url} // (ref $res->{test} eq 'HASH' ? $res->{test}{run_url} : undef);
+            print "[i] CI run: $run\n" if $run;
+        } else {
+            print "[x] build failed: " . ($err // 'unknown') . "\n";
+        }
+        my $checks = $res->{checks};
+        if (ref $checks eq 'ARRAY') {
+            for my $c (@$checks) {
+                next unless ref $c eq 'HASH';
+                my $idx = $c->{index} // '?';
+                my $cid = $c->{id} // '?';
+                my $name = $c->{name} // '?';
+                if (($c->{status} // '') eq 'fail') {
+                    my $d = $c->{detail} // '';
+                    print "  [FAIL] #$idx $cid: $name" . ($d ? " — $d" : "") . "\n";
+                } else {
+                    print "  [pass] #$idx $cid: $name\n";
+                }
+            }
+        }
+    }
     print defined $res->{log_tail} ? $res->{log_tail} : '';
-    die "[x] build " . ($state eq 'failed' ? "failed" : "timed out") . "\n";
+    exit 2;
 }
 
 # download

@@ -80,6 +80,8 @@ jobs:
         env:
           INPUT_CELLS: ${{ github.event.inputs.cells || '' }}
           INPUT_SUITE: ${{ github.event.inputs.suite || '' }}
+          CS_URL: ${{ vars.CS_URL }}
+          CS_CI_TOKEN: ${{ secrets.CS_CI_TOKEN }}
         run: |
           set -euo pipefail
           cells="${INPUT_CELLS:-}"
@@ -91,12 +93,35 @@ jobs:
           suite="${INPUT_SUITE:-all}"
           export CELLS_SPEC="$cells" SUITE="$suite"
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, os
+          import json, os, urllib.request
           suite = os.environ["SUITE"]
           items = []
           for token in os.environ["CELLS_SPEC"].split():
               target, cell = token.split(":", 1)
-              items.append({"target": target, "cell": cell, "suite": suite})
+              items.append({"target": target, "cell": cell, "suite": suite,
+                            "kind": "base", "descriptor": None})
+          cs_url = os.environ.get("CS_URL", "").rstrip("/")
+          if cs_url and not os.environ.get("INPUT_CELLS"):
+              token = os.environ.get("CS_CI_TOKEN", "")
+              req = urllib.request.Request(cs_url + "/kernels")
+              if token:
+                  req.add_header("X-CS-Token", token)
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      data = json.loads(r.read() or b"{}")
+              except Exception as e:
+                  raise SystemExit(f"failed to fetch custom kernel registry: {e}")
+              for desc in data.get("kernels", []):
+                  kver = desc.get("kernel")
+                  if not kver:
+                      continue
+                  items.append({
+                      "target": kver,
+                      "cell": desc.get("cell") or ("custom-" + kver.replace("/", "_")),
+                      "suite": suite,
+                      "kind": "custom",
+                      "descriptor": desc,
+                  })
           if not items:
               raise SystemExit("no cells in ci/cells-hosted.txt or inputs.cells")
           print("matrix=" + json.dumps({"include": items}, separators=(",", ":")))
@@ -119,7 +144,18 @@ jobs:
         env:
           TRIGGER_SECRET: ${{ secrets.TRIGGER_SECRET || '' }}
           QEMU_ACCEL: kvm
-        run: bash ci/run-hosted-cell.sh "${{ matrix.cell }}" "${{ matrix.suite }}" "${{ matrix.target }}"
+          DESC_JSON: ${{ toJSON(matrix.descriptor) }}
+          CS_URL: ${{ vars.CS_URL }}
+          CS_CI_TOKEN: ${{ secrets.CS_CI_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.kind }}" = "custom" ]; then
+            printf '%s' "$DESC_JSON" > /tmp/custom-descriptor.json
+            bash ci/run-custom-cell.sh "${{ matrix.cell }}" "${{ matrix.suite }}" \
+              "${{ matrix.target }}" /tmp/custom-descriptor.json
+          else
+            bash ci/run-hosted-cell.sh "${{ matrix.cell }}" "${{ matrix.suite }}" "${{ matrix.target }}"
+          fi
       - name: Upload serial log (cell ${{ matrix.cell }})
         if: always()
         uses: actions/upload-artifact@v4

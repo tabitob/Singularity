@@ -490,12 +490,14 @@ def main():
     harness_ok = (
         "PASS=0; FAIL=0" in batt
         and re.search(
-            r'ok\(\)\s*\{\s*PASS=\$\(\(PASS\+1\)\);\s*'
-            r'\[ "\$\{NCH_QUIET:-0\}" = 1 \] \|\| echo "PASS: \$1";\s*\}',
-            batt,
+            r'^ok\(\).*PASS=\$\(\(PASS\+1\)\).*echo "PASS: \$1";.*$',
+            batt, re.M,
         )
         is not None
-        and re.search(r'bad\(\)\s*\{\s*echo "FAIL: \$1";\s*FAIL=\$\(\(FAIL\+1\)\);\s*\}', batt)
+        and re.search(
+            r'^bad\(\).*echo "FAIL: \$1";.*FAIL=\$\(\(FAIL\+1\)\).*$',
+            batt, re.M,
+        )
         is not None
         and re.search(r'skip\(\)\s*\{\s*bad "not exercised: \$1";\s*\}', batt) is not None
         and batt.rstrip().endswith("exit $FAIL")

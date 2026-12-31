@@ -46,7 +46,7 @@
 
 set -u
 
-LABROOT=/var/lib/vm-lab
+LABROOT="${LABROOT:-/var/lib/vm-lab}"
 IMGDIR=$LABROOT/images
 KEY=$LABROOT/id_ed25519
 SSH_OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=60"
@@ -69,6 +69,13 @@ CELLS="1:2400:base.qcow2:debian
 cellinfo() { # $1=N -> sets PORT BASE DISTRO
     local line rest
     line=$(echo "$CELLS" | tr -s ' \n' '\n' | grep "^$1:")
+    if [ -z "$line" ] && [ -f "$LABROOT/lab$1/cell.env" ]; then
+        # Dynamic client cell created by ci/run-custom-cell.sh.
+        PORT=2500; BASE=base.qcow2; DISTRO=debian; BUS=virtio
+        # shellcheck disable=SC1090
+        . "$LABROOT/lab$1/cell.env"
+        return 0
+    fi
     rest=${line#*:}          # drop cell#  -> "2400:base.qcow2:debian[:bus]"
     PORT=${rest%%:*}         # 2400
     rest=${rest#*:}          # "base.qcow2:debian[:bus]"
@@ -101,7 +108,12 @@ write_run() { # $1=N — render run.sh from current env (TCG default, KVM opt-in
 ACCEL="\${QEMU_ACCEL:-tcg}"
 if [ "\$ACCEL" = "kvm" ] && [ ! -r /dev/kvm ]; then ACCEL=tcg; fi
 if [ "\$ACCEL" = "kvm" ]; then CPU="\${QEMU_CPU:-$kvm_cpu}"; else CPU="\${QEMU_CPU:-max}"; fi
+KERNEL_ARGS=""
+[ -f "$dir/vmlinuz" ] && KERNEL_ARGS="\$KERNEL_ARGS -kernel $dir/vmlinuz"
+[ -f "$dir/initrd" ] && KERNEL_ARGS="\$KERNEL_ARGS -initrd $dir/initrd"
+[ -f "$dir/append" ] && KERNEL_ARGS="\$KERNEL_ARGS -append \"\$(cat $dir/append)\""
 exec qemu-system-x86_64 -accel "\$ACCEL" -cpu "\$CPU" -smp $SMP -m $MEM \\
+  \$KERNEL_ARGS \\
   -drive if=${BUS:-virtio},file=$dir/disk.qcow2,format=qcow2 \\
   -drive if=${BUS:-virtio},media=cdrom,file=$dir/seed.iso,format=raw,readonly=on \\
   -netdev user,id=n0,hostfwd=tcp:127.0.0.1:$PORT-:22 \\

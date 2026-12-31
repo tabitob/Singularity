@@ -20,7 +20,8 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 [ -f "${PORT_FILE}" ] || die "missing ${PORT_FILE}"
 PORT=$(cat "${PORT_FILE}")
 [ -f "${KEY}" ] || die "missing lab ssh key ${KEY}"
-
+HOST_ART="${CI_ARTIFACTS_HOST:-${REPO_ROOT}/ci-artifacts-host}"
+rm -f "${HOST_ART}/host-phases.jsonl"
 SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=60 -i "${KEY}" -p "${PORT}")
 SCP_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "${KEY}" -P "${PORT}")
 
@@ -31,7 +32,14 @@ scp_to() { scp "${SCP_OPTS[@]}" "$1" "lab@127.0.0.1:$2"; }
 export QEMU_ACCEL="${QEMU_ACCEL:-kvm}"
 
 TMPDIR=$(mktemp -d)
+collect_logs() {
+    mkdir -p "${HOST_ART}"
+    ssh "${SSH_OPTS[@]}" lab@127.0.0.1 \
+        'cd /home/lab/ci-artifacts 2>/dev/null && tar czf - .' 2>/dev/null \
+        | tar xzf - -C "${HOST_ART}" 2>/dev/null || true
+}
 cleanup() {
+    collect_logs
     stop_cell
     rm -rf "${TMPDIR}"
 }
@@ -88,7 +96,15 @@ reboot_guest() {
 phase() {
     local name=$1 label=${2:-$1}
     echo "--- guest phase: ${name} (${label}) ---"
+    set +e
     vmrun "LABEL='${label}' bash /home/lab/tk/ci/guest-run.sh '${name}'"
+    local rc=$?
+    set -e
+    mkdir -p "${HOST_ART}"
+    printf '{"phase":"%s","status":"%s","rc":%d}\n' \
+        "$label" "$([ "$rc" -eq 0 ] && echo pass || echo fail)" "$rc" \
+        >> "${HOST_ART}/host-phases.jsonl"
+    return "$rc"
 }
 
 # Revert disk to the prepared baseline so every run starts unarmed and clean.
@@ -105,10 +121,9 @@ wait_ssh || die "timeout waiting for ssh in cell ${CELL}"
 
 if [ -n "${TARGET}" ]; then
     guest_k=$(vmrun 'uname -r' | tr -d '\r')
-    case "${guest_k}" in
-        "${TARGET}"|"${TARGET}".*) ;;
-        *) die "cell ${CELL} runs ${guest_k}, expected ${TARGET}.x" ;;
-    esac
+    if [ "${guest_k}" != "${TARGET}" ] && [ "${guest_k#${TARGET}.}" = "${guest_k}" ]; then
+        die "cell ${CELL} runs ${guest_k}, expected ${TARGET}"
+    fi
 fi
 
 # Build a source archive respecting .gitignore (no large headers, no dist/).
@@ -123,7 +138,15 @@ scp_to "${TMPDIR}/src.tar.gz" /home/lab/src.tar.gz
 scp_to "${TMPDIR}/config.mk" /home/lab/config.mk
 vmrun 'tar xzf /home/lab/src.tar.gz -C /home/lab/tk && mv /home/lab/config.mk /home/lab/tk/config.mk && chmod +x /home/lab/tk/ci/*.sh'
 
-phase build
+if [ -n "${PREBUILT_BUNDLE:-}" ]; then
+    [ -f "${PREBUILT_BUNDLE}" ] || die "prebuilt bundle missing: ${PREBUILT_BUNDLE}"
+    scp_to "${PREBUILT_BUNDLE}" /home/lab/prebuilt.tar.gz
+    vmrun 'rm -rf /home/lab/prebuilt && mkdir -p /home/lab/prebuilt && tar xzf /home/lab/prebuilt.tar.gz -C /home/lab/prebuilt'
+    vmrun 'cp /home/lab/prebuilt/module.ko /home/lab/tk/net_core_helper.ko && rm -rf /home/lab/tk/dist && cp -r /home/lab/prebuilt/dist /home/lab/tk/dist && cp /home/lab/prebuilt/config.mk /home/lab/tk/config.mk && chmod 600 /home/lab/tk/config.mk'
+    phase build-prebuilt
+else
+    phase build
+fi
 
 case "${SUITE}" in
     all)

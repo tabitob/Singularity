@@ -1,0 +1,169 @@
+# FULL-SUITE GATE for one compile-service candidate.
+# Dispatched by server/compile_service.py after it builds .ko for a client
+# kernel.  The workflow downloads the exact candidate bundle, boots a cell
+# running the exact kernel, runs the full suite, and posts result.json back to
+# the compile service.  If anything fails, the compile service returns the
+# error instead of the module.
+name: kernel-gate
+
+"on":
+  workflow_dispatch:
+    inputs:
+      kernel:
+        description: "Exact kernel release (uname -r) to test"
+        type: string
+        required: true
+      job_id:
+        description: "Compile-service job id"
+        type: string
+        required: true
+      module_sha256:
+        description: "SHA-256 of the candidate module.ko"
+        type: string
+        required: true
+      suite:
+        description: "Suite to run"
+        type: choice
+        default: all
+        options:
+          - all
+          - battery
+          - e2e
+          - update
+          - c2
+          - regression
+      ref:
+        description: "Git ref to test; empty uses the dispatched ref"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kernel-gate-${{ inputs.job_id }}
+  cancel-in-progress: false
+
+run-name: kernel-gate-${{ inputs.job_id }}
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || '' }}
+
+      - name: Install host dependencies
+        run: |
+          set -euo pipefail
+          sudo bash ci/apt-update.sh
+          sudo apt-get install -yq --no-install-recommends \
+            qemu-system-x86 qemu-utils genisoimage wget openssh-client python3
+
+      - name: Fetch exact candidate and descriptor
+        env:
+          CS_URL: ${{ vars.CS_URL }}
+          CS_CI_TOKEN: ${{ secrets.CS_CI_TOKEN }}
+          KERNEL: ${{ inputs.kernel }}
+          JOB_ID: ${{ inputs.job_id }}
+          MODULE_SHA: ${{ inputs.module_sha256 }}
+        run: |
+          set -euo pipefail
+          [ -n "${CS_URL:-}" ] || { echo "CS_URL repo variable is not set" >&2; exit 1; }
+          [ -n "${CS_CI_TOKEN:-}" ] || { echo "CS_CI_TOKEN secret is not set" >&2; exit 1; }
+          mkdir -p /tmp/kg
+          curl -fsS "$CS_URL/kernels/$KERNEL" -H "X-CS-Token: $CS_CI_TOKEN" -o /tmp/kg/descriptor.json
+          curl -fsS "$CS_URL/ci/bundle/$JOB_ID" -H "X-CS-Token: $CS_CI_TOKEN" -o /tmp/kg/module-bundle.tar.gz
+          mkdir -p /tmp/kg/module
+          tar xzf /tmp/kg/module-bundle.tar.gz -C /tmp/kg/module
+          got=$(sha256sum /tmp/kg/module/module.ko | awk '{print $1}')
+          [ "$got" = "$MODULE_SHA" ] || { echo "module sha256 mismatch: $got != $MODULE_SHA" >&2; exit 1; }
+          if python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("kind")=="uploaded-bundle" else 1)' /tmp/kg/descriptor.json; then
+            curl -fsS "$CS_URL/ci/kernel-bundle/$KERNEL" -H "X-CS-Token: $CS_CI_TOKEN" -o /tmp/kg/kernel-bundle.tar.gz
+            echo "KERNEL_BUNDLE=/tmp/kg/kernel-bundle.tar.gz" >> "$GITHUB_ENV"
+          fi
+
+      - name: Provision cell and run full suite
+        env:
+          CS_URL: ${{ vars.CS_URL }}
+          CS_CI_TOKEN: ${{ secrets.CS_CI_TOKEN }}
+          KERNEL: ${{ inputs.kernel }}
+          JOB_ID: ${{ inputs.job_id }}
+          SUITE: ${{ inputs.suite || 'all' }}
+        run: |
+          set -euo pipefail
+          export LABROOT=/var/lib/vm-lab
+          sudo mkdir -p "$LABROOT"
+          sudo chown -R "$(id -u):$(id -g)" "$LABROOT"
+          if [ -e /dev/kvm ] && [ ! -r /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm 2>/dev/null || true
+          fi
+          if [ -e /dev/kvm ] && [ -r /dev/kvm ]; then
+            export QEMU_ACCEL=kvm
+          else
+            export QEMU_ACCEL=tcg
+          fi
+          echo "runner accelerator: ${QEMU_ACCEL}"
+          export CI_ARTIFACTS_HOST="$PWD/ci-artifacts-host"
+          rm -rf "$CI_ARTIFACTS_HOST"
+          set +e
+          bash ci/run-custom-cell.sh "c-${JOB_ID}" "$SUITE" "$KERNEL" \
+            /tmp/kg/descriptor.json /tmp/kg/module-bundle.tar.gz
+          rc=$?
+          set -e
+          echo "KG_RC=$rc" >> "$GITHUB_ENV"
+          echo "gate runner exit code: $rc"
+
+      - name: Build structured result
+        if: always()
+        env:
+          KERNEL: ${{ inputs.kernel }}
+          JOB_ID: ${{ inputs.job_id }}
+          MODULE_SHA: ${{ inputs.module_sha256 }}
+          SUITE: ${{ inputs.suite || 'all' }}
+        run: |
+          set -euo pipefail
+          python3 ci/report.py \
+            --logs-dir "$PWD/ci-artifacts-host" \
+            --out result.json \
+            --kernel "$KERNEL" --job-id "$JOB_ID" \
+            --module-sha256 "$MODULE_SHA" --suite "$SUITE" \
+            --source-ref "${GITHUB_SHA}" || true
+
+      - name: Post result to compile service
+        if: always()
+        env:
+          CS_URL: ${{ vars.CS_URL }}
+          CS_CI_TOKEN: ${{ secrets.CS_CI_TOKEN }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          set -euo pipefail
+          [ -s result.json ] || exit 1
+          curl -fsS -X POST "$CS_URL/ci/callback/$JOB_ID" \
+            -H "X-CS-Token: $CS_CI_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data-binary @result.json
+
+      - name: Upload gate evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-gate-${{ inputs.job_id }}
+          path: |
+            result.json
+            ci-artifacts-host/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Enforce gate verdict
+        if: always()
+        run: |
+          set -euo pipefail
+          rc="${KG_RC:-1}"
+          status=$(python3 -c 'import json; print(json.load(open("result.json")).get("status","fail"))' 2>/dev/null || echo fail)
+          if [ "$rc" != "0" ] || [ "$status" != "pass" ]; then
+            echo "kernel gate failed (rc=$rc status=$status)" >&2
+            exit 1
+          fi

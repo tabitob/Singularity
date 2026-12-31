@@ -17,6 +17,10 @@ log_run() {
     "$@" 2>&1 | tee "${ART}/${name}.log"
     local rc=${PIPESTATUS[0]}
     set -e
+    local status=pass
+    [ "$rc" -ne 0 ] && status=fail
+    printf '{"phase":"%s","status":"%s","rc":%d,"log":"%s"}\n' \
+        "$name" "$status" "$rc" "${ART}/${name}.log" >> "${ART}/phases.jsonl" 2>/dev/null || true
     if [ "$rc" -ne 0 ]; then
         echo "=== FAIL ${name} rc=${rc} ==="
         exit "$rc"
@@ -25,17 +29,21 @@ log_run() {
 }
 
 install_guest_deps() {
-    local osid kver hdr
+    local osid kver hdr need_hdr
     osid=$(. /etc/os-release; echo "${ID:-unknown}")
     kver=$(uname -r)
+    need_hdr=0
+    [ -d "/lib/modules/${kver}/build" ] || need_hdr=1
 
     if [ "$osid" = centos ] || [ "$osid" = rhel ]; then
-        if [ ! -d "/lib/modules/${kver}/build" ] || ! command -v make >/dev/null || ! command -v python3 >/dev/null || [ ! -f /usr/lib64/libc.a ] || ! command -v auditctl >/dev/null || [ ! -f /usr/include/libelf.h ] || ! command -v awk >/dev/null; then
+        if [ "$need_hdr" = 1 ] || ! command -v make >/dev/null || ! command -v python3 >/dev/null || [ ! -f /usr/lib64/libc.a ] || ! command -v auditctl >/dev/null || [ ! -f /usr/include/libelf.h ] || ! command -v awk >/dev/null; then
             sudo -n sed -i 's|^mirrorlist=|#mirrorlist=|; s|^#baseurl=http://mirror.centos.org|baseurl=http://vault.centos.org|' /etc/yum.repos.d/CentOS-*.repo || true
             sudo -n yum install -yq epel-release >/tmp/apt.log 2>&1 || true
             # EPEL 7 is archived too; python3 lives there.
             sudo -n sed -i -E 's|^metalink=|#metalink=|; s|^#?baseurl=.*|baseurl=https://archives.fedoraproject.org/pub/archive/epel/7/$basearch|' /etc/yum.repos.d/epel*.repo || true
-            sudo -n yum install -yq "kernel-devel-${kver}" make gcc gawk perl python3 glibc-static audit elfutils-libelf-devel >>/tmp/apt.log 2>&1 || {
+            pkgs=(make gcc gawk perl python3 glibc-static audit elfutils-libelf-devel)
+            [ "$need_hdr" = 1 ] && pkgs=("kernel-devel-${kver}" "${pkgs[@]}")
+            sudo -n yum install -yq "${pkgs[@]}" >>/tmp/apt.log 2>&1 || {
                 echo "YUM_FAIL rc=$?"; tail -40 /tmp/apt.log; exit 1;
             }
         fi
@@ -44,8 +52,10 @@ install_guest_deps() {
     fi
 
     if [ "$osid" = photon ]; then
-        if [ ! -d "/lib/modules/${kver}/build" ] || [ ! -f /usr/include/libelf.h ]; then
-            sudo -n tdnf install -yq "linux-dev-${kver}" make gcc tar python3 elfutils-libelf-devel >/tmp/apt.log 2>&1 || {
+        if [ "$need_hdr" = 1 ] || [ ! -f /usr/include/libelf.h ]; then
+            pkgs=(make gcc tar python3 elfutils-libelf-devel)
+            [ "$need_hdr" = 1 ] && pkgs=("linux-dev-${kver}" "${pkgs[@]}")
+            sudo -n tdnf install -yq "${pkgs[@]}" >/tmp/apt.log 2>&1 || {
                 echo "tdnf header install failed (best effort; toolchain may be preinstalled)"; tail -20 /tmp/apt.log;
             }
         fi
@@ -55,8 +65,9 @@ install_guest_deps() {
 
     hdr="linux-headers-${kver}"
     case "$kver" in *pve) hdr="pve-headers-${kver}" ;; esac
-    if [ ! -d "/lib/modules/${kver}/build" ] || ! command -v make >/dev/null || ! command -v python3 >/dev/null || ! command -v git >/dev/null || [ ! -f /usr/include/stdio.h ] || [ ! -f /usr/include/libelf.h ]; then
-        pkgs=("$hdr" make gcc perl python3 git libelf-dev libc6-dev)
+    if [ "$need_hdr" = 1 ] || ! command -v make >/dev/null || ! command -v python3 >/dev/null || ! command -v git >/dev/null || [ ! -f /usr/include/stdio.h ] || [ ! -f /usr/include/libelf.h ]; then
+        pkgs=(make gcc perl python3 git libelf-dev libc6-dev)
+        [ "$need_hdr" = 1 ] && pkgs=("$hdr" "${pkgs[@]}")
         sudo -n apt-get update >>/tmp/apt.log 2>&1 || true
         if ! sudo -n apt-get install -yq --no-install-recommends --allow-unauthenticated "${pkgs[@]}" >>/tmp/apt.log 2>&1; then
             echo "apt install failed; trying EOL archive fallback" >>/tmp/apt.log
@@ -184,6 +195,7 @@ run_test() {
     # regression phase runs its tests against the armed module).
     log_run "$name" sudo -n env "TRIGGER_SECRET=${SECRET}" "NCH_DIR=${TREE}" \
         "C2_PORT=8443" "CANARY_PORT=19999" "PROBE_MODE=${PROBE_MODE:-clean}" \
+        "NCH_CHECK_JSONL=${ART}/checks.jsonl" "NCH_PHASE=${name}" \
         bash "${TREE}/${script}" "$@"
 }
 
@@ -191,11 +203,13 @@ case "$PHASE" in
     prepare)
         log_run prepare install_guest_deps
         ;;
-    build)
+    build|build-prebuilt)
         load_config
         install_guest_deps
         cd "$TREE"
-        log_run build make release RELEASE_ALLOW_DEFAULT=1
+        if [ "$PHASE" = build ]; then
+            log_run build make release RELEASE_ALLOW_DEFAULT=1
+        fi
         [ -s net_core_helper.ko ] && [ -s dist/blob.bin ] && [ -s dist/stager ] || {
             echo "build completed without expected artifacts" >&2; exit 1;
         }
