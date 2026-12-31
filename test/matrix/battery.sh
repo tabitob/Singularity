@@ -1210,10 +1210,33 @@ try:
         os.symlink("/proc/%d/stat" % pid, _link)
         _link_ok = (not _proc_open_stat(pid, path=_link) and
                     not _proc_stat(pid, path=_link))
+        _access_ok = (not os.access(_link, os.F_OK) and
+                      os.access("/proc/%d/stat" % ctl, os.F_OK))
     except OSError:
         _link_ok = False
+        _access_ok = False
     try:
         os.unlink(_link)
+    except OSError:
+        pass
+    _dlink = "/tmp/nch_c42_piddir_%d" % os.getpid()
+    try:
+        os.unlink(_dlink)
+    except OSError:
+        pass
+    try:
+        os.symlink("/proc/%d" % pid, _dlink)
+        try:
+            os.chdir(_dlink)
+            _chdir_ok = False
+        except OSError:
+            _chdir_ok = True
+        finally:
+            os.fchdir(_oldcwd)
+    except OSError:
+        _chdir_ok = True
+    try:
+        os.unlink(_dlink)
     except OSError:
         pass
 finally:
@@ -1225,6 +1248,8 @@ emit("proc-control-stat", _ctl_ok, True)
 emit("proc-cwd-relative", _cwd_ok, True)
 emit("proc-dotdot", _dotdot_ok, True)
 emit("proc-symlink-alias", _link_ok, True)
+emit("proc-symlink-access", _access_ok, True)
+emit("proc-symlink-chdir", _chdir_ok, True)
 for name, fn in (
     ("kill0", lambda: sc(62, pid, 0)),
     ("kill-SIGCONT", lambda: sc(62, pid, signal.SIGCONT)),
@@ -1422,12 +1447,12 @@ PYPROBE
     if [ "$_pidrc" -ne 0 ]; then
         bad "C42 PID probe runner exited rc=$_pidrc (timeout or Python failure)"
     fi
-    # 43 on every kernel (35 + ioprio_set + ia32 ioprio_set32 + ia32
-    # ioprio_set + 5 proc hidden-PID path checks); <4.17 prints one
+    # 45 on every kernel (35 + ioprio_set + ia32 ioprio_set32 + ia32
+    # ioprio_set + 7 proc hidden-PID path checks); <4.17 prints one
     # "OK taskstats n/a" line instead of running the probe, so the result
     # count is unchanged.
-    if [ "$_pidn" -ne 43 ]; then
-        bad "C42 expected 43 PID probe results, got $_pidn: $(printf '%s' "$_pidout" | head -c 200)"
+    if [ "$_pidn" -ne 45 ]; then
+        bad "C42 expected 45 PID probe results, got $_pidn: $(printf '%s' "$_pidout" | head -c 200)"
     fi
     if [ "$_piddesc" -ne 1 ]; then
         bad "C42 descendant-kill result missing; descendant exemption not exercised"
