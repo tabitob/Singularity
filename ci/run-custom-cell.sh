@@ -250,6 +250,11 @@ if [ "$KIND" = "distro-package" ]; then
                         || die "apt kernel install failed"
                 fi
             fi
+            if [ "${DISTRO:-debian}" = ubuntu ]; then
+                vmrun "grep -q '^GRUB_DEFAULT=' /etc/default/grub || echo 'GRUB_DEFAULT=0' | sudo -n tee -a /etc/default/grub" >/dev/null 2>&1 || true
+                vmrun "sudo -n sed -i 's|^GRUB_DEFAULT=.*|GRUB_DEFAULT=\"Advanced options for Ubuntu>Ubuntu, with Linux $KERNEL\"|' /etc/default/grub" \
+                    || die "failed to set GRUB_DEFAULT for $KERNEL"
+            fi
             vmrun "sudo -n update-grub >/dev/null 2>&1 || true" || true
             ;;
     esac
