@@ -75,7 +75,7 @@ my %opt = (
     'c2-port' => '8443',
     name      => 'net_core_helper',
     secret    => $ENV{TRIGGER_SECRET} // '',
-    timeout   => 900,
+    timeout   => $ENV{CS_TIMEOUT} // 7200,
     out       => '',
     headers   => 0,
     # test: after loading, POST /test/<kver> to run battery.sh on target
@@ -349,9 +349,9 @@ my $job = $res->{job} or die "[x] no job id in response\n";
 print "[*] job $job — waiting for build…\n";
 
 # poll
-my $deadline = time() + $opt{timeout};
-my $state = '';
-while (time() < $deadline) {
+ my $deadline = $opt{timeout} > 0 ? time() + $opt{timeout} : 1e18;
+ my $state = '';
+ while (time() < $deadline) {
     sleep 3;
     ($st, $res) = api_json('GET', "$opt{server}/job/$job");
     $state = $res->{state} // '';

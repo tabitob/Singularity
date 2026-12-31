@@ -111,10 +111,12 @@ jobs:
                       data = json.loads(r.read() or b"{}")
               except Exception as e:
                   raise SystemExit(f"failed to fetch custom kernel registry: {e}")
+              seen = {i["target"] for i in items}
               for desc in data.get("kernels", []):
                   kver = desc.get("kernel")
-                  if not kver:
+                  if not kver or kver in seen:
                       continue
+                  seen.add(kver)
                   items.append({
                       "target": kver,
                       "cell": desc.get("cell") or ("custom-" + kver.replace("/", "_")),

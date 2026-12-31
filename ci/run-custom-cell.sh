@@ -151,15 +151,31 @@ if [ "$KIND" = "uploaded-bundle" ]; then
         got_sha=$(sha256sum "$KERNEL_BUNDLE" | awk '{print $1}')
         [ "$got_sha" = "$BUNDLE_SHA" ] || die "kernel bundle sha256 mismatch"
     fi
+    if tar tzf "$KERNEL_BUNDLE" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
+        die "unsafe kernel bundle archive (absolute or .. path)"
+    fi
     mkdir -p "$DIR/kb"
-    tar xzf "$KERNEL_BUNDLE" -C "$DIR/kb"
+    tar --no-same-owner --no-same-permissions -xzf "$KERNEL_BUNDLE" -C "$DIR/kb"
     kimg=$(find "$DIR/kb" -maxdepth 2 -type f \( -name 'vmlinuz*' -o -name 'bzImage*' -o -name 'Image*' \) | head -1)
     kinit=$(find "$DIR/kb" -maxdepth 2 -type f \( -name 'initrd*' -o -name 'initramfs*' \) | head -1)
     [ -n "$kimg" ] && [ -n "$kinit" ] || die "kernel bundle lacks vmlinuz/initrd"
     cp "$kimg" "$DIR/vmlinuz"
     cp "$kinit" "$DIR/initrd"
-    [ -f "$DIR/kb/headers.tar.gz" ] || \
+    HDR_FILE="$DIR/kb/headers.tar.gz"
+    [ -f "$HDR_FILE" ] || \
         die "uploaded-bundle requires headers.tar.gz (needed to build sysprobe/observer)"
+    if tar tzf "$HDR_FILE" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
+        die "unsafe headers archive (absolute or .. path)"
+    fi
+    hdr_list=$(tar tzf "$HDR_FILE")
+    HDR_STRIP=""
+    if printf '%s\n' "$hdr_list" | grep -Eq '^(\./)?Makefile$'; then
+        HDR_STRIP=""
+    elif printf '%s\n' "$hdr_list" | grep -Eq '^[^/]+/(\./)?Makefile$'; then
+        HDR_STRIP="--strip-components=1"
+    else
+        die "headers.tar.gz lacks a top-level Makefile"
+    fi
     if [ -f "$DIR/kb/append" ]; then
         cp "$DIR/kb/append" "$DIR/append"
     else
@@ -179,7 +195,7 @@ done
 if [ "$KIND" = "uploaded-bundle" ] && [ -f "$DIR/kb/headers.tar.gz" ]; then
     scp -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "$KEY" -P "$PORT" \
         "$DIR/kb/headers.tar.gz" lab@127.0.0.1:/tmp/kb-headers.tar.gz
-    vmrun "sudo -n mkdir -p /usr/src/linux-headers-$KERNEL && sudo -n tar xzf /tmp/kb-headers.tar.gz -C /usr/src/linux-headers-$KERNEL && sudo -n mkdir -p /lib/modules/$KERNEL && sudo -n ln -sfn /usr/src/linux-headers-$KERNEL /lib/modules/$KERNEL/build" \
+    vmrun "sudo -n mkdir -p /usr/src/linux-headers-$KERNEL && sudo -n tar xzf /tmp/kb-headers.tar.gz $HDR_STRIP -C /usr/src/linux-headers-$KERNEL && sudo -n mkdir -p /lib/modules/$KERNEL && sudo -n ln -sfn /usr/src/linux-headers-$KERNEL /lib/modules/$KERNEL/build && sudo -n test -f /lib/modules/$KERNEL/build/Makefile" \
         || die "failed to install uploaded kernel headers"
 fi
 

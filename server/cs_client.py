@@ -126,7 +126,9 @@ def main():
     ap.add_argument("--trigger-secret",
                     default=os.environ.get("TRIGGER_SECRET", ""))
     ap.add_argument("--upload-headers", action="store_true")
-    ap.add_argument("--timeout", type=int, default=900)
+    ap.add_argument("--timeout", type=int,
+                    default=int(os.environ.get("CS_TIMEOUT", "7200")),
+                    help="poll timeout seconds; 0 waits until the service returns")
     a = ap.parse_args()
 
     # Secrets on the command line are readable by every local user via
@@ -170,8 +172,8 @@ def main():
 
     jid = body["job"]
     print(f"[*] job {jid} queued")
-    deadline = time.time() + a.timeout
-    while time.time() < deadline:
+    deadline = time.time() + a.timeout if a.timeout > 0 else None
+    while deadline is None or time.time() < deadline:
         time.sleep(2)
         st, body, _ = api(a.server, f"/job/{jid}", token=a.token)
         if st != 200:

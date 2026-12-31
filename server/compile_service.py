@@ -73,6 +73,7 @@ GH_REF = os.environ.get("GH_REF", "main")
 CI_SUITE = os.environ.get("CS_CI_SUITE", "all")
 CI_TIMEOUT = float(os.environ.get("CS_CI_TIMEOUT", "7200"))
 CI_POLL = float(os.environ.get("CS_CI_POLL", "5"))
+CI_CALLBACK_GRACE = float(os.environ.get("CS_CI_CALLBACK_GRACE", "30"))
 CS_CI_TOKEN = os.environ.get("CS_CI_TOKEN", TOKEN)
 CI_REQUIRED = os.environ.get("CS_CI_REQUIRED", "1").lower() not in ("0", "false", "no")
 _hist_lock = threading.Lock()
@@ -178,10 +179,21 @@ def _ci_error(code, message, check=None, extra=None):
     return err
 
 
+def cleanup_bundle(job):
+    path = getattr(job, "bundle", None)
+    if path:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        job.bundle = None
+
+
 def fail_job(job, stage, code, message, check=None, extra=None):
     job.state = "failed"
     job.stage = stage
     job.error = _ci_error(code, message, check, extra)
+    cleanup_bundle(job)
     job.ci_event.set()
     log_op("job_fail", {"job": job.id, "kernel": job.kver, "stage": stage,
                         "code": code, "check": (check or {}).get("index")})
@@ -316,6 +328,10 @@ def create_bundle(job, src, built):
     dist_src = os.path.join(src, "dist")
     if os.path.isdir(dist_src):
         shutil.copytree(dist_src, os.path.join(bdir, "dist"))
+        for keyname in (".blob_key", "blob.key"):
+            kp = os.path.join(bdir, "dist", keyname)
+            if os.path.exists(kp):
+                os.unlink(kp)
     cfg_src = os.path.join(src, "config.mk")
     if os.path.isfile(cfg_src):
         shutil.copy2(cfg_src, os.path.join(bdir, "config.mk"))
@@ -464,6 +480,7 @@ def apply_ci_result(job, result):
         job.state = "done"
         job.stage = "done"
         job.error = None
+        cleanup_bundle(job)
         log_op("test_pass", {"job": job.id, "kernel": job.kver,
                              "sha": job.sha, "run": job.run_id})
         return
@@ -509,8 +526,8 @@ def run_ci_gate(job):
             except Exception:
                 st = {}
             if st.get("status") == "completed":
-                # Callback may still be in flight; give it a short grace period.
-                if job.ci_event.wait(5):
+                # Callback may still be in flight; give it a bounded grace window.
+                if job.ci_event.wait(CI_CALLBACK_GRACE):
                     if job.ci_result is not None:
                         apply_ci_result(job, job.ci_result)
                         return

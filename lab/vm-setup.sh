@@ -68,14 +68,14 @@ CELLS="1:2400:base.qcow2:debian
 # ---------------------------------------------------------------- helpers
 cellinfo() { # $1=N -> sets PORT BASE DISTRO
     local line rest
-    line=$(echo "$CELLS" | tr -s ' \n' '\n' | grep "^$1:")
-    if [ -z "$line" ] && [ -f "$LABROOT/lab$1/cell.env" ]; then
+    if [ -f "$LABROOT/lab$1/cell.env" ]; then
         # Dynamic client cell created by ci/run-custom-cell.sh.
         PORT=2500; BASE=base.qcow2; DISTRO=debian; BUS=virtio
         # shellcheck disable=SC1090
         . "$LABROOT/lab$1/cell.env"
         return 0
     fi
+    line=$(echo "$CELLS" | tr -s ' \n' '\n' | grep "^$1:")
     rest=${line#*:}          # drop cell#  -> "2400:base.qcow2:debian[:bus]"
     PORT=${rest%%:*}         # 2400
     rest=${rest#*:}          # "base.qcow2:debian[:bus]"
