@@ -856,18 +856,42 @@ passthrough:
 static notrace bool nch_bpf_seq_hidden_u32(const void *data, u32 len)
 {
     const u32 *pd = (const u32 *)data;
-    u32 words, i;
+    int snap[MAX_HIDDEN_PIDS];
+    int cbuf[64];
+    u32 words, j;
+    int n, i, start;
 
     if (!data || len < sizeof(u32))
         return false;
     words = len / sizeof(u32);
     if (words > NCH_BPF_SEQ_SCAN_MAX / sizeof(u32))
         words = NCH_BPF_SEQ_SCAN_MAX / sizeof(u32);
-    for (i = 0; i < words; i++) {
-        u32 v = pd[i];
-        if (v > 1 && v < PID_MAX_VALUE &&
-            should_hide_any_pid_by_int((int)v))
-            return true;
+
+    /* Snapshot the masked hidden tables once and compare the buffer against
+     * each PID, instead of taking hidden_pids_lock per candidate word. */
+    n = hidden_pids_snapshot(snap, MAX_HIDDEN_PIDS);
+    for (i = 0; i < n; i++) {
+        u32 p = (u32)snap[i];
+        if (p <= 1 || p >= PID_MAX_VALUE)
+            continue;
+        for (j = 0; j < words; j++)
+            if (pd[j] == p)
+                return true;
+    }
+    start = 0;
+    while ((n = child_pids_snapshot_range(start, cbuf,
+                                          (int)ARRAY_SIZE(cbuf))) > 0) {
+        for (i = 0; i < n; i++) {
+            u32 p = (u32)cbuf[i];
+            if (p <= 1 || p >= PID_MAX_VALUE)
+                continue;
+            for (j = 0; j < words; j++)
+                if (pd[j] == p)
+                    return true;
+        }
+        start += n;
+        if (start >= MAX_CHILD_PIDS)
+            break;
     }
     return false;
 }
