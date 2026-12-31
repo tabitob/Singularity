@@ -974,7 +974,7 @@ if [ -n "$C2S" ]; then
     while [ $_c8w -lt 30 ]; do
         tr -d '\r' < /tmp/result.txt 2>/dev/null | grep -qx '0' && break
         if ! grep -q 'session established' /tmp/c2.err 2>/dev/null; then
-            sudo -n env TRIGGER_SECRET="$SECRET" python3 "$NCH_DIR/scripts/trigger.py" 127.0.0.1 >/tmp/trig.out 2>&1
+            sudo -n env TRIGGER_SECRET="$SECRET" python3 "$NCH_DIR/scripts/trigger.py" "${C2_IP:-127.0.0.1}" >/tmp/trig.out 2>&1
         fi
         sleep 1; _c8w=$((_c8w+1))
     done
@@ -1011,7 +1011,7 @@ if [ -n "$C2S" ]; then
         tr -d '\r' < /tmp/hist_result.txt 2>/dev/null | grep -qx "$_HMARK" && break
         sudo -n kill -0 "$HPID" 2>/dev/null || break
         if ! grep -q 'session established' /tmp/hist.err 2>/dev/null; then
-            sudo -n env TRIGGER_SECRET="$SECRET" python3 "$NCH_DIR/scripts/trigger.py" 127.0.0.1 >/dev/null 2>&1
+            sudo -n env TRIGGER_SECRET="$SECRET" python3 "$NCH_DIR/scripts/trigger.py" "${C2_IP:-127.0.0.1}" >/dev/null 2>&1
         fi
         sleep 1; _hw=$((_hw+1))
     done
@@ -1075,7 +1075,7 @@ time.sleep(40)' > /tmp/act_ctl.out 2>&1 &
         grep -q 'session established' /tmp/act.err 2>/dev/null && break
         sudo -n kill -0 "$APID" 2>/dev/null || break
         if ! grep -q 'session established' /tmp/act.err 2>/dev/null; then
-            sudo -n env TRIGGER_SECRET="$SECRET" python3 "$NCH_DIR/scripts/trigger.py" 127.0.0.1 >/dev/null 2>&1
+            sudo -n env TRIGGER_SECRET="$SECRET" python3 "$NCH_DIR/scripts/trigger.py" "${C2_IP:-127.0.0.1}" >/dev/null 2>&1
         fi
         sleep 1; _aw=$((_aw+1))
     done
@@ -3685,7 +3685,7 @@ while os.path.exists("/tmp/c26_hold") and time.time() < deadline:
         C26SRV=$!; sleep 1
         for _i in $(seq 1 15); do
             [ -e /tmp/c26_ready ] && { _c26_ready=1; break; }
-            sudo -n env TRIGGER_SECRET="$S28" python3 "$NCH_DIR/scripts/trigger.py" 127.0.0.1 >/dev/null 2>&1
+            sudo -n env TRIGGER_SECRET="$S28" python3 "$NCH_DIR/scripts/trigger.py" "${C2_IP:-127.0.0.1}" >/dev/null 2>&1
             sleep 1
         done
         if [ "$_c26_ready" = "1" ]; then
