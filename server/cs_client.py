@@ -15,13 +15,12 @@ Exit codes: 0 ok, 2 service error, 3 verification failure, 4 headers needed.
 """
 import argparse
 import hashlib
-import io
 import json
 import os
 import platform
 import subprocess
 import sys
-import tarfile
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -53,21 +52,28 @@ def _first_line(path):
 
 
 def collect_headers(kver):
-    """tar the build tree (+ real source dir if it is a symlink target)."""
-    rel = kver
-    build = f"/lib/modules/{rel}/build"
+    """Stage dereferenced headers (including split Ubuntu base) as build/."""
+    build = f"/lib/modules/{kver}/build"
     if not os.path.isdir(build):
         raise SystemExit("no kernel headers locally — run as root on the target")
-
-    real = os.path.realpath(build)
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
-        # service layout: <kver>/build
-        tf.add(real, arcname=f"{rel}/build")
-        src_root = f"/usr/src/linux-headers-{rel}"
-        if os.path.isdir(src_root) and not real.startswith(src_root):
-            tf.add(src_root, arcname=f"{rel}/src")
-    return buf.getvalue()
+    kbase = kver[:-len("-generic")] if kver.endswith("-generic") else kver
+    with tempfile.TemporaryDirectory(prefix=".hdrstage_") as tmp:
+        stage = os.path.join(tmp, "build")
+        os.makedirs(stage)
+        subprocess.run(["cp", "-rL", build + "/.", stage + "/"],
+                       stderr=subprocess.DEVNULL)
+        base = f"/usr/src/linux-headers-{kbase}"
+        if kbase != kver and os.path.isdir(base):
+            subprocess.run(["cp", "-rLn", base + "/.", stage + "/"],
+                           stderr=subprocess.DEVNULL)
+        if (not os.path.isdir(os.path.join(stage, "include")) or
+                not os.path.isfile(os.path.join(stage, "Makefile"))):
+            raise SystemExit("kernel headers incomplete at " + build)
+        p = subprocess.run(["tar", "-czf", "-", "-C", tmp, "build"],
+                           capture_output=True)
+        if p.returncode != 0 or not p.stdout:
+            raise SystemExit("failed to archive kernel headers")
+        return p.stdout
 
 
 def api(server, path, method="GET", data=None, token=None, raw=False):

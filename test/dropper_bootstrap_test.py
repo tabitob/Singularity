@@ -103,6 +103,85 @@ class DropperBootstrapTest(unittest.TestCase):
         self.assertEqual(out["strategy"], "compile-service")
         self.assertEqual(out["compile_service"], "http://cs.example:8099")
 
+    def test_header_upload_merges_and_dereferences(self):
+        src = (REPO / "dropper" / "drop.sh").read_text()
+        start = src.index("cs_upload_headers() {")
+        end = src.index("\n}\n", start) + 3
+        func = src[start:end]
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            cs_port = s.getsockname()[1]
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            build = root / "build"
+            (build / "include" / "generated").mkdir(parents=True)
+            (build / "Makefile").write_text("all:\n")
+            (build / "include" / "generated" / "utsrelease.h").write_text(
+                '"6.8.0-test-generic"\n')
+            (build / "padding.bin").write_bytes(os.urandom(4096))
+            external = root / "external-scripts"
+            external.mkdir()
+            (external / "helper.mk").write_text("ok\n")
+            (build / "scripts").symlink_to(external, target_is_directory=True)
+            base = root / "base"
+            (base / "include").mkdir(parents=True)
+            (base / "Makefile").write_text("base:\n")
+            (base / "base-only.txt").write_text("from-base\n")
+            work = root / "work"
+            work.mkdir()
+            env = os.environ.copy()
+            env.update({
+                "CS_CI_REQUIRED": "0",
+                "CS_WORK": str(work),
+                "CS_TOKEN": self.token,
+                "CS_PORT": str(cs_port),
+                "CS_BIND": "127.0.0.1",
+            })
+            proc = subprocess.Popen(
+                [sys.executable, str(REPO / "server" / "compile_service.py")],
+                cwd=str(REPO), env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            try:
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    if proc.poll() is not None:
+                        self.fail(f"compile_service exited: {proc.stdout.read()}")
+                    try:
+                        req = urllib.request.Request(
+                            f"http://127.0.0.1:{cs_port}/info",
+                            headers={"X-Token": self.token})
+                        urllib.request.urlopen(req, timeout=1).read()
+                        break
+                    except (OSError, urllib.error.URLError):
+                        time.sleep(0.05)
+                script = (
+                    "KVER=6.8.0-test-generic\n"
+                    f"CS_URL=http://127.0.0.1:{cs_port}\n"
+                    f"CS_TOKEN={self.token}\n"
+                    f"WORK={shlex.quote(str(work))}\n"
+                    f"CS_HEADERS_BUILD_DIR={shlex.quote(str(build))}\n"
+                    f"CS_HEADERS_BASE_DIR={shlex.quote(str(base))}\n"
+                    + func + "\n"
+                    + "cs_upload_headers\n"
+                )
+                p = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c", script],
+                    capture_output=True, text=True, timeout=20)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                hdr = work / "headers" / "6.8.0-test-generic" / "build"
+                self.assertTrue((hdr / "include" / "generated" / "utsrelease.h").is_file())
+                self.assertTrue((hdr / "scripts" / "helper.mk").is_file())
+                self.assertTrue((hdr / "base-only.txt").is_file())
+                self.assertFalse((hdr / "scripts").is_symlink())
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                proc.stdout.close()
+
     def test_run_loader_executes_from_memfd(self):
         src = (REPO / "dropper" / "drop.sh").read_text()
         start = src.index("run_loader() {")
