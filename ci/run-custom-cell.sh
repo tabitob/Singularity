@@ -27,7 +27,7 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 [ -f "$DESC" ] || die "descriptor missing: $DESC"
 
 # Descriptor fields (tab-separated; python keeps the shell parsing trivial).
-IFS=$'\t' read -r KIND BASE_IMAGE DISTRO KERNEL_PKG HEADERS_PKG ARCH BUNDLE_SHA < <(
+IFS=$'\t' read -r KIND BASE_IMAGE DISTRO KERNEL_PKG HEADERS_PKG ARCH BUNDLE_SHA PACKAGE_VERSION HEADERS_COMMON_PKG MODULES_PKG < <(
 python3 - "$DESC" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -36,12 +36,15 @@ def s(k):
     return str(v).replace("\t", " ").replace("\n", " ")
 print("\t".join(s(k) for k in (
     "kind", "base_image", "distro", "kernel_pkg", "headers_pkg", "arch",
-    "bundle_sha256")))
+    "bundle_sha256", "package_version", "headers_common_pkg", "modules_pkg")))
 PY
 )
 KIND="${KIND:-distro-package}"
 BASE_IMAGE="${BASE_IMAGE:-base.qcow2}"
 ARCH="${ARCH:-x86_64}"
+PACKAGE_VERSION="${PACKAGE_VERSION:-}"
+HEADERS_COMMON_PKG="${HEADERS_COMMON_PKG:-}"
+MODULES_PKG="${MODULES_PKG:-}"
 case "$ARCH" in x86_64|amd64) ;; *) die "unsupported arch for QEMU cell: $ARCH" ;; esac
 
 mkdir -p "$IMGDIR" "$LABROOT"
@@ -199,6 +202,36 @@ if [ "$KIND" = "uploaded-bundle" ] && [ -f "$DIR/kb/headers.tar.gz" ]; then
         || die "failed to install uploaded kernel headers"
 fi
 
+fetch_lp_deb() { # pkg version arch
+    local pkg="$1" ver="$2" arch="$3"
+    local f="${pkg}_${ver}_${arch}.deb"
+    [ -s "$DIR/debs/$f" ] && return 0
+    mkdir -p "$DIR/debs"
+    if ! wget -q --timeout=60 --tries=3 -O "$DIR/debs/$f" \
+        "https://launchpad.net/ubuntu/+archive/primary/+files/$f"; then
+        rm -f "$DIR/debs/$f"
+        return 1
+    fi
+    [ -s "$DIR/debs/$f" ]
+}
+
+install_launchpad_kernel_debs() {
+    [ -n "$PACKAGE_VERSION" ] || return 1
+    local headers_common="$HEADERS_COMMON_PKG"
+    local modules_pkg="$MODULES_PKG"
+    [ -n "$headers_common" ] || headers_common="linux-headers-${KERNEL%-generic}"
+    [ -n "$modules_pkg" ] || modules_pkg="linux-modules-$KERNEL"
+    echo "[*] apt lacks $KERNEL_PKG; fetching exact $PACKAGE_VERSION debs from Launchpad"
+    fetch_lp_deb "$KERNEL_PKG" "$PACKAGE_VERSION" amd64 || return 1
+    fetch_lp_deb "$HEADERS_PKG" "$PACKAGE_VERSION" amd64 || return 1
+    fetch_lp_deb "$modules_pkg" "$PACKAGE_VERSION" amd64 || return 1
+    fetch_lp_deb "$headers_common" "$PACKAGE_VERSION" all || return 1
+    scp -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "$KEY" -P "$PORT" \
+        "$DIR/debs/"*.deb lab@127.0.0.1:/tmp/ || return 1
+    vmrun "sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends /tmp/*.deb" || return 1
+    return 0
+}
+
 if [ "$KIND" = "distro-package" ]; then
     [ -n "$KERNEL_PKG" ] || die "distro-package descriptor lacks kernel_pkg"
     echo "[*] installing $KERNEL_PKG in $CELL"
@@ -211,9 +244,11 @@ if [ "$KIND" = "distro-package" ]; then
             ;;
         *)
             if ! vmrun "sudo -n apt-get update -yq && sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends '$KERNEL_PKG' '${HEADERS_PKG:-$KERNEL_PKG}'"; then
-                vmrun "sudo -n sed -i -E 's|https?://([a-z0-9.-]*archive\\.ubuntu\\.com|security\\.ubuntu\\.com)/ubuntu|http://old-releases.ubuntu.com/ubuntu|g; s|https?://([a-z0-9.-]*)\\.debian\\.org/debian|http://archive.debian.org/debian|g' /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true" >/dev/null 2>&1 || true
-                vmrun "sudo -n apt-get -o Acquire::Check-Valid-Until=false update -yq && sudo -n DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Check-Valid-Until=false install -yq --no-install-recommends '$KERNEL_PKG' '${HEADERS_PKG:-$KERNEL_PKG}'" \
-                    || die "apt kernel install failed"
+                if ! install_launchpad_kernel_debs; then
+                    vmrun "sudo -n sed -i -E 's|https?://([a-z0-9.-]*archive\\.ubuntu\\.com|security\\.ubuntu\\.com)/ubuntu|http://old-releases.ubuntu.com/ubuntu|g; s|https?://([a-z0-9.-]*)\\.debian\\.org/debian|http://archive.debian.org/debian|g' /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true" >/dev/null 2>&1 || true
+                    vmrun "sudo -n apt-get -o Acquire::Check-Valid-Until=false update -yq && sudo -n DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Check-Valid-Until=false install -yq --no-install-recommends '$KERNEL_PKG' '${HEADERS_PKG:-$KERNEL_PKG}'" \
+                        || die "apt kernel install failed"
+                fi
             fi
             vmrun "sudo -n update-grub >/dev/null 2>&1 || true" || true
             ;;
