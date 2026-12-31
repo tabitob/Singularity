@@ -137,6 +137,7 @@ load_config() {
     [ -n "$C2_PORT" ] || C2_PORT=8443
     [ "${#SECRET}" -eq 32 ] || { echo "invalid TRIGGER_SECRET in config.mk" >&2; exit 1; }
     export TRIGGER_SECRET="$SECRET" C2_IP C2_PORT
+    echo "[*] gate config: C2_IP=$C2_IP C2_PORT=$C2_PORT"
     case "$C2_IP" in
         127.*|::1|localhost) ;;
         *)
