@@ -50,7 +50,8 @@ _run() {
     local _name="$1"; shift
     local _out _rc=0
     _out=$(timeout 20 "$@" 2>&1) || _rc=$?
-    if [ "$_rc" -eq 0 ]; then
+    if [ "$_rc" -eq 0 ] && \
+       ! printf '%s' "$_out" | grep -qE '!!!|Remnant|malformed|DONE truncated'; then
         ok "post-reboot $_name rc=0"
     else
         bad "post-reboot $_name rc=$_rc ($(printf '%s' "$_out" | head -c 160 | tr '\n' '|'))"
