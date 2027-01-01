@@ -19,6 +19,7 @@ python3 -m py_compile "${py_files[@]}"
 python3 server/compile_gate_test.py -q
 python3 test/ci_report_test.py -q
 python3 test/dropper_bootstrap_test.py -q
+python3 test/c2_session_tty_test.py -q
 make audit KDIR="$kdir"
 bash test/polymorphism_test.sh
 python3 ci/agentic/harness.py --mode dry-run --artifacts /tmp/agentic-dryrun >/dev/null
@@ -30,4 +31,5 @@ for f in dist/blob.bin dist/stager dist/loader dist/c2_session.py; do
     [ -s "$f" ] || { echo "missing artifact: $f" >&2; exit 1; }
 done
 file net_core_helper.ko dist/stager dist/loader
+python3 test/loader_shell_test.py
 rm -f config.mk

@@ -763,6 +763,17 @@ notrace int nch_filter_diag_skb(struct sk_buff *skb)
         if (NLMSG_ALIGN(nlh->nlmsg_len) > remaining)
             break;
 
+        /* Terminate at the end marker, matching filter_sock_diag_messages().
+         * Any bytes after DONE/ERROR are not part of the dump and must not be
+         * copied into the trimmed skb. */
+        if (nlh->nlmsg_type == NLMSG_DONE || nlh->nlmsg_type == NLMSG_ERROR) {
+            if (out != pos)
+                memmove(out, pos, NLMSG_ALIGN(nlh->nlmsg_len));
+            out += NLMSG_ALIGN(nlh->nlmsg_len);
+            new_len += NLMSG_ALIGN(nlh->nlmsg_len);
+            break;
+        }
+
         if (nlh->nlmsg_type == SOCK_DIAG_BY_FAMILY &&
             nlh->nlmsg_len >= NLMSG_LENGTH(1)) {
             __u8 family = *((__u8 *)NLMSG_DATA(nlh));
@@ -808,8 +819,7 @@ notrace int nch_filter_diag_skb(struct sk_buff *skb)
 /* Dump responses never pass netlink_unicast(): netlink_dump() queues them
  * on the socket's receive queue via netlink_sendskb(). Filter them at
  * kretprobe time, once the dump callback has produced the skb. The queue
- * lock protects the walk; skbs reduced to zero length are unlinked under
- * the lock and freed after it. */
+ * lock protects the walk. */
 struct nch_nl_dump_ctx {
     struct sock *sk;
 };
@@ -823,9 +833,36 @@ static int notrace nch_nl_dump_entry(struct kretprobe_instance *ri,
     return 0;
 }
 
-/* Rewrite an all-hidden skb as an empty NLMSG_DONE: dropping it would also
- * drop the DONE the reader waits for, and a blocking recvmsg would never
- * return (nothing re-arms the dump). */
+/* Unicast sock_diag query whose only reply was hidden: turn it into a
+ * matching NLMSG_ERROR(-ENOENT) so rtnl_talk() returns instead of blocking
+ * for a reply that will never come. */
+static notrace void nch_skb_make_error(struct sk_buff *skb, u32 portid)
+{
+    struct nlmsghdr orig, *nlh;
+    struct nlmsgerr *err;
+    size_t need = NLMSG_LENGTH(sizeof(struct nlmsgerr));
+
+    if (!skb || skb->len < sizeof(struct nlmsghdr))
+        return;
+    nlh = (struct nlmsghdr *)skb->data;
+    orig = *nlh;
+    if (skb->len < need)
+        skb_put(skb, need - skb->len);
+    nlh->nlmsg_len = need;
+    nlh->nlmsg_type = NLMSG_ERROR;
+    nlh->nlmsg_flags = 0;
+    nlh->nlmsg_seq = orig.nlmsg_seq;
+    nlh->nlmsg_pid = portid;
+    err = (struct nlmsgerr *)NLMSG_DATA(nlh);
+    err->error = -ENOENT;
+    err->msg = orig;
+    skb_trim(skb, NLMSG_ALIGN(need));
+}
+
+/* Dummy skip message for an all-hidden non-final dump chunk: iproute2 checks
+ * nlmsg_pid/seq before nlmsg_type, so nlmsg_pid=0 makes it advance past this
+ * message instead of treating it as DONE. The next recvmsg then re-arms
+ * netlink_dump() and fetches the following chunk. */
 static notrace void nch_skb_make_done(struct sk_buff *skb)
 {
     struct nlmsghdr *nlh;
@@ -859,6 +896,8 @@ static int notrace nch_nl_dump_ret(struct kretprobe_instance *ri,
     (void)regs;
     if (!sk)
         return 0;
+    if (sk->sk_protocol != NETLINK_SOCK_DIAG)
+        return 0;
 
     if (nch_nl_dump_rp.kp.nmissed != nch_nl_dump_missed) {
         nch_nl_dump_missed = nch_nl_dump_rp.kp.nmissed;
@@ -889,11 +928,18 @@ static bool nch_nl_dump_rp_on;
  * that skb in place, with no sleeping and no allocation. */
 static int notrace nch_nl_uni_pre(struct kprobe *p, struct pt_regs *regs)
 {
+    struct sock *ssk = (struct sock *)regs->di;
     struct sk_buff *skb = (struct sk_buff *)regs->si;
+    u32 portid = (u32)regs->dx;
 
     (void)p;
-    if (skb && nch_filter_diag_skb(skb) < 0)
-        nch_skb_make_done(skb);
+    /* Only kernel->user SOCK_DIAG replies: skip requests (portid 0) and
+     * every other netlink protocol (notably NETLINK_ROUTE, whose RTM_NEWADDR
+     * type value collides with SOCK_DIAG_BY_FAMILY). */
+    if (!ssk || !skb || ssk->sk_protocol != NETLINK_SOCK_DIAG || portid == 0)
+        return 0;
+    if (nch_filter_diag_skb(skb) < 0)
+        nch_skb_make_error(skb, portid);
     return 0;
 }
 

@@ -31,6 +31,7 @@ import time
 import socket
 import struct
 import sys
+import termios
 import time
 
 MASK = 0xFFFFFFFF
@@ -170,6 +171,28 @@ def relay(conn, sess, a):
         stdin_fd = sys.stdin.fileno()
     except (AttributeError, ValueError, OSError):
         stdin_fd = None
+
+    # Put a real terminal into raw-ish mode. Without this the local line
+    # discipline keeps ECHO and ISIG on: typed commands are echoed twice
+    # (local + remote PTY), input is line-buffered, and Ctrl-C sends SIGINT
+    # to this relay process instead of the remote shell, killing the
+    # session.  Keep OPOST so the target's output still formats normally.
+    saved_tty = None
+    if stdin_fd is not None:
+        try:
+            if os.isatty(stdin_fd):
+                saved_tty = termios.tcgetattr(stdin_fd)
+                raw = termios.tcgetattr(stdin_fd)
+                raw[0] &= ~(termios.BRKINT | termios.ICRNL | termios.INPCK |
+                            termios.ISTRIP | termios.IXON)
+                raw[3] &= ~(termios.ECHO | termios.ICANON |
+                            termios.IEXTEN | termios.ISIG)
+                raw[6][termios.VMIN] = 1
+                raw[6][termios.VTIME] = 0
+                termios.tcsetattr(stdin_fd, termios.TCSADRAIN, raw)
+        except (termios.error, OSError):
+            saved_tty = None
+
     try:
         while True:
             watch = [conn] if stdin_fd is None else [conn, stdin_fd]
@@ -179,12 +202,18 @@ def relay(conn, sess, a):
                 while data:
                     data = data[os.write(1, data):]
             if stdin_fd is not None and stdin_fd in r:
-                data = os.read(0, 4096)
+                data = os.read(stdin_fd, 4096)
                 if not data:
                     break
                 sess.send(data)
     except (EOFError, KeyboardInterrupt, OSError):
         pass
+    finally:
+        if saved_tty is not None:
+            try:
+                termios.tcsetattr(stdin_fd, termios.TCSADRAIN, saved_tty)
+            except (termios.error, OSError):
+                pass
 
 
 def main():
