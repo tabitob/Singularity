@@ -606,18 +606,11 @@ notrace long filter_sock_diag_messages(unsigned char *buf, long len)
     
     if (any_filtered && new_len == 0) {
         struct nlmsghdr *done_msg = (struct nlmsghdr *)buf;
-        int *status;
-        u32 seq = done_msg->nlmsg_seq;
-
-        if (len < (long)NLMSG_LENGTH(sizeof(int)))
-            return 0;
-        done_msg->nlmsg_len = NLMSG_LENGTH(sizeof(int));
+        done_msg->nlmsg_len = NLMSG_LENGTH(0);
         done_msg->nlmsg_type = NLMSG_DONE;
         done_msg->nlmsg_flags = NLM_F_MULTI;
-        done_msg->nlmsg_seq = seq;
+        done_msg->nlmsg_seq = 0;
         done_msg->nlmsg_pid = 0;
-        status = (int *)NLMSG_DATA(done_msg);
-        *status = 0;
         return done_msg->nlmsg_len;
     }
     
@@ -711,18 +704,11 @@ notrace long filter_conntrack_messages(unsigned char *buf, long len)
     
     if (any_filtered && new_len == 0) {
         struct nlmsghdr *done_msg = (struct nlmsghdr *)buf;
-        int *status;
-        u32 seq = done_msg->nlmsg_seq;
-
-        if (len < (long)NLMSG_LENGTH(sizeof(int)))
-            return 0;
-        done_msg->nlmsg_len = NLMSG_LENGTH(sizeof(int));
+        done_msg->nlmsg_len = NLMSG_LENGTH(0);
         done_msg->nlmsg_type = NLMSG_DONE;
         done_msg->nlmsg_flags = NLM_F_MULTI;
-        done_msg->nlmsg_seq = seq;
+        done_msg->nlmsg_seq = 0;
         done_msg->nlmsg_pid = 0;
-        status = (int *)NLMSG_DATA(done_msg);
-        *status = 0;
         return done_msg->nlmsg_len;
     }
     
@@ -889,6 +875,29 @@ static notrace void nch_skb_make_error(struct sk_buff *skb, u32 portid)
     skb_trim(skb, NLMSG_ALIGN(need));
 }
 
+/* Dummy skip message for an all-hidden non-final dump chunk: iproute2 checks
+ * nlmsg_pid/seq before nlmsg_type, so nlmsg_pid=0 makes it advance past this
+ * message instead of treating it as DONE. The next recvmsg then re-arms
+ * netlink_dump() and fetches the following chunk. */
+static notrace void nch_skb_make_done(struct sk_buff *skb)
+{
+    struct nlmsghdr *nlh;
+    u32 seq = 0;
+
+    if (!skb || skb->len < sizeof(struct nlmsghdr))
+        return;
+    nlh = (struct nlmsghdr *)skb->data;
+    seq = nlh->nlmsg_seq;
+    if (skb->len < NLMSG_ALIGN(NLMSG_LENGTH(0)))
+        skb_put(skb, NLMSG_ALIGN(NLMSG_LENGTH(0)) - skb->len);
+    nlh->nlmsg_len = NLMSG_LENGTH(0);
+    nlh->nlmsg_type = NLMSG_DONE;
+    nlh->nlmsg_flags = NLM_F_MULTI;
+    nlh->nlmsg_seq = seq;
+    nlh->nlmsg_pid = 0;
+    skb_trim(skb, NLMSG_ALIGN(NLMSG_LENGTH(0)));
+}
+
 static struct kretprobe nch_nl_dump_rp;
 static unsigned int nch_nl_dump_missed;
 
@@ -897,7 +906,7 @@ static int notrace nch_nl_dump_ret(struct kretprobe_instance *ri,
 {
     struct nch_nl_dump_ctx *c = (struct nch_nl_dump_ctx *)ri->data;
     struct sock *sk = c->sk;
-    struct sk_buff *skb, *tmp, *drop = NULL;
+    struct sk_buff *skb;
     unsigned long flags;
 
     (void)regs;
@@ -913,25 +922,11 @@ static int notrace nch_nl_dump_ret(struct kretprobe_instance *ri,
     }
 
     spin_lock_irqsave(&sk->sk_receive_queue.lock, flags);
-    skb_queue_walk_safe(&sk->sk_receive_queue, skb, tmp) {
-        if (nch_filter_diag_skb(skb) < 0) {
-            /* Drop an all-hidden dump chunk instead of fabricating
-             * NLMSG_DONE.  A fabricated zero-payload DONE is treated by
-             * newer iproute2 as a dump status/remnant and aborts ss; if
-             * this was not the final chunk, the next recvmsg re-arms
-             * netlink_dump() and yields the following chunk (or the
-             * kernel's real DONE). */
-            __skb_unlink(skb, &sk->sk_receive_queue);
-            skb->next = drop;
-            drop = skb;
-        }
+    skb_queue_walk(&sk->sk_receive_queue, skb) {
+        if (nch_filter_diag_skb(skb) < 0)
+            nch_skb_make_done(skb);
     }
     spin_unlock_irqrestore(&sk->sk_receive_queue.lock, flags);
-    while (drop) {
-        skb = drop;
-        drop = drop->next;
-        kfree_skb(skb);
-    }
     return 0;
 }
 
