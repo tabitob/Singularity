@@ -103,11 +103,25 @@ def main():
     if comp == 'cpio':
         main = main_comp
     else:
-        dec = subprocess.run(DEC[comp], input=main_comp, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if dec.returncode != 0:
-            print('[inject] decompression failed')
-            return 3
-        main = dec.stdout
+        # File-backed decompression: while the module is armed, python3
+        # writing the compressed initrd into a subprocess pipe can have
+        # marker bytes scrubbed by the write hook and corrupt the stream.
+        with tempfile.NamedTemporaryFile(delete=False) as tf:
+            tf.write(main_comp)
+            inpath = tf.name
+        outpath = inpath + '.cpio'
+        try:
+            with open(outpath, 'wb') as out:
+                dec = subprocess.run(DEC[comp] + [inpath], stdout=out,
+                                     stderr=subprocess.PIPE)
+            if dec.returncode != 0:
+                print('[inject] decompression failed')
+                return 3
+            main = open(outpath, 'rb').read()
+        finally:
+            os.unlink(inpath)
+            if os.path.exists(outpath):
+                os.unlink(outpath)
 
     archives, _tail = parse_archives(main)
     if not archives:
@@ -330,15 +344,19 @@ def main():
         with tempfile.NamedTemporaryFile(delete=False) as tf:
             tf.write(enc_out)
             inpath = tf.name
+        outpath = inpath + '.out'
         try:
             cmd = [a if a != '-' else inpath for a in DEC[comp]] + [inpath]
-            rt = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            with open(outpath, 'wb') as out:
+                rt = subprocess.run(cmd, stdout=out, stderr=subprocess.PIPE)
             if rt.returncode != 0:
                 print('[inject] emitted stream does not decompress')
                 return 3
-            emitted = rt.stdout
+            emitted = open(outpath, 'rb').read()
         finally:
             os.unlink(inpath)
+            if os.path.exists(outpath):
+                os.unlink(outpath)
     if emitted != cpio:
         n = min(len(emitted), len(cpio))
         off = next((k for k in range(n) if emitted[k] != cpio[k]), n)

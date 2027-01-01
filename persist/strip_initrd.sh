@@ -36,21 +36,63 @@ def detect(d):
 # raw cpio) so strip and inject can never disagree about the layout.
 sys.path.insert(0, os.path.dirname(edit))
 from initrd_inject import split_initrd
+from cpio_edit import parse_archives, clean_name, ARTIFACTS
+
 parts = split_initrd(data)
 if not parts:
     sys.exit(3)
 early, main, comp = parts
 
+def decompress_to_file(blob, key, outpath, work):
+    """Decompress via a regular temp file, never a pipe.
+
+    While the module is armed, the write hook filters pipe writes from
+    non-archive processes; python3 writing a compressed initrd or a binary
+    cpio into a subprocess pipe gets marker bytes scrubbed and corrupts the
+    stream.  File-backed I/O (fd>=3, not a pipe) is not filtered.
+    """
+    if key == 'cpio':
+        open(outpath, 'wb').write(blob)
+        return True
+    inpath = outpath + '.comp'
+    open(inpath, 'wb').write(blob)
+    try:
+        with open(outpath, 'wb') as out:
+            r = subprocess.run(DEC[key] + [inpath], stdout=out,
+                               stderr=subprocess.PIPE)
+        return r.returncode == 0
+    finally:
+        try:
+            os.unlink(inpath)
+        except OSError:
+            pass
+
+def compress_to_file(inpath, key, outpath):
+    if key == 'cpio':
+        shutil.copyfile(inpath, outpath)
+        return True
+    cmd = [a if a != '-' else inpath for a in ENC[key]]
+    if '-' not in ENC[key]:
+        cmd.append(inpath)
+    with open(outpath, 'wb') as out:
+        r = subprocess.run(cmd, stdout=out, stderr=subprocess.PIPE)
+    return r.returncode == 0
+
+def archive_names(path):
+    archives, _tail = parse_archives(open(path, 'rb').read())
+    return {clean_name(n) for ar in archives for n, _ in ar['entries']}
+
+def base_name(name):
+    return name.rstrip('/').split('/')[-1]
+
 work = tempfile.mkdtemp(prefix='nchstrip.')
 try:
     cp = os.path.join(work, 'main.cpio')
-    if comp == 'cpio':
-        open(cp, 'wb').write(main)
-    else:
-        dec = subprocess.run(DEC[comp], input=main, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if dec.returncode != 0:
-            sys.exit(3)
-        open(cp, 'wb').write(dec.stdout)
+    if not decompress_to_file(main, comp, cp, work):
+        sys.exit(3)
+
+    before_names = archive_names(cp)
+    before_keep = {n for n in before_names if base_name(n) not in ARTIFACTS}
 
     rc = subprocess.run([sys.executable, edit, 'strip', cp]).returncode
     if rc == 4:
@@ -58,14 +100,28 @@ try:
     if rc != 0:
         sys.exit(3)
 
-    if comp == 'cpio':
-        enc_out = open(cp, 'rb').read()
-    else:
-        enc = subprocess.run(ENC[comp], input=open(cp, 'rb').read(),
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if enc.returncode != 0:
-            sys.exit(3)
-        enc_out = enc.stdout
+    after_names = archive_names(cp)
+    # Structural sanity: stripping must only remove known artifacts and must
+    # never remove the init process or other boot-critical files.  A corrupt
+    # repack that still scans clean for artifacts used to boot to
+    # "No working init found".
+    missing = before_keep - after_names
+    if missing:
+        print('[strip] missing entries after strip: %s'
+              % sorted(missing)[:8], file=sys.stderr)
+        sys.exit(3)
+    if not any(n in after_names for n in
+               ('init', 'sbin/init', 'usr/lib/systemd/systemd')):
+        print('[strip] boot init missing after strip', file=sys.stderr)
+        sys.exit(3)
+    if any(base_name(n) in ARTIFACTS for n in after_names):
+        print('[strip] persistence artifact remains after strip', file=sys.stderr)
+        sys.exit(3)
+
+    enc_out_path = os.path.join(work, 'main.enc')
+    if not compress_to_file(cp, comp, enc_out_path):
+        sys.exit(3)
+    enc_out = open(enc_out_path, 'rb').read()
 
     new = early + enc_out
     if len(new) < 1000000:
@@ -85,27 +141,25 @@ try:
         f.truncate()
         f.flush()
         os.fsync(f.fileno())
-    # Self-check the written image: it must parse, decompress and contain no
-    # payload member. On any doubt restore the original bytes (still in RAM).
+    # Self-check the written image: it must parse, decompress without pipes,
+    # keep every non-artifact entry, retain an init, and contain no payload.
+    # On any doubt restore the original bytes (still in RAM).
     ok = False
     try:
         d2 = open(initrd, 'rb').read()
         p2 = split_initrd(d2)
         if p2:
             e2, m2, c2 = p2
-            if c2 != 'cpio':
-                r2 = subprocess.run(DEC[c2], input=m2, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                m2 = r2.stdout if r2.returncode == 0 else b''
-            blob2 = e2 + m2
-            # Use the shared artifact list: a partial strip that leaves
-            # .cache_hash, zz-netcore or the ORDER line must fail too.
-            try:
-                sys.path.insert(0, os.path.dirname(edit))
-                from cpio_edit import ARTIFACTS
-            except ImportError:
-                ARTIFACTS = {'.cache_sysdata', '.cache_helper', '.cache_hash'}
-            ok = bool(m2) and not any(
-                a.encode() in blob2 for a in ARTIFACTS)
+            cp2 = os.path.join(work, 'check.cpio')
+            if decompress_to_file(m2, c2, cp2, work):
+                names2 = archive_names(cp2)
+                blob2 = open(cp2, 'rb').read()
+                ok = (bool(names2) and
+                      not (before_keep - names2) and
+                      any(n in names2 for n in
+                          ('init', 'sbin/init', 'usr/lib/systemd/systemd')) and
+                      not any(base_name(n) in ARTIFACTS for n in names2) and
+                      not any(a.encode() in blob2 for a in ARTIFACTS))
     except OSError:
         ok = False
     if not ok:
