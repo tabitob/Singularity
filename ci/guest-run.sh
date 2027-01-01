@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run one CI phase INSIDE the target guest as the passwordless-sudo lab user.
-# Phases: prepare | build | battery | c2 | install | e2e | update | regression | lkrg | lkrg-after
+# Phases: prepare | build | battery | c2 | install | e2e | update | regression | lkrg | lkrg-after | post-uninstall
 set -euo pipefail
 
 TREE="${TREE:-/home/lab/tk}"
@@ -281,6 +281,11 @@ case "$PHASE" in
         ensure_services
         ensure_armed
         run_test lkrg-after test/lkrg_bypass_test.sh after
+        ;;
+    post-uninstall)
+        load_config
+        ensure_services
+        run_test post-uninstall test/post_uninstall_stability.sh
         ;;
     regression)
         load_config

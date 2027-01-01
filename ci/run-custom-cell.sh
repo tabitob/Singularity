@@ -26,6 +26,34 @@ export LABROOT
 die() { echo "ERROR: $*" >&2; exit 1; }
 [ -f "$DESC" ] || die "descriptor missing: $DESC"
 
+# Hosted runners start as an unprivileged user.  The base-cell wrapper
+# installs the QEMU toolchain and prepares /var/lib/vm-lab, but the custom
+# cell path is also called directly by matrix-armed-hosted.yml, so do the
+# same setup here (kernel-gate.yml may have done it already; checks are
+# idempotent).
+SUDO=""
+[ "$(id -u)" -eq 0 ] || SUDO="sudo"
+if ! command -v qemu-system-x86_64 >/dev/null 2>&1 || \
+   ! command -v qemu-img >/dev/null 2>&1 || \
+   ! command -v genisoimage >/dev/null 2>&1 || \
+   ! command -v wget >/dev/null 2>&1 || \
+   ! command -v ssh >/dev/null 2>&1; then
+    $SUDO bash "$REPO_ROOT/ci/apt-update.sh"
+    $SUDO apt-get install -yq --no-install-recommends \
+        qemu-system-x86 qemu-utils genisoimage wget openssh-client python3
+fi
+$SUDO mkdir -p "$LABROOT"
+$SUDO chown -R "$(id -u):$(id -g)" "$LABROOT"
+if [ -e /dev/kvm ] && [ ! -r /dev/kvm ]; then
+    $SUDO chmod 666 /dev/kvm 2>/dev/null || true
+fi
+if [ -e /dev/kvm ] && [ -r /dev/kvm ]; then
+    export QEMU_ACCEL="${QEMU_ACCEL:-kvm}"
+else
+    export QEMU_ACCEL="${QEMU_ACCEL:-tcg}"
+fi
+echo "runner accelerator: $QEMU_ACCEL"
+
 # Descriptor fields (unit-separated; python keeps the shell parsing trivial).
 IFS=$'\x1f' read -r KIND BASE_IMAGE DISTRO KERNEL_PKG HEADERS_PKG ARCH BUNDLE_SHA PACKAGE_VERSION HEADERS_COMMON_PKG MODULES_PKG < <(
 python3 - "$DESC" <<'PY'

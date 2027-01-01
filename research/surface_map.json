@@ -323,7 +323,7 @@
       "category": "network_procfs",
       "status": "proven",
       "modules": ["hiding_tcp.c", "bpf_hook.c"],
-      "anchors": ["battery:C13", "battery:C41", "battery:C51", "probe:network_procfs_hidden_ports"],
+      "anchors": ["battery:C13", "battery:C41", "battery:C51", "battery:C53", "probe:network_procfs_hidden_ports"],
       "red_leg": {"anchor": "probe:network_procfs_hidden_ports", "mode": "clean", "observable": "clean /proc/net/tcp/tcp6 exposes both hidden-port and control listeners"},
       "blue_leg": {"anchor": "battery:C13", "mode": "armed", "observable": "armed /proc/net/tcp{,6} and ss omit hidden port while control 9999 remains visible"}
     },
@@ -350,7 +350,7 @@
       "category": "network_procfs",
       "status": "proven",
       "modules": ["hiding_tcp.c", "clear_taint_dmesg.c"],
-      "anchors": ["battery:C51"],
+      "anchors": ["battery:C51", "battery:C53"],
       "red_leg": {"anchor": "battery:C51", "mode": "clean", "observable": "clean sockstat TCP/TCP6 inuse counts include the hidden-port listener"},
       "blue_leg": {"anchor": "battery:C51", "mode": "armed", "observable": "armed sockstat inuse equals visible /proc/net/tcp{,6} rows across read/pread/readv and >64 sockets"}
     },

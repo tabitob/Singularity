@@ -158,9 +158,12 @@ case "${SUITE}" in
         phase update update-armed
         phase regression regression-armed
         # Full battery against the armed-from-initrd module (persisted load
-        # path, real C19 initrd strip). Last phase: battery.sh's C19 mutates
-        # state (strips initrds, removes hooks), so nothing may follow it.
+        # path, real C19 initrd strip). battery.sh's C19 strips initrds and
+        # removes hooks while the module remains loaded; reboot first, then
+        # prove the VM stays healthy with forensic commands after uninstall.
         phase battery battery-armed
+        reboot_guest
+        phase post-uninstall post-uninstall
         ;;
     battery)
         phase battery battery-before
@@ -168,6 +171,8 @@ case "${SUITE}" in
         reboot_guest
         phase regression regression-armed
         phase battery battery-armed
+        reboot_guest
+        phase post-uninstall post-uninstall
         ;;
     regression)
         phase install

@@ -42,6 +42,7 @@ PHASE_ORDER = [
     "update-armed",
     "regression-armed",
     "battery-armed",
+    "post-uninstall",
     "lkrg-red",
     "lkrg-armed",
     "lkrg-after",

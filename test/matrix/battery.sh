@@ -5074,6 +5074,58 @@ PY
         bad "payload still present in initrd after uninstall"
     fi
     rm -f /tmp/un1.log /tmp/un2.log
+
+    # C53: uninstall removes persistence but does NOT unload the live module
+    # (C38 proves delete_module is denied while armed).  The old module must
+    # therefore keep the kernel stable when forensic tools hit the netlink
+    # SOCK_DIAG and procfs paths afterwards; a hang/panic here is the exact
+    # post-uninstall failure mode observed on a live target.
+    echo "=== C53: post-uninstall forensic stability (module still loaded) ==="
+    _c53_taint() {
+        python3 -c "import os;fd=os.open('/proc/sys/kernel/tainted',os.O_RDONLY);print(os.pread(fd,32,0).decode().strip());os.close(fd)" 2>/dev/null || true
+    }
+    _c53_oops_before=$(sudo -n dmesg 2>/dev/null | grep -cE 'Oops: |kernel BUG at|WARNING: CPU:|possible circular|held lock|possible recursive|soft lockup|RCU stall|general protection|invalid opcode' || true)
+    _c53_taint_before=$(_c53_taint)
+    _c53_fail=0
+    _c53_run() {
+        local _name="$1"; shift
+        local _out _rc=0
+        _out=$(timeout 20 "$@" 2>&1) || _rc=$?
+        if [ "$_rc" -eq 0 ]; then
+            ok "C53: post-uninstall $_name rc=0"
+        else
+            bad "C53: post-uninstall $_name rc=$_rc ($(printf '%s' "$_out" | head -c 160 | tr '\n' '|'))"
+            _c53_fail=1
+        fi
+    }
+    if command -v ss >/dev/null 2>&1; then
+        _c53_run "ss" ss
+        _c53_run "ss -antp" ss -antp
+        _c53_run "ss -tan" ss -tan
+        _c53_run "ss -tulpn" ss -tulpn
+        _c53_run "ss -xal" ss -xal
+    else
+        bad "C53: ss missing — post-uninstall SOCK_DIAG test not exercised"
+        _c53_fail=1
+    fi
+    _c53_run "ps aux" ps aux
+    _c53_run "proc-net" sh -c 'cat /proc/net/tcp /proc/net/tcp6 /proc/net/udp /proc/net/udp6 /proc/net/unix /proc/net/sockstat /proc/net/sockstat6 >/dev/null 2>&1 || true'
+    for _c53_tool in lsof netstat conntrack; do
+        command -v "$_c53_tool" >/dev/null 2>&1 || continue
+        case "$_c53_tool" in
+            lsof) _c53_run "lsof -i" lsof -i ;;
+            netstat) _c53_run "netstat -antp" netstat -antp ;;
+            conntrack) _c53_run "conntrack -L" conntrack -L ;;
+        esac
+    done
+    _c53_oops_after=$(sudo -n dmesg 2>/dev/null | grep -cE 'Oops: |kernel BUG at|WARNING: CPU:|possible circular|held lock|possible recursive|soft lockup|RCU stall|general protection|invalid opcode' || true)
+    _c53_taint_after=$(_c53_taint)
+    if [ "${_c53_oops_after:-1}" = "${_c53_oops_before:-0}" ] && \
+       [ "$_c53_taint_after" = "$_c53_taint_before" ]; then
+        ok "C53: post-uninstall dmesg/taint unchanged ($_c53_taint_after)"
+    else
+        bad "C53: post-uninstall instability dmesg=${_c53_oops_before:-?}->${_c53_oops_after:-?} taint=${_c53_taint_before:-?}->${_c53_taint_after:-?}"
+    fi
 fi
 echo "=== RESULTS: $PASS pass, $FAIL fail ==="
 [ $FAIL -eq 0 ] && echo "ALL_PASS ($PASS checks)" || echo "FAILED"
