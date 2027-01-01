@@ -208,11 +208,13 @@ class DropperBootstrapTest(unittest.TestCase):
                     proc.wait()
                 proc.stdout.close()
 
-    def test_run_loader_executes_from_memfd(self):
+    def test_run_loader_executes_without_python(self):
         src = (REPO / "dropper" / "drop.sh").read_text()
+        self.assertNotIn("python", src.lower())
         start = src.index("run_loader() {")
         end = src.index("\n}\n", start) + 3
         func = src[start:end]
+        self.assertNotIn("python", func.lower())
         with tempfile.NamedTemporaryFile("wb", delete=False) as fh:
             fh.write(b"hello\n")
             blob = fh.name
@@ -220,9 +222,11 @@ class DropperBootstrapTest(unittest.TestCase):
             raw = Path("/bin/cat").read_bytes()
             fh.write(raw + b"\0" * max(0, 700752 - len(raw)))
             loader_path = fh.name
+        work = tempfile.mkdtemp(prefix="drop-loader-test.")
         try:
             script = (
-                "LOADER_BIN=$(base64 -w0 " + shlex.quote(loader_path) + ")\n"
+                "WORK=" + shlex.quote(work) + "\n"
+                "LOADER_BIN=$(base64 " + shlex.quote(loader_path) + " | tr -d '\\r\\n')\n"
                 + func + "\n"
                 + "run_loader " + shlex.quote(blob) + "\n"
             )
@@ -231,9 +235,13 @@ class DropperBootstrapTest(unittest.TestCase):
                 capture_output=True, text=True, timeout=10)
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertEqual(p.stdout, "hello\n")
+            self.assertEqual(os.listdir(work), [])
         finally:
             os.unlink(blob)
             os.unlink(loader_path)
+            for name in os.listdir(work):
+                os.unlink(os.path.join(work, name))
+            os.rmdir(work)
 
 
 if __name__ == "__main__":
