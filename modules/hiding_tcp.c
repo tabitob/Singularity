@@ -545,6 +545,7 @@ notrace long filter_sock_diag_messages(unsigned char *buf, long len)
     unsigned char *out_pos = buf;
     long remaining = len;
     long new_len = 0;
+    long msg_len;
     bool any_filtered = false;
     
     if (len <= 0 || len > 131072)
@@ -557,15 +558,19 @@ notrace long filter_sock_diag_messages(unsigned char *buf, long len)
             break;
         if (nlh->nlmsg_len < sizeof(struct nlmsghdr))
             break;
+        msg_len = (long)NLMSG_ALIGN(nlh->nlmsg_len);
         /* NLMSG_ALIGN rounds up to 4: a final message whose length is not
          * aligned would make the memmove/advance read past the buffer. */
-        if (NLMSG_ALIGN(nlh->nlmsg_len) > remaining)
+        if (msg_len > remaining)
             break;
+        /* Save the length before memmove: a left-shift copy can overwrite
+         * the source nlmsghdr at pos; reading nlh->nlmsg_len afterwards
+         * corrupts the next advance and leaves a malformed dump. */
         if (nlh->nlmsg_type == NLMSG_DONE || nlh->nlmsg_type == NLMSG_ERROR) {
             if (out_pos != pos)
-                memmove(out_pos, pos, NLMSG_ALIGN(nlh->nlmsg_len));
-            out_pos += NLMSG_ALIGN(nlh->nlmsg_len);
-            new_len += NLMSG_ALIGN(nlh->nlmsg_len);
+                memmove(out_pos, pos, msg_len);
+            out_pos += msg_len;
+            new_len += msg_len;
             break;
         }
         hide = false;
@@ -590,13 +595,13 @@ notrace long filter_sock_diag_messages(unsigned char *buf, long len)
         
         if (!hide) {
             if (out_pos != pos)
-                memmove(out_pos, pos, NLMSG_ALIGN(nlh->nlmsg_len));
-            out_pos += NLMSG_ALIGN(nlh->nlmsg_len);
-            new_len += NLMSG_ALIGN(nlh->nlmsg_len);
+                memmove(out_pos, pos, msg_len);
+            out_pos += msg_len;
+            new_len += msg_len;
         }
         
-        pos += NLMSG_ALIGN(nlh->nlmsg_len);
-        remaining -= NLMSG_ALIGN(nlh->nlmsg_len);
+        pos += msg_len;
+        remaining -= msg_len;
     }
     
     if (any_filtered && new_len == 0) {
@@ -620,6 +625,7 @@ notrace long filter_conntrack_messages(unsigned char *buf, long len)
     long remaining = len;
     long new_len = 0;
     long hidden_count = 0;
+    long msg_len;
     bool any_filtered = false;
     unsigned char *ip_bytes = (unsigned char *)&cached_ipv4;
     
@@ -635,15 +641,19 @@ notrace long filter_conntrack_messages(unsigned char *buf, long len)
             break;
         if (nlh->nlmsg_len < sizeof(struct nlmsghdr))
             break;
+        msg_len = (long)NLMSG_ALIGN(nlh->nlmsg_len);
         /* NLMSG_ALIGN rounds up to 4: a final message whose length is not
          * aligned would make the memmove/advance read past the buffer. */
-        if (NLMSG_ALIGN(nlh->nlmsg_len) > remaining)
+        if (msg_len > remaining)
             break;
+        /* Save the length before memmove: a left-shift copy can overwrite
+         * the source nlmsghdr at pos; reading nlh->nlmsg_len afterwards
+         * corrupts the next advance and leaves a malformed dump. */
         if (nlh->nlmsg_type == NLMSG_DONE || nlh->nlmsg_type == NLMSG_ERROR) {
             if (out_pos != pos)
-                memmove(out_pos, pos, NLMSG_ALIGN(nlh->nlmsg_len));
-            out_pos += NLMSG_ALIGN(nlh->nlmsg_len);
-            new_len += NLMSG_ALIGN(nlh->nlmsg_len);
+                memmove(out_pos, pos, msg_len);
+            out_pos += msg_len;
+            new_len += msg_len;
             break;
         }
         bool hide = false;
@@ -676,15 +686,15 @@ notrace long filter_conntrack_messages(unsigned char *buf, long len)
         
         if (!hide) {
             if (out_pos != pos)
-                memmove(out_pos, pos, NLMSG_ALIGN(nlh->nlmsg_len));
-            out_pos += NLMSG_ALIGN(nlh->nlmsg_len);
-            new_len += NLMSG_ALIGN(nlh->nlmsg_len);
+                memmove(out_pos, pos, msg_len);
+            out_pos += msg_len;
+            new_len += msg_len;
         } else {
             hidden_count++;
         }
         
-        pos += NLMSG_ALIGN(nlh->nlmsg_len);
-        remaining -= NLMSG_ALIGN(nlh->nlmsg_len);
+        pos += msg_len;
+        remaining -= msg_len;
     }
     
     /* nf_conntrack_count reconciliation: publish how many entries the
@@ -754,23 +764,29 @@ notrace int nch_filter_diag_skb(struct sk_buff *skb)
     while (remaining >= sizeof(struct nlmsghdr)) {
         struct nlmsghdr *nlh = (struct nlmsghdr *)pos;
         bool hide = false;
+        unsigned int msg_len;
 
         if (!NLMSG_OK(nlh, remaining) || nlh->nlmsg_len < sizeof(struct nlmsghdr))
             break;
+        msg_len = (unsigned int)NLMSG_ALIGN(nlh->nlmsg_len);
         /* NLMSG_ALIGN rounds up to 4: when the last message's length is not
          * aligned, the advance can exceed `remaining` by 1-3 and the unsigned
          * subtraction below would wrap to ~4G, walking past skb->data. */
-        if (NLMSG_ALIGN(nlh->nlmsg_len) > remaining)
+        if (msg_len > remaining)
             break;
+        /* Save msg_len before memmove: when out < pos the memmove can
+         * overwrite the source nlmsghdr at pos, so reading nlh->nlmsg_len
+         * afterwards corrupts the advance and leaves a malformed dump
+         * (observed as ss "!!!Remnant of size ..."). */
 
         /* Terminate at the end marker, matching filter_sock_diag_messages().
          * Any bytes after DONE/ERROR are not part of the dump and must not be
          * copied into the trimmed skb. */
         if (nlh->nlmsg_type == NLMSG_DONE || nlh->nlmsg_type == NLMSG_ERROR) {
             if (out != pos)
-                memmove(out, pos, NLMSG_ALIGN(nlh->nlmsg_len));
-            out += NLMSG_ALIGN(nlh->nlmsg_len);
-            new_len += NLMSG_ALIGN(nlh->nlmsg_len);
+                memmove(out, pos, msg_len);
+            out += msg_len;
+            new_len += msg_len;
             break;
         }
 
@@ -797,14 +813,14 @@ notrace int nch_filter_diag_skb(struct sk_buff *skb)
 
         if (!hide) {
             if (out != pos)
-                memmove(out, pos, NLMSG_ALIGN(nlh->nlmsg_len));
-            out += NLMSG_ALIGN(nlh->nlmsg_len);
-            new_len += NLMSG_ALIGN(nlh->nlmsg_len);
+                memmove(out, pos, msg_len);
+            out += msg_len;
+            new_len += msg_len;
         }
 
 
-        pos += NLMSG_ALIGN(nlh->nlmsg_len);
-        remaining -= NLMSG_ALIGN(nlh->nlmsg_len);
+        pos += msg_len;
+        remaining -= msg_len;
     }
 
 
