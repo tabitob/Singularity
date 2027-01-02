@@ -79,6 +79,11 @@ IN=$(command -v insmod 2>/dev/null || echo /sbin/insmod)
 if ! "$IN" "$SEED_KO" chain_delay_ms=1500 seed_debug=1 >/tmp/seed_insmod.log 2>&1; then
     bad "seed insmod failed: $(head -1 /tmp/seed_insmod.log 2>/dev/null)"
     dmesg 2>/dev/null | grep -iE 'net_seed|unknown symbol|disagrees|no symbol' | tail -8 | while IFS= read -r _l; do echo "  $_l"; done
+    if command -v nm >/dev/null 2>&1; then
+        for _s in $(nm -u "$SEED_KO" 2>/dev/null | awk '{print $NF}'); do
+            grep -qE "[[:space:]]${_s}\$" /proc/kallsyms 2>/dev/null || echo "  missing-symbol $_s"
+        done
+    fi
 else
     ok "seed LKM loaded (module_load hook installed)"
 fi
