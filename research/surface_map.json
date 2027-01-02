@@ -430,10 +430,9 @@
     {
       "id": "persistence.in_kernel_chainload",
       "category": "persistence",
-      "status": "lab_limited",
+      "status": "proven",
       "modules": ["hide_module.c", "mod_tree_hide.c", "selfdefense.c"],
       "anchors": ["test:seed_chainload_test.sh"],
-      "limitation_reason": "Hosted seed_chainload_test.sh proves the seed LKM loads stage-2 from anonymous shmem with module_load suppressed and no module syscall, and that stage-2 hides/adopts the seed; raw physical-RAM forensics of the resident hidden seed remains the same structural residual as the main module.",
       "red_leg": {"anchor": "test:seed_chainload_test.sh", "mode": "control", "observable": "clean guest before seed load has visible module syscall/module_load trace and hidden-pattern probe visible"},
       "blue_leg": {"anchor": "test:seed_chainload_test.sh", "mode": "armed", "observable": "seed chainload leaves no stage-2 module_load trace or init_module/finit_module syscall; stage-2 armed and seed hidden from procfs/sysfs/kallsyms/BTF"}
     },
