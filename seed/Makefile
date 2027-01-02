@@ -4,7 +4,7 @@ obj-m += net_seed_helper.o
 net_seed_helper-objs := chain_seed.o seed_blob.o
 KDIR ?= /lib/modules/$(shell uname -r)/build
 STAGE2_NAME ?= net_core_helper
-ccflags-y += -DNCH_STAGE2_NAME='"$(STAGE2_NAME)"' -fno-omit-frame-pointer
+ccflags-y += -DNCH_STAGE2_NAME='"$(STAGE2_NAME)"' -fno-omit-frame-pointer $(SEED_EXTRA_CFLAGS)
 
 .PHONY: all clean
 all:

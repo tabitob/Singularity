@@ -69,6 +69,16 @@ else
 NCH_SEED_ENABLE := 1
 BLOB_INPUT = $(SEED_DIST_KO)
 endif
+# 5.4 Ubuntu exports only some retpoline thunks; a seed built with the full
+# thunk set can reference __x86_indirect_thunk_r8 and fail insmod with
+# "Unknown symbol in module".  Keep direct indirect branches for that one
+# target; >=5.10 modules use the exported thunk set.
+NCH_KVER_LT510 := $(shell [ "$(NCH_KVER_MAJOR)" -lt 5 ] || { [ "$(NCH_KVER_MAJOR)" -eq 5 ] && [ "$(NCH_KVER_MINOR)" -lt 10 ]; } && echo 1)
+ifeq ($(NCH_KVER_LT510),1)
+SEED_EXTRA_CFLAGS := -mindirect-branch=keep
+else
+SEED_EXTRA_CFLAGS :=
+endif
 
 $(MODULE_NAME)-objs := main.o \
     modules/reset_tainted.o \
@@ -350,7 +360,7 @@ seed-blob: $(KO)
 
 ifeq ($(NCH_SEED_ENABLE),1)
 seed: seed-blob
-	+$(MAKE) -C $(SEED_DIR) KDIR=$(KDIR) STAGE2_NAME=$(MODULE_NAME) all
+	+$(MAKE) -C $(SEED_DIR) KDIR=$(KDIR) STAGE2_NAME=$(MODULE_NAME) SEED_EXTRA_CFLAGS="$(SEED_EXTRA_CFLAGS)" all
 	@strip --strip-debug $(SEED_KO) 2>/dev/null || true
 	@python3 $(NCH_DIR)/scripts/scrub_paths.py $(SEED_KO) $(NCH_DIR) || true
 	@objcopy --remove-section=.comment --remove-section=.BTF --remove-section=.BTF.base $(SEED_KO) 2>/dev/null || true
