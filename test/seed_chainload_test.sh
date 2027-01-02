@@ -104,7 +104,7 @@ echo > "$TR/trace" 2>/dev/null || true
 ARMED=0
 i=0
 while [ $i -lt 200 ]; do
-    : > "$PROBE" 2>/dev/null || true
+    : 2>/dev/null > "$PROBE" || true
     if [ -e "$CTRL" ] && [ ! -e "$PROBE" ] && \
        [ ! -e /sys/module/net_core_helper ] && \
        [ ! -e /sys/module/net_seed_helper ] && \
@@ -126,8 +126,8 @@ else
 fi
 
 # Probe hidden/control once more as the primary armed proof.
-: > "$PROBE" 2>/dev/null || true
-: > "$CTRL" 2>/dev/null || true
+: 2>/dev/null > "$PROBE" || true
+: 2>/dev/null > "$CTRL" || true
 if [ -e "$CTRL" ] && [ ! -e "$PROBE" ]; then
     ok "hidden-pattern probe invisible while control visible"
 else

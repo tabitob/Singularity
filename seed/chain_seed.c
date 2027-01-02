@@ -128,7 +128,11 @@ struct nch_load_info {
 #endif
 
 #define SEED_CHAIN_DELAY_MS 1000
+#ifdef SEED_DEBUG
 #define SEED_LOG(fmt, ...) pr_info("seed: " fmt, ##__VA_ARGS__)
+#else
+#define SEED_LOG(fmt, ...) do { } while (0)
+#endif
 
 typedef unsigned long (*seed_kln_t)(const char *name);
 static seed_kln_t seed_kln;
