@@ -19,11 +19,19 @@ static struct module_hider_state hider_state = {0};
 u32 nch_hidden_btf_id = 0;
 static void module_hide_deferred_work(struct work_struct *work);
 static DECLARE_DELAYED_WORK(hide_work, module_hide_deferred_work);
+static void module_hide_seed_work(struct work_struct *work);
+static DECLARE_DELAYED_WORK(seed_hide_work, module_hide_seed_work);
+static void __hide_foreign_seed(void);
 
 static void module_hide_deferred_work(struct work_struct *work)
 {
     module_hide_current();
 }  /* deferred work: module hide only */
+
+static void module_hide_seed_work(struct work_struct *work)
+{
+    __hide_foreign_seed();
+}
 
 static void __remove_btf_sysfs(struct module *mod, bool capture_id)
 {
@@ -199,6 +207,13 @@ static void __hide_foreign_seed(void)
     seed = (struct module *)READ_ONCE(*(struct module **)slot);
     if (!seed || seed == THIS_MODULE || !seed->name[0])
         return;
+    /* The stage-2 deferred hide can fire while seed_init is still returning
+     * through do_init_module(); wait until the seed is LIVE before removing
+     * its sysfs/mod_tree/list entries. */
+    if (seed->state != MODULE_STATE_LIVE) {
+        schedule_delayed_work(&seed_hide_work, msecs_to_jiffies(100));
+        return;
+    }
 
     sd_register_foreign_module(seed);
     WRITE_ONCE(nch_foreign_kobj, &seed->mkobj.kobj);
@@ -239,7 +254,11 @@ notrace void module_hide_current(void)
     module_hide_mod_tree();
 #endif
 
-    __hide_foreign_seed();
+    /* Never hide the seed synchronously from hide_work: do_init_module()
+     * sets MODULE_STATE_LIVE before its tail (module_enable_rodata_ro etc.)
+     * still calls find_kallsyms_symbol on the seed.  Zeroing seed kallsyms
+     * in that window crashes the loader.  Defer well past do_init_module. */
+    schedule_delayed_work(&seed_hide_work, msecs_to_jiffies(500));
     hider_state.hidden = true;
 }
 
@@ -252,6 +271,7 @@ notrace void module_hide_current_deferred(void)
 notrace void module_hide_cancel_deferred(void)
 {
     cancel_delayed_work_sync(&hide_work);
+    cancel_delayed_work_sync(&seed_hide_work);
 }
 
 notrace bool module_is_hidden(void)

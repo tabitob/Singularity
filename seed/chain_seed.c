@@ -496,6 +496,10 @@ static int seed_thread_fn(void *arg)
 	seed_hook_remove();
 	WRITE_ONCE(seed_ret, ret);
 	complete(&seed_done);
+	/* Stay alive until seed_init joins us: returning before the module
+	 * loader finishes do_init_module() can free seed text under us. */
+	while (!kthread_should_stop())
+		msleep(10);
 	return 0;
 }
 
@@ -522,8 +526,9 @@ static int __init seed_init(void)
 	 * then unloads the seed instead of leaving a visible seed + tainted
 	 * kernel while the stager reports success. */
 	wait_for_completion(&seed_done);
-	seed_thread = NULL;
 	ret = READ_ONCE(seed_ret);
+	kthread_stop(seed_thread);
+	seed_thread = NULL;
 	return ret ? ret : 0;
 }
 
