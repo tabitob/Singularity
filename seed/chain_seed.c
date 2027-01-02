@@ -128,7 +128,7 @@ struct nch_load_info {
 #endif
 
 #define SEED_CHAIN_DELAY_MS 1000
-#define SEED_LOG(fmt, ...) do { } while (0)
+#define SEED_LOG(fmt, ...) pr_info("seed: " fmt, ##__VA_ARGS__)
 
 typedef unsigned long (*seed_kln_t)(const char *name);
 static seed_kln_t seed_kln;
@@ -297,6 +297,8 @@ static int seed_hook_install(void)
 
 	modload_addr = seed_resolve_sym("__traceiter_module_load");
 	strndup_addr = seed_resolve_sym("strndup_user");
+	SEED_LOG("install modload=%d strndup=%d\n",
+		 modload_addr != 0, strndup_addr != 0);
 	if (!strndup_addr)
 		return -ENOENT;
 	if (modload_addr) {
@@ -312,9 +314,11 @@ static int seed_hook_install(void)
 		seed_tp_fallback = (struct tracepoint *)
 			seed_resolve_sym("__tracepoint_module_load");
 		if (!seed_tp_fallback) {
+			SEED_LOG("no __tracepoint_module_load\n");
 			seed_hook_remove();
 			return -ENOENT;
 		}
+		SEED_LOG("using tracepoint funcs fallback\n");
 	}
 	err = seed_install_one(&seed_strndup_ops, seed_strndup_cb,
 			       strndup_addr, &seed_filter_strndup,
@@ -368,13 +372,18 @@ static int seed_call_load_module(void *buf, size_t len, bool *called)
 
 	*called = false;
 	fn = (nch_load_module_t)seed_resolve_sym("load_module");
+	SEED_LOG("load_module fn=%d\n", fn != NULL);
 	if (!fn)
 		return -ENOENT;
 	memset(&info, 0, sizeof(info));
 	info.hdr = (Elf_Ehdr *)buf;
 	info.len = (unsigned long)len;
 	*called = true;
-	return fn(&info, SEED_UARGS_SENTINEL, 0);
+	{
+		int r = fn(&info, SEED_UARGS_SENTINEL, 0);
+		SEED_LOG("load_module ret=%d\n", r);
+		return r;
+	}
 }
 
 static int seed_load_stage2(void)
@@ -408,6 +417,7 @@ static int seed_load_stage2(void)
 			seed_resolve_sym("shmem_file_setup");
 
 		if (!setup) {
+			SEED_LOG("no shmem_file_setup\n");
 			seed_vfree(buf);
 			return -ENOENT;
 		}
@@ -415,6 +425,7 @@ static int seed_load_stage2(void)
 	}
 	if (IS_ERR(f)) {
 		ret = PTR_ERR(f);
+		SEED_LOG("shmem setup err=%d\n", ret);
 		seed_vfree(buf);
 		return ret;
 	}
@@ -425,6 +436,7 @@ static int seed_load_stage2(void)
 
 		if (w <= 0) {
 			ret = w ? (int)w : -EIO;
+			SEED_LOG("write err=%d off=%zu\n", ret, off);
 			goto out;
 		}
 		off += (size_t)w;
@@ -447,10 +459,12 @@ static int seed_load_stage2(void)
 			seed_resolve_sym("init_module_from_file");
 		bool called = false;
 
+		SEED_LOG("init_module_from_file fn=%d\n", fn != NULL);
 		if (fn) {
 			seed_vfree(buf);
 			buf = NULL;
 			ret = fn(f, SEED_UARGS_SENTINEL, 0);
+			SEED_LOG("init_module_from_file ret=%d\n", ret);
 		} else {
 			ret = seed_call_load_module(buf, len, &called);
 			if (called)

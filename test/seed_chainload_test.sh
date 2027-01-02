@@ -139,6 +139,7 @@ if ! grep -qE '^(net_core_helper|net_seed_helper)[[:space:]]' /proc/modules 2>/d
     ok "stage-2 and seed absent from /proc/modules"
 else
     bad "module row visible in /proc/modules"
+    grep -E '^(net_core_helper|net_seed_helper)[[:space:]]' /proc/modules 2>/dev/null | head -4 | sed 's/^/  module-row /'
 fi
 if [ ! -e /sys/module/net_core_helper ] && [ ! -e /sys/module/net_seed_helper ]; then
     ok "stage-2 and seed absent from /sys/module"
