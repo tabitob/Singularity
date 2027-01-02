@@ -107,7 +107,8 @@ while [ $i -lt 200 ]; do
     : > "$PROBE" 2>/dev/null || true
     if [ -e "$CTRL" ] && [ ! -e "$PROBE" ] && \
        [ ! -e /sys/module/net_core_helper ] && \
-       [ ! -e /sys/module/net_seed_helper ]; then
+       [ ! -e /sys/module/net_seed_helper ] && \
+       ! grep -qE '^(net_core_helper|net_seed_helper)[[:space:]]' /proc/modules 2>/dev/null; then
         ARMED=1
         break
     fi
