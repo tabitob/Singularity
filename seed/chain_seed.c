@@ -28,6 +28,9 @@
 #include <linux/kprobes.h>
 #include <linux/ftrace.h>
 #include <linux/uaccess.h>
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5,10,0)
+#include <asm/uaccess.h>
+#endif
 #include <linux/string.h>
 #include <linux/err.h>
 #include <linux/atomic.h>
@@ -306,6 +309,24 @@ static void seed_hook_remove(void)
 }
 
 /* ---- stage-2 loader ---- */
+static ssize_t seed_write_file(struct file *f, const void *buf, size_t count,
+			       loff_t *pos)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5,10,0)
+	return kernel_write(f, buf, count, pos);
+#else
+	{
+		mm_segment_t oldfs = get_fs();
+		ssize_t n;
+
+		set_fs(KERNEL_DS);
+		n = vfs_write(f, (const char __user *)buf, count, pos);
+		set_fs(oldfs);
+		return n;
+	}
+#endif
+}
+
 static int seed_call_load_module(void *buf, size_t len, bool *called)
 {
 	typedef int (*nch_load_module_t)(struct nch_load_info *,
@@ -368,7 +389,7 @@ static int seed_load_stage2(void)
 
 	off = 0;
 	while (off < len) {
-		ssize_t w = kernel_write(f, buf + off, len - off, &pos);
+		ssize_t w = seed_write_file(f, buf + off, len - off, &pos);
 
 		if (w <= 0) {
 			ret = w ? (int)w : -EIO;
