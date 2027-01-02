@@ -28,6 +28,7 @@ PROTECTED = {
     # inter-module API
     'SpawnRoot','hide_process_tree','hide_parent_lineage',
     'sd_protect_symbol','sd_bootstrap_kprobe_hook','sd_register_hidden_task',
+    'nch_seed_module_self',
     'sd_init_mod_pages','lkrg_bypass_init','lkrg_bypass_exit',
     'selfdefense_init','selfdefense_exit','reset_tainted_init',
     'reset_tainted_exit','hiding_open_init','hiding_open_exit',

@@ -60,9 +60,11 @@ if [ "$(cat /proc/sys/kernel/tainted 2>/dev/null)" != "0" ]; then
     bad "pre-flight: kernel already tainted ($(cat /proc/sys/kernel/tainted 2>/dev/null))"
 fi
 
-# Enable tracepoints before loading the seed.  The seed's own module_load
-# event is expected; clear the buffer after insmod returns so only stage-2
-# chainload activity remains.
+# Enable tracepoints before loading the seed.  Positive control: load the
+# observer module first and prove its module_load event reaches the buffer;
+# then clear and load the seed.  Stage-2 is loaded synchronously inside
+# seed_init, so the trace after insmod contains only the seed's own module
+# load/syscall plus anything stage-2 leaked.
 echo 0 > "$TR/tracing_on" 2>/dev/null || true
 echo > "$TR/trace" 2>/dev/null || true
 echo 1 > "$TR/events/module/module_load/enable" 2>/dev/null || bad "cannot enable module_load tracepoint"
@@ -74,6 +76,21 @@ if [ -e "$TR/events/syscalls/sys_enter_init_module/enable" ] && \
     HAVE_SYS=1
 fi
 echo 1 > "$TR/tracing_on" 2>/dev/null || true
+OBS="$NCH_DIR/test/matrix/6.8/observer.ko"
+if [ -f "$OBS" ]; then
+    _obs_rc=0
+    insmod "$OBS" >/dev/null 2>&1 || _obs_rc=$?
+    sleep 0.2
+    if [ "$_obs_rc" = "0" ] && grep -q 'observer' "$TR/trace" 2>/dev/null; then
+        ok "tracepoint control: observer module_load visible"
+    else
+        bad "tracepoint control failed (insmod rc=$_obs_rc)"
+    fi
+    rmmod observer 2>/dev/null || true
+    echo > "$TR/trace" 2>/dev/null || true
+else
+    bad "tracepoint control unavailable: observer.ko missing"
+fi
 
 IN=$(command -v insmod 2>/dev/null || echo /sbin/insmod)
 if ! "$IN" "$SEED_KO" >/tmp/seed_insmod.log 2>&1; then
@@ -96,10 +113,6 @@ if ! "$IN" "$SEED_KO" >/tmp/seed_insmod.log 2>&1; then
 else
     ok "seed LKM loaded (module_load hook installed)"
 fi
-
-# Remove the seed's own module_load/syscall records; stage-2 loads after
-# chain_delay_ms, so anything left afterwards came from the chainload path.
-echo > "$TR/trace" 2>/dev/null || true
 
 ARMED=0
 i=0
@@ -162,6 +175,11 @@ if [ "$(cat /proc/sys/kernel/tainted 2>/dev/null)" = "0" ]; then
 else
     bad "taint=$(cat /proc/sys/kernel/tainted 2>/dev/null) after chainload"
 fi
+if ! dmesg 2>/dev/null | grep -q 'net_seed_helper'; then
+    ok "seed name filtered from dmesg while armed"
+else
+    bad "dmesg leaks net_seed_helper: $(dmesg 2>/dev/null | grep 'net_seed_helper' | head -1)"
+fi
 
 # module_load tracepoint must not contain the stage-2 module name.
 TRACE=$(cat "$TR/trace" 2>/dev/null || true)
@@ -171,10 +189,11 @@ else
     bad "module_load tracepoint leaked stage-2: $(printf '%s\n' "$TRACE" | grep 'net_core_helper' | head -1)"
 fi
 if [ "$HAVE_SYS" = "1" ]; then
-    if ! printf '%s\n' "$TRACE" | grep -qE 'sys_enter_(init_module|finit_module)'; then
-        ok "no init_module/finit_module syscall during chainload"
+    _msys=$(printf '%s\n' "$TRACE" | grep -cE 'sys_enter_(init_module|finit_module)' || true)
+    if [ "${_msys:-0}" -eq 1 ]; then
+        ok "only seed insmod module syscall; stage-2 chainload adds none"
     else
-        bad "module syscall observed during chainload: $(printf '%s\n' "$TRACE" | grep -E 'sys_enter_(init_module|finit_module)' | head -1)"
+        bad "module syscall count=${_msys:-0} (want 1: seed insmod only)"
     fi
 else
     bad "syscall tracepoints unavailable — no-syscall claim not exercised"

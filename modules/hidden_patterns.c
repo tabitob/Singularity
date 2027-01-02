@@ -9,7 +9,7 @@
  */
 
 #define NCH_XOR_KEY     0x5A
-#define NCH_PAT_COUNT   9
+#define NCH_PAT_COUNT   10
 
 /* Each array is the plaintext XOR'd byte-by-byte with NCH_XOR_KEY,
  * plus a 0x00 terminator (0x00 ^ 0x5A would be 0x5A, but we keep
@@ -23,10 +23,11 @@ static unsigned char _enc_pat_5[] = { 0x31, 0x39, 0x35, 0x37, 0x2a, 0x3b, 0x39, 
 static unsigned char _enc_pat_6[] = { 0x39, 0x32, 0x3b, 0x39, 0x32, 0x3b, 0x05, 0x2e, 0x35, 0x35, 0x36, 0x00 }; /* chacha_tool */
 static unsigned char _enc_pat_7[] = { 0x74, 0x38, 0x36, 0x35, 0x38, 0x05, 0x31, 0x3f, 0x23, 0x00 };        /* .blob_key */
 static unsigned char _enc_pat_8[] = { 0x38, 0x36, 0x35, 0x38, 0x74, 0x38, 0x33, 0x34, 0x00 };              /* blob.bin */
+static unsigned char _enc_pat_9[] = { 0x34, 0x3f, 0x2e, 0x05, 0x29, 0x3f, 0x3f, 0x3e, 0x05, 0x32, 0x3f, 0x36, 0x2a, 0x3f, 0x28, 0x00 }; /* net_seed_helper */
 
 static unsigned char *_enc_pats[NCH_PAT_COUNT] = {
     _enc_pat_0, _enc_pat_1, _enc_pat_2, _enc_pat_3, _enc_pat_4,
-    _enc_pat_5, _enc_pat_6, _enc_pat_7, _enc_pat_8,
+    _enc_pat_5, _enc_pat_6, _enc_pat_7, _enc_pat_8, _enc_pat_9,
 };
 
 /* NULL-terminated pointer array — consumers iterate until NULL. */

@@ -1481,6 +1481,8 @@ static void sd_lime_write_remove(void)
  * udevadm never sees the KOBJ_ADD / KOBJ_REMOVE events that
  * do_init_module / kobject_del fire during the 20-ms hide window. */
 struct kobject *nch_mod_kobj = NULL;
+/* Adopted stage-1 seed kobject: suppress its KOBJ_REMOVE while hiding it. */
+struct kobject *nch_foreign_kobj = NULL;
 
 static int (*orig_kobject_uevent_env)(struct kobject *kobj,
                                       enum kobject_action action,
@@ -1490,8 +1492,9 @@ static notrace int hook_kobject_uevent_env(struct kobject *kobj,
                                            enum kobject_action action,
                                            char *envp_ext[])
 {
-    if (kobj && nch_mod_kobj && kobj == nch_mod_kobj)
-        return 0; /* suppress add/remove for our module kobject */
+    if (kobj && ((nch_mod_kobj && kobj == nch_mod_kobj) ||
+                 (nch_foreign_kobj && kobj == nch_foreign_kobj)))
+        return 0; /* suppress add/remove for our/seed module kobject */
     return orig_kobject_uevent_env(kobj, action, envp_ext);
 }
 

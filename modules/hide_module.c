@@ -201,7 +201,9 @@ static void __hide_foreign_seed(void)
         return;
 
     sd_register_foreign_module(seed);
+    WRITE_ONCE(nch_foreign_kobj, &seed->mkobj.kobj);
     __remove_from_sysfs(seed);
+    WRITE_ONCE(nch_foreign_kobj, NULL);
     __remove_btf_sysfs(seed, false);
     __remove_from_module_list(seed);
     __sanitize_module_info(seed);

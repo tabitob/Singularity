@@ -23,5 +23,6 @@ notrace bool sd_hidden_task_range(const void *addr, size_t len);
 notrace bool nch_self_range(const void *addr, size_t len);
 notrace bool sd_hidden_range(const void *addr, size_t len);
 extern struct kobject *nch_mod_kobj;
+extern struct kobject *nch_foreign_kobj;
 
 #endif

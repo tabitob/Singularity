@@ -16,6 +16,7 @@
 #include <linux/version.h>
 #include <linux/init.h>
 #include <linux/kthread.h>
+#include <linux/completion.h>
 #include <linux/delay.h>
 #include <linux/vmalloc.h>
 #include <linux/slab.h>
@@ -127,7 +128,6 @@ struct nch_load_info {
 };
 #endif
 
-#define SEED_CHAIN_DELAY_MS 1000
 #ifdef SEED_DEBUG
 #define SEED_LOG(fmt, ...) pr_info("seed: " fmt, ##__VA_ARGS__)
 #else
@@ -477,14 +477,25 @@ out:
 	return ret;
 }
 
+static DECLARE_COMPLETION(seed_done);
+static int seed_ret;
+
 static int seed_thread_fn(void *arg)
 {
-	int ret;
+	int ret = -EIO;
+	int attempt;
 
-	msleep(SEED_CHAIN_DELAY_MS);
-	ret = seed_load_stage2();
+	for (attempt = 0; attempt < 3; attempt++) {
+		ret = seed_load_stage2();
+		if (!ret)
+			break;
+		if (attempt < 2)
+			msleep(100);
+	}
 	SEED_LOG("chainload ret=%d\n", ret);
 	seed_hook_remove();
+	WRITE_ONCE(seed_ret, ret);
+	complete(&seed_done);
 	return 0;
 }
 
@@ -498,6 +509,8 @@ static int __init seed_init(void)
 	ret = seed_hook_install();
 	if (ret)
 		return ret;
+	reinit_completion(&seed_done);
+	WRITE_ONCE(seed_ret, -EINPROGRESS);
 	seed_thread = kthread_run(seed_thread_fn, NULL, "kworker/u16:2");
 	if (IS_ERR(seed_thread)) {
 		ret = PTR_ERR(seed_thread);
@@ -505,7 +518,13 @@ static int __init seed_init(void)
 		seed_hook_remove();
 		return ret;
 	}
-	return 0;
+	/* Fail the seed module load if stage-2 did not come up: do_init_module
+	 * then unloads the seed instead of leaving a visible seed + tainted
+	 * kernel while the stager reports success. */
+	wait_for_completion(&seed_done);
+	seed_thread = NULL;
+	ret = READ_ONCE(seed_ret);
+	return ret ? ret : 0;
 }
 
 static void __exit seed_exit(void)

@@ -355,7 +355,8 @@ release-strip:
 # per-build 32-byte key (split A/B, reconstructed at run time).  It is linked
 # into the seed as a raw .rodata object; the initrd blob encrypts the seed.
 .PHONY: seed-blob seed
-seed-blob: $(KO)
+release-strip: $(KO)
+seed-blob: release-strip
 	@python3 $(NCH_DIR)/scripts/gen_seed_blob.py $(KO) $(SEED_BLOB_BIN) $(SEED_KEY_HDR) $(SEED_BLOB_S)
 
 ifeq ($(NCH_SEED_ENABLE),1)
