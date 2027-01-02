@@ -76,7 +76,7 @@ fi
 echo 1 > "$TR/tracing_on" 2>/dev/null || true
 
 IN=$(command -v insmod 2>/dev/null || echo /sbin/insmod)
-if ! "$IN" "$SEED_KO" chain_delay_ms=1500 seed_debug=1 >/tmp/seed_insmod.log 2>&1; then
+if ! "$IN" "$SEED_KO" >/tmp/seed_insmod.log 2>&1; then
     bad "seed insmod failed: $(head -1 /tmp/seed_insmod.log 2>/dev/null)"
     dmesg 2>/dev/null | tail -20 | while IFS= read -r _l; do echo "  dmesg: $_l"; done
     dmesg 2>/dev/null | grep -iE 'net_seed|unknown symbol|disagrees|no symbol' | tail -8 | while IFS= read -r _l; do echo "  $_l"; done
