@@ -84,11 +84,14 @@ if ! "$IN" "$SEED_KO" >/tmp/seed_insmod.log 2>&1; then
         for _s in $(nm -u "$SEED_KO" 2>/dev/null | awk '{print $NF}'); do
             grep -qE "[[:space:]]${_s}\$" /proc/kallsyms 2>/dev/null || echo "  missing-symbol $_s"
         done
+        nm -u "$SEED_KO" 2>&1 | sed 's/^/  seed-undef /' | head -40
         if [ -f "$NCH_DIR/net_core_helper.ko" ]; then
             comm -23 <(nm -u "$SEED_KO" 2>/dev/null | awk '{print $NF}' | sort -u) \
                      <(nm -u "$NCH_DIR/net_core_helper.ko" 2>/dev/null | awk '{print $NF}' | sort -u) \
                 | sed 's/^/  seed-only-undef /'
         fi
+        modinfo "$SEED_KO" 2>&1 | grep -E 'vermagic|license|depends' | sed 's/^/  seed-modinfo /'
+        modinfo "$NCH_DIR/net_core_helper.ko" 2>&1 | grep -E 'vermagic|license|depends' | sed 's/^/  root-modinfo /'
     fi
 else
     ok "seed LKM loaded (module_load hook installed)"
