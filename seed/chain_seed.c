@@ -27,6 +27,7 @@
 #include <linux/kallsyms.h>
 #include <linux/kprobes.h>
 #include <linux/ftrace.h>
+#include <linux/tracepoint.h>
 #include <linux/uaccess.h>
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5,10,0)
 #include <asm/uaccess.h>
@@ -188,7 +189,9 @@ static bool seed_loading;
 static unsigned long seed_filter_modload, seed_filter_strndup;
 static struct ftrace_ops seed_modload_ops;
 static struct ftrace_ops seed_strndup_ops;
+static struct tracepoint *seed_tp_fallback;
 static bool seed_modload_installed, seed_strndup_installed;
+static void seed_hook_remove(void);
 
 static notrace int seed_skip_ret(void *data, struct module *mod)
 {
@@ -294,21 +297,30 @@ static int seed_hook_install(void)
 
 	modload_addr = seed_resolve_sym("__traceiter_module_load");
 	strndup_addr = seed_resolve_sym("strndup_user");
-	if (!modload_addr || !strndup_addr)
+	if (!strndup_addr)
 		return -ENOENT;
-
-	err = seed_install_one(&seed_modload_ops, seed_modload_cb,
-			       modload_addr, &seed_filter_modload,
-			       &seed_modload_installed);
-	if (err)
-		return err;
+	if (modload_addr) {
+		err = seed_install_one(&seed_modload_ops, seed_modload_cb,
+				       modload_addr, &seed_filter_modload,
+				       &seed_modload_installed);
+		if (err)
+			return err;
+	} else {
+		/* 5.4 has no __traceiter_module_load: trace_module_load() is
+		 * inline and walks __tracepoint_module_load.funcs directly.
+		 * Temporarily detach the probe list around the stage-2 load. */
+		seed_tp_fallback = (struct tracepoint *)
+			seed_resolve_sym("__tracepoint_module_load");
+		if (!seed_tp_fallback) {
+			seed_hook_remove();
+			return -ENOENT;
+		}
+	}
 	err = seed_install_one(&seed_strndup_ops, seed_strndup_cb,
 			       strndup_addr, &seed_filter_strndup,
 			       &seed_strndup_installed);
 	if (err) {
-		unregister_ftrace_function(&seed_modload_ops);
-		ftrace_set_filter_ip(&seed_modload_ops, seed_filter_modload, 1, 0);
-		seed_modload_installed = false;
+		seed_hook_remove();
 		return err;
 	}
 	return 0;
@@ -418,6 +430,13 @@ static int seed_load_stage2(void)
 		off += (size_t)w;
 	}
 
+	{
+		struct tracepoint_func *saved_tp_funcs = NULL;
+
+		if (seed_tp_fallback) {
+			saved_tp_funcs = READ_ONCE(seed_tp_fallback->funcs);
+			WRITE_ONCE(seed_tp_fallback->funcs, NULL);
+		}
 	WRITE_ONCE(seed_loading, true);
 	smp_wmb();
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6,8,0)
@@ -449,6 +468,9 @@ static int seed_load_stage2(void)
 #endif
 	WRITE_ONCE(seed_loading, false);
 	smp_wmb();
+		if (seed_tp_fallback)
+			WRITE_ONCE(seed_tp_fallback->funcs, saved_tp_funcs);
+	}
 
 out:
 	if (buf)
