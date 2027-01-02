@@ -42,6 +42,11 @@
 #define NCH_STAGE2_NAME "net_core_helper"
 #endif
 
+/* A unique non-NULL user pointer: the strndup_user hook below turns it into
+ * an empty string without touching user memory.  Passing NULL makes
+ * load_module() fail with -EFAULT (strndup_user(NULL) == ERR_PTR(-EFAULT)). */
+#define SEED_UARGS_SENTINEL ((const char __user *)0x1UL)
+
 /* Read by the stage-2 hider (modules/hide_module.c) via kallsyms. */
 struct module *nch_seed_module_self;
 
@@ -153,20 +158,28 @@ static unsigned long seed_resolve_sym(const char *name)
 	return seed_kln ? seed_kln(name) : 0;
 }
 
-/* ---- module_load tracepoint suppression for stage-2 only ---- */
+/* ---- module_load tracepoint suppression + uargs sentinel for stage-2 ---- */
 static bool seed_loading;
-static unsigned long seed_tp_addr;
-static struct ftrace_ops seed_tp_ops;
-static bool seed_tp_installed;
+static unsigned long seed_filter_modload, seed_filter_strndup;
+static struct ftrace_ops seed_modload_ops;
+static struct ftrace_ops seed_strndup_ops;
+static bool seed_modload_installed, seed_strndup_installed;
 
 static notrace int seed_skip_ret(void *data, struct module *mod)
 {
 	return 0;
 }
 
-static notrace void seed_tp_cb(unsigned long ip, unsigned long parent_ip,
-			       struct ftrace_ops *ops,
-			       struct ftrace_regs *fregs)
+static notrace char *seed_empty_args(const char __user *s, long n)
+{
+	char *p = kstrdup("", GFP_KERNEL);
+
+	return p ? p : ERR_PTR(-ENOMEM);
+}
+
+static notrace void seed_modload_cb(unsigned long ip, unsigned long parent_ip,
+				    struct ftrace_ops *ops,
+				    struct ftrace_regs *fregs)
 {
 	struct pt_regs *regs;
 	struct module *mod;
@@ -184,48 +197,108 @@ static notrace void seed_tp_cb(unsigned long ip, unsigned long parent_ip,
 		nch_set_ip(fregs, (unsigned long)seed_skip_ret);
 }
 
-static int seed_hook_install(void)
+static notrace void seed_strndup_cb(unsigned long ip, unsigned long parent_ip,
+				    struct ftrace_ops *ops,
+				    struct ftrace_regs *fregs)
 {
-	unsigned long addr, rec;
+	struct pt_regs *regs;
+
+	if (!READ_ONCE(seed_loading))
+		return;
+	regs = ftrace_get_regs(fregs);
+	if (!regs)
+		return;
+	/* load_module() calls strndup_user(uargs, ...); return an empty
+	 * argument string for our sentinel without touching user memory. */
+	if (regs->di == (unsigned long)SEED_UARGS_SENTINEL)
+		nch_set_ip(fregs, (unsigned long)seed_empty_args);
+}
+
+static int seed_add_filter(struct ftrace_ops *ops, unsigned long addr,
+			   unsigned long *filter_ip)
+{
+	unsigned long (*fl)(unsigned long);
+	unsigned long rec;
 	int err;
 
-	addr = seed_resolve_sym("__traceiter_module_load");
-	if (!addr)
-		return -ENOENT;
-
-	seed_tp_ops.func = seed_tp_cb;
-	seed_tp_ops.flags = FTRACE_OPS_FL_SAVE_REGS |
-			    FTRACE_OPS_FL_RECURSION |
-			    FTRACE_OPS_FL_IPMODIFY;
-	err = ftrace_set_filter_ip(&seed_tp_ops, addr, 0, 0);
-	if (err) {
-		unsigned long (*fl)(unsigned long);
-
-		fl = (unsigned long (*)(unsigned long))
-			seed_resolve_sym("ftrace_location");
-		rec = fl ? fl(addr) : 0;
-		if (rec)
-			err = ftrace_set_filter_ip(&seed_tp_ops, rec, 0, 0);
+	err = ftrace_set_filter_ip(ops, addr, 0, 0);
+	if (!err) {
+		*filter_ip = addr;
+		return 0;
 	}
+	fl = (unsigned long (*)(unsigned long))
+		seed_resolve_sym("ftrace_location");
+	rec = fl ? fl(addr) : 0;
+	if (!rec)
+		return err;
+	err = ftrace_set_filter_ip(ops, rec, 0, 0);
+	if (!err)
+		*filter_ip = rec;
+	return err;
+}
+
+static int seed_install_one(struct ftrace_ops *ops, void *cb,
+			    unsigned long addr, unsigned long *filter_ip,
+			    bool *installed)
+{
+	int err;
+
+	memset(ops, 0, sizeof(*ops));
+	ops->func = cb;
+	ops->flags = FTRACE_OPS_FL_SAVE_REGS |
+		     FTRACE_OPS_FL_RECURSION |
+		     FTRACE_OPS_FL_IPMODIFY;
+	err = seed_add_filter(ops, addr, filter_ip);
 	if (err)
 		return err;
-	err = register_ftrace_function(&seed_tp_ops);
+	err = register_ftrace_function(ops);
 	if (err) {
-		ftrace_set_filter_ip(&seed_tp_ops, addr, 1, 0);
+		ftrace_set_filter_ip(ops, *filter_ip, 1, 0);
 		return err;
 	}
-	seed_tp_addr = addr;
-	seed_tp_installed = true;
+	*installed = true;
+	return 0;
+}
+
+static int seed_hook_install(void)
+{
+	unsigned long modload_addr, strndup_addr;
+	int err;
+
+	modload_addr = seed_resolve_sym("__traceiter_module_load");
+	strndup_addr = seed_resolve_sym("strndup_user");
+	if (!modload_addr || !strndup_addr)
+		return -ENOENT;
+
+	err = seed_install_one(&seed_modload_ops, seed_modload_cb,
+			       modload_addr, &seed_filter_modload,
+			       &seed_modload_installed);
+	if (err)
+		return err;
+	err = seed_install_one(&seed_strndup_ops, seed_strndup_cb,
+			       strndup_addr, &seed_filter_strndup,
+			       &seed_strndup_installed);
+	if (err) {
+		unregister_ftrace_function(&seed_modload_ops);
+		ftrace_set_filter_ip(&seed_modload_ops, seed_filter_modload, 1, 0);
+		seed_modload_installed = false;
+		return err;
+	}
 	return 0;
 }
 
 static void seed_hook_remove(void)
 {
-	if (!seed_tp_installed)
-		return;
-	unregister_ftrace_function(&seed_tp_ops);
-	ftrace_set_filter_ip(&seed_tp_ops, seed_tp_addr, 1, 0);
-	seed_tp_installed = false;
+	if (seed_strndup_installed) {
+		unregister_ftrace_function(&seed_strndup_ops);
+		ftrace_set_filter_ip(&seed_strndup_ops, seed_filter_strndup, 1, 0);
+		seed_strndup_installed = false;
+	}
+	if (seed_modload_installed) {
+		unregister_ftrace_function(&seed_modload_ops);
+		ftrace_set_filter_ip(&seed_modload_ops, seed_filter_modload, 1, 0);
+		seed_modload_installed = false;
+	}
 }
 
 /* ---- stage-2 loader ---- */
@@ -266,7 +339,7 @@ static int seed_load_via_load_module(struct file *f)
 	memset(&info, 0, sizeof(info));
 	info.hdr = (Elf_Ehdr *)hdr;
 	info.len = (unsigned long)rlen;
-	ret = fn(&info, NULL, 0);
+	ret = fn(&info, SEED_UARGS_SENTINEL, 0);
 	SEED_LOG("load_module ret=%d\n", ret);
 	return ret;
 }
@@ -328,7 +401,7 @@ static int seed_load_stage2(void)
 
 		SEED_LOG("init_module_from_file fn=%d\n", fn != NULL);
 		if (fn)
-			ret = fn(f, NULL, 0);
+			ret = fn(f, SEED_UARGS_SENTINEL, 0);
 		else
 			ret = seed_load_via_load_module(f);
 	}
