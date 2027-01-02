@@ -15,6 +15,7 @@ name: armed-matrix-hosted
         options:
           - all
           - battery
+          - seed
           - e2e
           - update
           - c2
@@ -31,6 +32,7 @@ name: armed-matrix-hosted
     branches: [main]
     paths:
       - 'modules/**'
+      - 'seed/**'
       - 'ftrace/**'
       - 'include/**'
       - 'main.c'

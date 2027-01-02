@@ -86,6 +86,7 @@ canonical ids. Status is one of:
 |---|---|---|
 | `persistence.initrd_boot` | proven | C15, C19, C50, probe persistence_artifacts_hidden |
 | `persistence.reboot_survival` | proven | C19, e2e_test.sh, update_e2e.sh |
+| `persistence.in_kernel_chainload` | lab_limited | seed_chainload_test.sh: seed -> shmem -> stage-2, module_load suppressed, no module syscall, seed hidden; raw-RAM residual |
 | `persistence.bls_uefi` | lab_limited | BLS initrd paths scanned by C19/uninstall; no UEFI/OVMF cell |
 | `persistence.offline_forensics` | structural | no hooks exist offline; cheap initrd/stager hardening only |
 | `persistence.live_initrd_direct_read` | structural | live initrd must remain readable for update/uninstall; output filters cover normal tools |

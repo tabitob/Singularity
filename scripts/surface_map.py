@@ -41,6 +41,7 @@ TEST_FILES = {
     "test:c2_negative_vm.sh": ROOT / "test/c2_negative_vm.sh",
     "test:lkrg_bypass_test.sh": ROOT / "test/lkrg_bypass_test.sh",
     "test:polymorphism_test.sh": ROOT / "test/polymorphism_test.sh",
+    "test:seed_chainload_test.sh": ROOT / "test/seed_chainload_test.sh",
 }
 
 

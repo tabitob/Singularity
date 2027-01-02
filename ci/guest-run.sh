@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run one CI phase INSIDE the target guest as the passwordless-sudo lab user.
-# Phases: prepare | build | battery | c2 | install | e2e | update | regression | lkrg | lkrg-after | post-uninstall
+# Phases: prepare | build | seed | battery | c2 | install | e2e | update | regression | lkrg | lkrg-after | post-uninstall
 set -euo pipefail
 
 TREE="${TREE:-/home/lab/tk}"
@@ -243,6 +243,10 @@ case "$PHASE" in
         elif [ ! -s test/matrix/6.8/observer.ko ]; then
             echo "WARNING: observer build completed without observer.ko; battery C22 will fail" >&2
         fi
+        ;;
+    seed)
+        load_config
+        run_test "$LABEL" test/seed_chainload_test.sh
         ;;
     battery)
         load_config

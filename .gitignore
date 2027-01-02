@@ -8,6 +8,17 @@
 modules.order
 include/trigger_secret.h
 include/loader_blob.h
+seed/seed_blob.bin
+seed/seed_blob_key.h
+seed/seed_blob.S
+seed/*.ko
+seed/*.o
+seed/*.mod
+seed/*.mod.*
+seed/*.cmd
+seed/Module.symvers
+seed/modules.order
+seed/.tmp_versions/
 dist/.blob_key
 dist/c2_session.py
 .blob_key

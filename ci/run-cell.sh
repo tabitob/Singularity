@@ -150,6 +150,8 @@ fi
 
 case "${SUITE}" in
     all)
+        phase seed seed
+        reboot_guest
         phase battery battery-before
         phase c2 c2-before
         phase install
@@ -166,6 +168,8 @@ case "${SUITE}" in
         phase post-uninstall post-uninstall
         ;;
     battery)
+        phase seed seed
+        reboot_guest
         phase battery battery-before
         phase install
         reboot_guest
@@ -197,8 +201,11 @@ case "${SUITE}" in
     c2)
         phase c2 c2-before
         ;;
+    seed)
+        phase seed seed
+        ;;
     *)
-        die "unknown suite '${SUITE}' (all|battery|e2e|update|c2|regression|lkrg)"
+        die "unknown suite '${SUITE}' (all|battery|seed|e2e|update|c2|regression|lkrg)"
         ;;
 esac
 

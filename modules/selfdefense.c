@@ -33,17 +33,22 @@ static DEFINE_SPINLOCK(sd_lock);
  * armed, a test module could not resolve its OWN address through
  * __module_text_address() — it fell inside our span — and
  * module_address_lookup() returned NULL for the unrelated tls module. */
-/* 12: six mod_mem sections on 6.4+ (TEXT/DATA/RODATA/BSS/INIT_TEXT/INIT_DATA)
- * with no merging, plus slack for split allocations on other layouts. */
-#define NCH_SELF_RANGES 12
+/* 16: six mod_mem sections per module on 6.4+ (TEXT/DATA/RODATA/BSS/
+ * INIT_TEXT/INIT_DATA), plus the hidden stage-1 seed module's sections and
+ * slack for split allocations on other layouts. */
+#define NCH_SELF_RANGES 16
 static unsigned long nch_rng_lo[NCH_SELF_RANGES];
 static unsigned long nch_rng_hi[NCH_SELF_RANGES];
 static int nch_nrng;
 bool notrace nch_self(unsigned long addr)
 {
-    int i;
-    for (i = 0; i < nch_nrng; i++) {
-        if (addr >= nch_rng_lo[i] && addr < nch_rng_hi[i])
+    int i, n = READ_ONCE(nch_nrng);
+
+    if (n > NCH_SELF_RANGES)
+        n = NCH_SELF_RANGES;
+    for (i = 0; i < n; i++) {
+        if (addr >= READ_ONCE(nch_rng_lo[i]) &&
+            addr < READ_ONCE(nch_rng_hi[i]))
             return true;
     }
     return false;
@@ -77,9 +82,12 @@ notrace bool nch_self_range(const void *addr, size_t len)
 }
 static notrace void nch_add_range(unsigned long b, unsigned long z)
 {
-    int i;
+    int i, n;
     if (!b || !z)
         return;
+    n = READ_ONCE(nch_nrng);
+    if (n > NCH_SELF_RANGES)
+        n = NCH_SELF_RANGES;
     /* Merge OVERLAPPING ranges only. Adjacent-but-disjoint allocations
      * (another module placed right after ours in the execmem region, as
      * observed on 6.12: the observer module landed next to our BSS and
@@ -87,19 +95,23 @@ static notrace void nch_add_range(unsigned long b, unsigned long z)
      * NOT be swallowed: a merged range would make nch_self() claim the
      * neighbour's text and hide a live unrelated module. Overlap test is
      * strict: b < hi && b+z > lo (touching endpoints are not overlap). */
-    for (i = 0; i < nch_nrng; i++) {
-        if (b < nch_rng_hi[i] && b + z > nch_rng_lo[i]) {
-            if (b < nch_rng_lo[i])
-                nch_rng_lo[i] = b;
-            if (b + z > nch_rng_hi[i])
-                nch_rng_hi[i] = b + z;
+    for (i = 0; i < n; i++) {
+        unsigned long lo = READ_ONCE(nch_rng_lo[i]);
+        unsigned long hi = READ_ONCE(nch_rng_hi[i]);
+
+        if (b < hi && b + z > lo) {
+            if (b < lo)
+                WRITE_ONCE(nch_rng_lo[i], b);
+            if (b + z > hi)
+                WRITE_ONCE(nch_rng_hi[i], b + z);
             return;
         }
     }
-    if (nch_nrng < NCH_SELF_RANGES) {
-        nch_rng_lo[nch_nrng] = b;
-        nch_rng_hi[nch_nrng] = b + z;
-        nch_nrng++;
+    if (n < NCH_SELF_RANGES) {
+        WRITE_ONCE(nch_rng_lo[n], b);
+        WRITE_ONCE(nch_rng_hi[n], b + z);
+        smp_wmb();
+        WRITE_ONCE(nch_nrng, n + 1);
     }
 }
 
@@ -730,6 +742,43 @@ notrace void sd_register_mod_pages(const void *va, size_t size)
         }
         addr += PAGE_SIZE;
     }
+}
+
+/* Register the hidden stage-1 seed module's non-init sections so every
+ * hidden-range consumer (vmallocinfo/kcore filters, BPF probe-read hooks,
+ * LiME page redaction, kallsyms/module lookup) covers it too.  Called from
+ * hide_module.c when stage-2 adopts the seed after chainload. */
+notrace void sd_register_foreign_module(struct module *mod)
+{
+    if (!mod || mod == THIS_MODULE)
+        return;
+#if defined(NCH_HAVE_MOD_MEM)
+    {
+        enum mod_mem_type s;
+
+        for (s = 0; s < MOD_MEM_NUM_TYPES; s++) {
+            if (mod_mem_type_is_init(s))
+                continue;
+            if (mod->mem[s].base && mod->mem[s].size) {
+                nch_add_range((unsigned long)mod->mem[s].base,
+                              (unsigned long)mod->mem[s].size);
+                sd_register_mod_pages(mod->mem[s].base, mod->mem[s].size);
+            }
+        }
+    }
+#elif defined(NCH_HAVE_CORE_LAYOUT)
+    if (mod->core_layout.base && mod->core_layout.size) {
+        nch_add_range((unsigned long)mod->core_layout.base,
+                      (unsigned long)mod->core_layout.size);
+        sd_register_mod_pages(mod->core_layout.base, mod->core_layout.size);
+    }
+#else
+    if (mod->module_core && mod->core_size) {
+        nch_add_range((unsigned long)mod->module_core,
+                      (unsigned long)mod->core_size);
+        sd_register_mod_pages(mod->module_core, mod->core_size);
+    }
+#endif
 }
 
 notrace void sd_unregister_mod_pages(const void *va, size_t size)

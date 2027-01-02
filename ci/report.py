@@ -35,6 +35,7 @@ PHASE_RESULT_RE = re.compile(r"^===\s*(PASS|FAIL)\s+(.+?)(?:\s+rc=(\d+))?\s*===$
 PHASE_ORDER = [
     "build",
     "build-prebuilt",
+    "seed",
     "battery-before",
     "c2-before",
     "install",

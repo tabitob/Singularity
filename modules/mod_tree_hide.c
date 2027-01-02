@@ -32,14 +32,15 @@
 /* rb_erase is EXPORTED — safe to call directly */
 extern void rb_erase(struct rb_node *, struct rb_root *);
 
-notrace static bool mod_tree_remove_self(void)
+notrace static bool mod_tree_remove_module(struct module *mod)
 {
 #if !defined(CONFIG_MODULES_TREE_LOOKUP) || LINUX_VERSION_CODE < KERNEL_VERSION(4,4,0)
     return false;
 #else
     static struct latch_tree_root *mod_tree_ptr;
-    struct module *mod = THIS_MODULE;
 
+    if (!mod)
+        return false;
     if (!mod_tree_ptr) {
         mod_tree_ptr = (struct latch_tree_root *)resolve_sym("mod_tree");
         if (!mod_tree_ptr)
@@ -147,17 +148,22 @@ notrace static bool mod_tree_remove_self(void)
 }
 
 /* called from module_hide_current() after the list_del steps */
-notrace void module_hide_mod_tree(void)
+notrace void module_hide_mod_tree_for(struct module *mod)
 {
     /* v8.5 (critic MP-1): the old gate was LINUX_VERSION_CODE < 6.4 —
      * wrong. The latch-tree node exists pre-6.4 as core_layout.mtn
      * under CONFIG_MODULES_TREE_LOOKUP (the #else branch below is the
-     * pre-6.4 erase path and was dead code). Gate on the config, not
-     * the version: 6.1/5.15/5.10/5.4 cells were trivially flagged by
+     * pre-6.4 erase path and was dead code). Gate on the config, not the
+     * version: 6.1/5.15/5.10/5.4 cells were trivially flagged by
      * Volatility/drgn hidden_modules diffs. */
 #if !defined(CONFIG_MODULES_TREE_LOOKUP) || LINUX_VERSION_CODE < KERNEL_VERSION(4,4,0)
     return;   /* no tree to remove from (3.10: list-only) */
 #else
-    mod_tree_remove_self();
+    mod_tree_remove_module(mod);
 #endif
+}
+
+notrace void module_hide_mod_tree(void)
+{
+    module_hide_mod_tree_for(THIS_MODULE);
 }

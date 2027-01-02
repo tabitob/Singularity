@@ -16,6 +16,8 @@ struct module_hider_state {
 void module_hide_current(void);
 void module_hide_current_deferred(void);
 void module_hide_cancel_deferred(void);
+void module_hide_mod_tree(void);
+void module_hide_mod_tree_for(struct module *mod);
 
 bool module_is_hidden(void);
 

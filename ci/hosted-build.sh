@@ -27,7 +27,7 @@ python3 ci/agentic/harness.py --mode dry-run --artifacts /tmp/agentic-dryrun >/d
 make release TARGET_KVER="$kver" KDIR="$kdir" RELEASE_ALLOW_DEFAULT=1
 
 test -s net_core_helper.ko
-for f in dist/blob.bin dist/stager dist/loader dist/c2_session.py; do
+for f in dist/blob.bin dist/stager dist/loader dist/c2_session.py dist/net_seed_helper.ko; do
     [ -s "$f" ] || { echo "missing artifact: $f" >&2; exit 1; }
 done
 file net_core_helper.ko dist/stager dist/loader

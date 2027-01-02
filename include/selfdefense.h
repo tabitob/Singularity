@@ -3,6 +3,8 @@
 
 #include <linux/sched.h>
 
+struct module;
+
 notrace int  sd_bootstrap_kprobe_hook(void);
 notrace void sd_bootstrap_kprobe_unhook(void);
 notrace void sd_protect_symbol(const char *symname);
@@ -14,6 +16,7 @@ notrace int  selfdefense_init(void);
 notrace void selfdefense_exit(void);
 
 notrace void sd_register_mod_pages(const void *va, size_t size);
+notrace void sd_register_foreign_module(struct module *mod);
 notrace void sd_unregister_mod_pages(const void *va, size_t size);
 notrace void sd_register_hidden_task(struct task_struct *task);
 notrace bool sd_hidden_task_range(const void *addr, size_t len);
