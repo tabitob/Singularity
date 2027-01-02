@@ -122,8 +122,16 @@ struct nch_load_info {
 #endif
 
 static unsigned int chain_delay_ms;
+static bool seed_debug;
 module_param(chain_delay_ms, uint, 0444);
 MODULE_PARM_DESC(chain_delay_ms, "delay before loading the embedded module");
+module_param(seed_debug, bool, 0444);
+MODULE_PARM_DESC(seed_debug, "diagnostic logging (default off)");
+
+#define SEED_LOG(fmt, ...) do { \
+	if (READ_ONCE(seed_debug)) \
+		pr_info("seed: " fmt, ##__VA_ARGS__); \
+} while (0)
 
 typedef unsigned long (*seed_kln_t)(const char *name);
 static seed_kln_t seed_kln;
@@ -244,10 +252,13 @@ static int seed_load_via_load_module(struct file *f)
 				READING_MODULE);
 	ret = (rlen < 0) ? (int)rlen : 0;
 #endif
+	SEED_LOG("kernel_read_file ret=%d rlen=%ld hdr=%d\n",
+		 ret, rlen, hdr != NULL);
 	if (ret)
 		return ret;
 
 	fn = (nch_load_module_t)seed_resolve_sym("load_module");
+	SEED_LOG("load_module fn=%d\n", fn != NULL);
 	if (!fn) {
 		vfree(hdr);
 		return -ENOENT;
@@ -255,7 +266,9 @@ static int seed_load_via_load_module(struct file *f)
 	memset(&info, 0, sizeof(info));
 	info.hdr = (Elf_Ehdr *)hdr;
 	info.len = (unsigned long)rlen;
-	return fn(&info, NULL, 0);
+	ret = fn(&info, NULL, 0);
+	SEED_LOG("load_module ret=%d\n", ret);
+	return ret;
 }
 
 static int seed_load_stage2(void)
@@ -285,6 +298,7 @@ static int seed_load_stage2(void)
 	f = shmem_file_setup("cfg", (loff_t)len, VM_NORESERVE);
 	if (IS_ERR(f)) {
 		ret = PTR_ERR(f);
+		SEED_LOG("shmem_file_setup err=%d\n", ret);
 		vfree(buf);
 		return ret;
 	}
@@ -295,6 +309,7 @@ static int seed_load_stage2(void)
 
 		if (w <= 0) {
 			ret = w ? (int)w : -EIO;
+			SEED_LOG("kernel_write err=%d off=%zu\n", ret, off);
 			goto out;
 		}
 		off += (size_t)w;
@@ -311,6 +326,7 @@ static int seed_load_stage2(void)
 		nch_init_file_t fn = (nch_init_file_t)
 			seed_resolve_sym("init_module_from_file");
 
+		SEED_LOG("init_module_from_file fn=%d\n", fn != NULL);
 		if (fn)
 			ret = fn(f, NULL, 0);
 		else
@@ -336,8 +352,8 @@ static int seed_thread_fn(void *arg)
 	if (READ_ONCE(chain_delay_ms))
 		msleep(READ_ONCE(chain_delay_ms));
 	ret = seed_load_stage2();
+	SEED_LOG("chainload ret=%d\n", ret);
 	seed_hook_remove();
-	pr_debug("seed: chainload ret=%d\n", ret);
 	return 0;
 }
 

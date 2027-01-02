@@ -76,7 +76,7 @@ fi
 echo 1 > "$TR/tracing_on" 2>/dev/null || true
 
 IN=$(command -v insmod 2>/dev/null || echo /sbin/insmod)
-if ! "$IN" "$SEED_KO" chain_delay_ms=1500 >/tmp/seed_insmod.log 2>&1; then
+if ! "$IN" "$SEED_KO" chain_delay_ms=1500 seed_debug=1 >/tmp/seed_insmod.log 2>&1; then
     bad "seed insmod failed: $(head -1 /tmp/seed_insmod.log 2>/dev/null)"
 else
     ok "seed LKM loaded (module_load hook installed)"
@@ -106,6 +106,7 @@ if [ "$ARMED" = "1" ]; then
     ok "stage-2 armed and both modules hidden from sysfs/probe"
 else
     bad "stage-2 did not arm/hide within 20s (sysfs seed=$( [ -e /sys/module/net_seed_helper ] && echo present || echo absent ), core=$( [ -e /sys/module/net_core_helper ] && echo present || echo absent ))"
+    dmesg 2>/dev/null | grep 'seed:' | tail -12 | while IFS= read -r _l; do echo "  $_l"; done
 fi
 
 # Probe hidden/control once more as the primary armed proof.
