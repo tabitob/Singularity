@@ -159,6 +159,20 @@ static unsigned long seed_resolve_sym(const char *name)
 }
 
 /* ---- module_load tracepoint suppression + uargs sentinel for stage-2 ---- */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5,15,0)
+typedef struct ftrace_regs seed_fregs_t;
+static inline struct pt_regs *seed_get_regs(seed_fregs_t *f)
+{
+	return ftrace_get_regs(f);
+}
+#else
+typedef struct pt_regs seed_fregs_t;
+static inline struct pt_regs *seed_get_regs(seed_fregs_t *f)
+{
+	return f;
+}
+#endif
+
 static bool seed_loading;
 static unsigned long seed_filter_modload, seed_filter_strndup;
 static struct ftrace_ops seed_modload_ops;
@@ -179,14 +193,14 @@ static notrace char *seed_empty_args(const char __user *s, long n)
 
 static notrace void seed_modload_cb(unsigned long ip, unsigned long parent_ip,
 				    struct ftrace_ops *ops,
-				    struct ftrace_regs *fregs)
+				    seed_fregs_t *fregs)
 {
 	struct pt_regs *regs;
 	struct module *mod;
 
 	if (!READ_ONCE(seed_loading))
 		return;
-	regs = ftrace_get_regs(fregs);
+	regs = seed_get_regs(fregs);
 	if (!regs)
 		return;
 	/* __traceiter_module_load(void *__data, struct module *mod) */
@@ -199,13 +213,13 @@ static notrace void seed_modload_cb(unsigned long ip, unsigned long parent_ip,
 
 static notrace void seed_strndup_cb(unsigned long ip, unsigned long parent_ip,
 				    struct ftrace_ops *ops,
-				    struct ftrace_regs *fregs)
+				    seed_fregs_t *fregs)
 {
 	struct pt_regs *regs;
 
 	if (!READ_ONCE(seed_loading))
 		return;
-	regs = ftrace_get_regs(fregs);
+	regs = seed_get_regs(fregs);
 	if (!regs)
 		return;
 	/* load_module() calls strndup_user(uargs, ...); return an empty
