@@ -420,10 +420,12 @@ The hook backend is selected automatically in `hook_helper.h`:
 The stager tries `init_module(ptr, len)` first (fixes kprobe registration on 4.4),
 then falls back to `finit_module(memfd)` if that fails.  On kernels >=4.17 the
 blob is the encrypted stage-1 seed (`dist/net_seed_helper.ko`): the seed's
-kthread loads stage-2 from anonymous shmem via `init_module_from_file` (or
-`load_module` fallback), suppresses the stage-2 `module_load` tracepoint, and
-stage-2 adopts/hides the seed.  On <4.17 the blob remains the direct stage-2
-module (seed is not built).
+init synchronously waits for its kthread to load stage-2 from anonymous shmem
+via `init_module_from_file` (or `load_module` fallback), retries three times,
+and fails the seed load if stage-2 does not come up.  The kthread suppresses
+the stage-2 `module_load` tracepoint; stage-2 adopts/hides the seed (sysfs,
+module list, kallsyms, BTF, mod_tree, dmesg/kmsg, remove uevent).  On <4.17 the
+blob remains the direct stage-2 module (seed is not built).
 
 
 ## Battery Tests

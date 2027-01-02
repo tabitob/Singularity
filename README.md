@@ -38,7 +38,7 @@ Singularity is a sophisticated rootkit that operates at the kernel level, provid
 - **eBPF Security Bypass**: Hide processes from eBPF-based runtime security tools (Falco, Tracee)
 - **Cross-Kernel Support**: Runs on kernels 3.10 through 6.12 — CentOS 7, Ubuntu 16.04/20.04/24.04, Debian 12/13; all 8 cells green in full-suite 52648987811 (8/8; LKRG 52648987849 8/8; `test/matrix/RESULTS.md`, `TODO.md`)
 - **Automatic Hook Backend**: ftrace on kernels ≥4.17, kprobe-based fallback on older kernels — no manual selection required
-- **Persistence**: Survives reboots via initrd (Ubuntu/Debian), dracut (CentOS/RHEL), or systemd service (kernel 4.4). On >=4.17 the initrd stager loads a small stage-1 seed LKM; its kthread chainloads the real module from anonymous shmem via the kernel's static loader (`init_module_from_file`, fallback `load_module`), suppresses the `module_load` tracepoint for stage-2, and stage-2 adopts/hides the seed.
+- **Persistence**: Survives reboots via initrd (Ubuntu/Debian), dracut (CentOS/RHEL), or systemd service (kernel 4.4). On >=4.17 the initrd stager loads a small stage-1 seed LKM; its init synchronously chainloads the real module from anonymous shmem via the kernel's static loader (`init_module_from_file`, fallback `load_module`; 3 retries, and a failed load fails the seed insmod instead of reporting false success), suppresses the `module_load` tracepoint for stage-2, and stage-2 adopts/hides the seed from sysfs/modules/kallsyms/BTF/dmesg/kmsg and its remove uevent.
 
 ## Features
 
