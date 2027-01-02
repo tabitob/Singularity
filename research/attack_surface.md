@@ -28,6 +28,7 @@ canonical ids. Status is one of:
 | `bpf.ringbuf_perf` | lab_limited | helper hooks present; no adversarial BPF program loader in hosted cells |
 | `bpf.map_u64_ia32` | proven | C29 x64/u64/ia32 raw bpf() map key filtering + control keys |
 | `bpf.map_batch` | lab_limited | C29 now drives raw BPF_MAP_*_BATCH + GET_NEXT_KEY/delete against a pre-hide hidden key; armed-matrix evidence pending before promotion to proven |
+| `bpf.probe_read_helpers` | lab_limited | C54 observer direct calls: hidden task -> -EFAULT/zero, control readable; direct-BTF pointer loads remain outside helper hooks |
 
 ## Filesystem metadata
 

@@ -48,6 +48,33 @@ bool notrace nch_self(unsigned long addr)
     }
     return false;
 }
+
+/* Range variant used by the BPF probe-read helper hooks: a helper call may
+ * start just before our module/task range and read across the boundary, so
+ * checking only the first byte is not sufficient. */
+notrace bool nch_self_range(const void *addr, size_t len)
+{
+    unsigned long start = (unsigned long)addr;
+    unsigned long end;
+    int i, n;
+
+    if (!start || !len)
+        return false;
+    if (len > ~0UL - start)
+        return true;
+    end = start + len;
+    n = READ_ONCE(nch_nrng);
+    if (n > NCH_SELF_RANGES)
+        n = NCH_SELF_RANGES;
+    for (i = 0; i < n; i++) {
+        unsigned long lo = READ_ONCE(nch_rng_lo[i]);
+        unsigned long hi = READ_ONCE(nch_rng_hi[i]);
+
+        if (start < hi && end > lo)
+            return true;
+    }
+    return false;
+}
 static notrace void nch_add_range(unsigned long b, unsigned long z)
 {
     int i;
@@ -830,6 +857,70 @@ static struct sd_partial_entry sd_partial[SD_MAX_PARTIAL];
 static int sd_partial_count = 0;
 static DEFINE_SPINLOCK(sd_pages_lock);
 
+/* VA ranges of hidden task_structs for BPF helper redaction.  Entries are
+ * append-only and never compacted: a BPF helper may run in NMI context, so
+ * the lookup must not take a spinlock.  A stale entry can only over-redact
+ * a recycled task_struct address; it never exposes a hidden task. */
+#define SD_MAX_TASK_VA 1024
+struct sd_task_va_entry {
+    unsigned long start;
+    unsigned long end;
+};
+static struct sd_task_va_entry sd_task_vas[SD_MAX_TASK_VA];
+static int sd_task_va_count;
+
+static notrace void sd_add_task_va_locked(unsigned long start,
+                                          unsigned long end)
+{
+    int i, n = sd_task_va_count;
+
+    if (!start || end <= start)
+        return;
+    for (i = 0; i < n; i++) {
+        if (start >= sd_task_vas[i].start &&
+            end <= sd_task_vas[i].end)
+            return;
+    }
+    if (n >= SD_MAX_TASK_VA)
+        return;
+    sd_task_vas[n].start = start;
+    sd_task_vas[n].end = end;
+    smp_wmb();
+    WRITE_ONCE(sd_task_va_count, n + 1);
+}
+
+notrace bool sd_hidden_task_range(const void *addr, size_t len)
+{
+    unsigned long start = (unsigned long)addr;
+    unsigned long end;
+    int i, n;
+
+    if (!start || !len)
+        return false;
+    if (len > ~0UL - start)
+        return true;
+    end = start + len;
+    n = READ_ONCE(sd_task_va_count);
+    if (n > SD_MAX_TASK_VA)
+        n = SD_MAX_TASK_VA;
+    smp_rmb();
+    for (i = 0; i < n; i++) {
+        unsigned long lo = READ_ONCE(sd_task_vas[i].start);
+        unsigned long hi = READ_ONCE(sd_task_vas[i].end);
+
+        if (start < hi && end > lo)
+            return true;
+    }
+    return false;
+}
+
+notrace bool sd_hidden_range(const void *addr, size_t len)
+{
+    if (!addr || !len)
+        return false;
+    return nch_self_range(addr, len) || sd_hidden_task_range(addr, len);
+}
+
 static notrace u64 sd_task_start_time(const struct task_struct *t)
 {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 17, 0)
@@ -891,6 +982,9 @@ notrace void sd_register_hidden_task(struct task_struct *task)
 
     addr = (unsigned long)task & PAGE_MASK;
     end  = (unsigned long)task + sizeof(*task);
+    spin_lock_irqsave(&sd_pages_lock, flags);
+    sd_add_task_va_locked((unsigned long)task, end);
+    spin_unlock_irqrestore(&sd_pages_lock, flags);
     while (addr < end) {
         unsigned long pg_end = addr + PAGE_SIZE;
         unsigned long off    = ((unsigned long)task > addr)

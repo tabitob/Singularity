@@ -16,6 +16,9 @@ notrace void selfdefense_exit(void);
 notrace void sd_register_mod_pages(const void *va, size_t size);
 notrace void sd_unregister_mod_pages(const void *va, size_t size);
 notrace void sd_register_hidden_task(struct task_struct *task);
+notrace bool sd_hidden_task_range(const void *addr, size_t len);
+notrace bool nch_self_range(const void *addr, size_t len);
+notrace bool sd_hidden_range(const void *addr, size_t len);
 extern struct kobject *nch_mod_kobj;
 
 #endif

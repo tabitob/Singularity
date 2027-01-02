@@ -3668,6 +3668,78 @@ PYBTF
         || ok "bpf_hook: sysfs BTF entry absent"
 fi
 
+echo "=== C54: BPF probe_read helper redaction ==="
+# The iterator/ringbuf/perf hooks filter BPF events; a tracing program can
+# still read hidden task memory through bpf_probe_read_kernel/_str (or the
+# legacy bpf_probe_read/_str on <5.5).  Observer calls the resolved helper
+# directly against a hidden .cache_* task and a visible control task.
+_OBS54="$NCH_DIR/test/matrix/6.8/observer.ko"
+_k54=$(printf '%s\n4.17\n' "$(uname -r | cut -d. -f1-2)" | sort -V | head -1)
+if [ "$_k54" != "4.17" ]; then
+    ok "C54: BPF probe-read helper redaction n/a on <4.17 kprobe backend"
+elif [ ! -f "$_OBS54" ] || ! command -v python3 >/dev/null 2>&1; then
+    bad "C54: observer or python3 missing — BPF probe-read redaction not exercised"
+else
+    _p54_pidfile="/tmp/c54_pid_${_NCH_NS}"
+    _p54_stop="/tmp/c54_stop_${_NCH_NS}"
+    rm -f "$_p54_pidfile" "$_p54_stop"
+    C54_PIDFILE="$_p54_pidfile" C54_STOP="$_p54_stop" python3 - <<'PYC54' >/dev/null 2>&1 &
+import ctypes, os, time
+libc = ctypes.CDLL(None)
+libc.prctl(15, b".cache_c54probe", 0, 0, 0)
+open(os.environ["C54_PIDFILE"], "w").write(str(os.getpid()))
+while not os.path.exists(os.environ["C54_STOP"]):
+    time.sleep(0.05)
+PYC54
+    _p54_job=$!
+    _p54_w=0
+    while [ $_p54_w -lt 100 ] && [ ! -s "$_p54_pidfile" ]; do
+        sleep 0.1
+        _p54_w=$((_p54_w + 1))
+    done
+    _hpid=$(cat "$_p54_pidfile" 2>/dev/null)
+    if [ -z "$_hpid" ]; then
+        bad "C54: hidden fixture did not register"
+    else
+        sudo -n dmesg -C 2>/dev/null || true
+        _sdrc=0
+        sudo -n insmod "$_OBS54" probe_read_test=1 "probe_hidden_pid=$_hpid" >/dev/null 2>&1 || _sdrc=$?
+        if [ "$_sdrc" -ne 0 ]; then
+            bad "C54: observer load failed (rc=$_sdrc)"
+        else
+            _line=$(sudo -n dmesg | grep 'OBS: bpf_read' | tail -1)
+            sudo -n rmmod observer 2>/dev/null || true
+            if [ -z "$_line" ]; then
+                bad "C54: observer emitted no bpf_read result"
+            else
+                _hrc=$(printf '%s\n' "$_line" | sed -n 's/.* hidden_rc=\([-0-9]*\) .*/\1/p')
+                _hzero=$(printf '%s\n' "$_line" | sed -n 's/.* hidden_zero=\([0-9]*\) .*/\1/p')
+                _crc=$(printf '%s\n' "$_line" | sed -n 's/.* ctl_rc=\([-0-9]*\) .*/\1/p')
+                _cnz=$(printf '%s\n' "$_line" | sed -n 's/.* ctl_nonzero=\([0-9]*\) .*/\1/p')
+                _shrc=$(printf '%s\n' "$_line" | sed -n 's/.* str_hidden_rc=\([-0-9]*\) .*/\1/p')
+                _shzero=$(printf '%s\n' "$_line" | sed -n 's/.* str_hidden_zero=\([0-9]*\) .*/\1/p')
+                _scrc=$(printf '%s\n' "$_line" | sed -n 's/.* str_ctl_rc=\([-0-9]*\) .*/\1/p')
+                _scnz=$(printf '%s\n' "$_line" | sed -n 's/.* str_ctl_nonzero=\([0-9]*\).*/\1/p')
+                if [ "$_hrc" = "-14" ] && [ "$_hzero" = "1" ] && \
+                   [ "$_crc" = "0" ] && [ "${_cnz:-0}" -ge 1 ]; then
+                    ok "C54 bpf_probe_read: hidden task -> -EFAULT/zero, control readable"
+                else
+                    bad "C54 bpf_probe_read: hidden_rc=$_hrc hidden_zero=$_hzero ctl_rc=$_crc ctl_nonzero=$_cnz ($_line)"
+                fi
+                if [ "$_shrc" = "-14" ] && [ "$_shzero" = "1" ] && \
+                   [ "${_scrc:-0}" -ge 1 ] && [ "${_scnz:-0}" -ge 1 ]; then
+                    ok "C54 bpf_probe_read_str: hidden task -> -EFAULT/zero, control readable"
+                else
+                    bad "C54 bpf_probe_read_str: str_hidden_rc=$_shrc str_hidden_zero=$_shzero str_ctl_rc=$_scrc str_ctl_nonzero=$_scnz ($_line)"
+                fi
+            fi
+        fi
+    fi
+    : > "$_p54_stop"
+    wait "$_p54_job" 2>/dev/null || true
+    rm -f "$_p54_pidfile" "$_p54_stop"
+fi
+
 echo "=== C26: SysRq task table filters hidden tasks ==="
 # SysRq-T prints a per-task row for every non-hidden task; the hidden
 # beacon kthread's row must be absent on every tier (ftrace >=4.17 and the

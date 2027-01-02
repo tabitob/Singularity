@@ -129,6 +129,16 @@
       "blue_leg": {"anchor": "battery:C29", "mode": "armed", "observable": "single-key, batch, and next-key hidden PID keys are filtered"}
     },
     {
+      "id": "bpf.probe_read_helpers",
+      "category": "kernel_visibility",
+      "status": "lab_limited",
+      "modules": ["bpf_hook.c", "selfdefense.c"],
+      "anchors": ["battery:C54"],
+      "limitation_reason": "C54 exercises bpf_probe_read_kernel/_str (and legacy bpf_probe_read/_str on <5.5) against a hidden task through the observer module; direct-BTF pointer loads (e.g. bpf_get_current_task_btf or typed fentry arguments) do not call these helpers and remain outside this hook.",
+      "red_leg": {"anchor": "battery:C54", "mode": "control", "observable": "control task comm is readable through the probe-read helper while armed"},
+      "blue_leg": {"anchor": "battery:C54", "mode": "armed", "observable": "hidden task comm returns -EFAULT with a zeroed destination"}
+    },
+    {
       "id": "fs.readdir_getdents",
       "category": "filesystem_metadata",
       "status": "proven",

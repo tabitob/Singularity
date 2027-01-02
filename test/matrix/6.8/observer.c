@@ -17,6 +17,8 @@
 #include <linux/kthread.h>
 #include <linux/delay.h>
 #include <linux/atomic.h>
+#include <linux/pid.h>
+#include <linux/stddef.h>
 #include <net/net_namespace.h>
 #include <asm/module.h>
 #include <asm/pgtable.h>
@@ -40,6 +42,16 @@ static int lime_conc;
 module_param(lime_conc, int, 0);
 MODULE_PARM_DESC(lime_conc,
                  "concurrent partial-page write redaction stress (2 kthreads)");
+
+static int probe_read_test;
+module_param(probe_read_test, int, 0);
+MODULE_PARM_DESC(probe_read_test,
+                 "exercise bpf_probe_read_kernel/_str against a hidden task");
+
+static int probe_hidden_pid;
+module_param(probe_hidden_pid, int, 0);
+MODULE_PARM_DESC(probe_hidden_pid,
+                 "hidden task PID for the probe-read redaction test");
 
 static void *obs_mod_v;
 static void *obs_mod_cross_v;
@@ -577,6 +589,78 @@ static void obs_lime_scan(void)
             obs_part_v ? 1 : 0, obs_intact_v ? 1 : 0);
 }
 
+/* Direct-call test for the BPF probe-read helper hooks.  A tracing BPF
+ * program would normally call these helpers; resolving the helper functions
+ * through kallsyms and calling them here exercises the same ftrace hooks
+ * without requiring bpftool/libbpf in the guest. */
+static void obs_bpf_probe_read_test(void)
+{
+    typedef u64 (*probe_read_fn)(void *, u32, const void *);
+    probe_read_fn fn = NULL, fn_str = NULL;
+    struct task_struct *hidden = NULL, *control = NULL;
+    char hbuf[16], cbuf[16], hsbuf[16], csbuf[16];
+    unsigned long off = offsetof(struct task_struct, comm);
+    u64 hr, cr, hsr, csr;
+    long hrc, crc, hsrc, csrc;
+    int i, hnz = 0, cnz = 0, hsnz = 0, csnz = 0;
+
+    fn = (probe_read_fn)p_lookup("bpf_probe_read_kernel");
+    if (!fn)
+        fn = (probe_read_fn)p_lookup("bpf_probe_read");
+    fn_str = (probe_read_fn)p_lookup("bpf_probe_read_kernel_str");
+    if (!fn_str)
+        fn_str = (probe_read_fn)p_lookup("bpf_probe_read_str");
+
+    if (!fn || !fn_str || probe_hidden_pid <= 0) {
+        pr_info("OBS: bpf_read unsupported fn=%d str=%d pid=%d\n",
+                !!fn, !!fn_str, probe_hidden_pid);
+        return;
+    }
+
+    rcu_read_lock();
+    {
+        struct pid *hp = find_vpid(probe_hidden_pid);
+        struct pid *cp = find_vpid(1);
+
+        hidden  = hp ? pid_task(hp, PIDTYPE_PID) : NULL;
+        control = cp ? pid_task(cp, PIDTYPE_PID) : NULL;
+    }
+    if (!hidden || !control) {
+        rcu_read_unlock();
+        pr_info("OBS: bpf_read no_task hidden=%d control=%d\n",
+                !!hidden, !!control);
+        return;
+    }
+
+    memset(hbuf, 0xAA, sizeof(hbuf));
+    memset(cbuf, 0, sizeof(cbuf));
+    memset(hsbuf, 0xAA, sizeof(hsbuf));
+    memset(csbuf, 0, sizeof(csbuf));
+
+    hr  = fn(hbuf, sizeof(hbuf),
+             (const void *)((unsigned long)hidden + off));
+    cr  = fn(cbuf, sizeof(cbuf),
+             (const void *)((unsigned long)control + off));
+    hsr = fn_str(hsbuf, sizeof(hsbuf),
+                 (const void *)((unsigned long)hidden + off));
+    csr = fn_str(csbuf, sizeof(csbuf),
+                 (const void *)((unsigned long)control + off));
+    rcu_read_unlock();
+
+    hrc = (long)hr; crc = (long)cr;
+    hsrc = (long)hsr; csrc = (long)csr;
+    for (i = 0; i < (int)sizeof(hbuf); i++) {
+        if (hbuf[i]) hnz++;
+        if (cbuf[i]) cnz++;
+        if (hsbuf[i]) hsnz++;
+        if (csbuf[i]) csnz++;
+    }
+
+    pr_info("OBS: bpf_read hidden_rc=%ld hidden_zero=%d ctl_rc=%ld ctl_nonzero=%d str_hidden_rc=%ld str_hidden_zero=%d str_ctl_rc=%ld str_ctl_nonzero=%d\n",
+            hrc, hnz == 0, crc, cnz,
+            hsrc, hsnz == 0, csrc, csnz);
+}
+
 /* A normal (non-__init) function in observer's core text: pinit is freed
  * after module init and would not resolve in module_address_lookup(). */
 static noinline int observer_anchor(void)
@@ -726,6 +810,8 @@ static int __init pinit(void)
                     modname ? modname : "<null or missing>");
         }
     }
+    if (probe_read_test)
+        obs_bpf_probe_read_test();
     if (lime_scan)
         obs_lime_scan();
     return 0;
