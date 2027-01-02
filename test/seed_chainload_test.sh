@@ -71,9 +71,10 @@ echo 1 > "$TR/events/module/module_load/enable" 2>/dev/null || bad "cannot enabl
 HAVE_SYS=0
 if [ -e "$TR/events/syscalls/sys_enter_init_module/enable" ] && \
    [ -e "$TR/events/syscalls/sys_enter_finit_module/enable" ]; then
-    echo 1 > "$TR/events/syscalls/sys_enter_init_module/enable" 2>/dev/null || true
-    echo 1 > "$TR/events/syscalls/sys_enter_finit_module/enable" 2>/dev/null || true
-    HAVE_SYS=1
+    if echo 1 > "$TR/events/syscalls/sys_enter_init_module/enable" 2>/dev/null && \
+       echo 1 > "$TR/events/syscalls/sys_enter_finit_module/enable" 2>/dev/null; then
+        HAVE_SYS=1
+    fi
 fi
 echo 1 > "$TR/tracing_on" 2>/dev/null || true
 OBS="$NCH_DIR/test/matrix/6.8/observer.ko"
@@ -193,7 +194,8 @@ if [ "$HAVE_SYS" = "1" ]; then
     if [ "${_msys:-0}" -eq 1 ]; then
         ok "only seed insmod module syscall; stage-2 chainload adds none"
     else
-        bad "module syscall count=${_msys:-0} (want 1: seed insmod only)"
+        bad "module syscall count=${_msys:-0} (want 1: seed insmod only; trace_bytes=${#TRACE})"
+        printf '%s\n' "$TRACE" | grep -v '^#' | head -8 | while IFS= read -r _l; do echo "  trace-line: $_l"; done
     fi
 else
     bad "syscall tracepoints unavailable — no-syscall claim not exercised"
