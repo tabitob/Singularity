@@ -84,6 +84,11 @@ if ! "$IN" "$SEED_KO" chain_delay_ms=1500 seed_debug=1 >/tmp/seed_insmod.log 2>&
         for _s in $(nm -u "$SEED_KO" 2>/dev/null | awk '{print $NF}'); do
             grep -qE "[[:space:]]${_s}\$" /proc/kallsyms 2>/dev/null || echo "  missing-symbol $_s"
         done
+        if [ -f "$NCH_DIR/net_core_helper.ko" ]; then
+            comm -23 <(nm -u "$SEED_KO" 2>/dev/null | awk '{print $NF}' | sort -u) \
+                     <(nm -u "$NCH_DIR/net_core_helper.ko" 2>/dev/null | awk '{print $NF}' | sort -u) \
+                | sed 's/^/  seed-only-undef /'
+        fi
     fi
 else
     ok "seed LKM loaded (module_load hook installed)"
