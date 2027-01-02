@@ -190,7 +190,7 @@ else
     bad "module_load tracepoint leaked stage-2: $(printf '%s\n' "$TRACE" | grep 'net_core_helper' | head -1)"
 fi
 if [ "$HAVE_SYS" = "1" ]; then
-    _msys=$(printf '%s\n' "$TRACE" | grep -cE 'sys_enter_(init_module|finit_module)' || true)
+    _msys=$(printf '%s\n' "$TRACE" | grep -cE 'sys_(enter_)?(init_module|finit_module)(\(|:)' || true)
     if [ "${_msys:-0}" -eq 1 ]; then
         ok "only seed insmod module syscall; stage-2 chainload adds none"
     else
