@@ -1529,7 +1529,9 @@ notrace int bpf_hook_init(void)
     find_config_map_va();
 #endif
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,17,0)
     nch_bpf_probe_kp_init();
+#endif
 
     for (i = 0; i < ARRAY_SIZE(hooks); i++) {
         ret = fh_install_hook(&hooks[i]);
@@ -1553,6 +1555,8 @@ notrace int bpf_hook_init(void)
 
 notrace void bpf_hook_exit(void)
 {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,17,0)
     nch_bpf_probe_kp_exit();
+#endif
     fh_remove_hooks(hooks, ARRAY_SIZE(hooks));
 }
